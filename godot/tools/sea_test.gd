@@ -145,7 +145,12 @@ func _run() -> void:
 	check("море" in game.msg, "message: " + game.msg)
 	check(game.mood_of("ship") == 1, "a win on the ship raises your flag (mood %d)" % game.mood_of("ship"))
 	# a loss on the beach puts the lighthouse out
-	game.map = "beach"; game.mood["beach"] = 0
+	game.end_round(0, "duplicate")
+	check(game.wins[0] == w0 + 1, "duplicate result ignored")
+	game.match_map = "beach"
+	game.start_round()
+	game.ph = "fight"
+	game.mood["beach"] = 0
 	game.calls = []
 	game.end_round(1, "test")
 	check(game.mood_of("beach") == -1 and game.calls.any(func(c): return "Маяк" in str(c)), "a loss on the beach: the lighthouse goes dark")
@@ -153,6 +158,8 @@ func _run() -> void:
 		game.mood_v["beach"] = -1.0
 		await process_frame
 	_shot("s_beach_dark")
+	game.start_round()
+	game.ph = "fight"
 	game.mood["beach"] = 2
 	game.end_round(0, "test")
 	check(game.mood_of("beach") == 3, "wins build the sandcastle and relight the lighthouse")

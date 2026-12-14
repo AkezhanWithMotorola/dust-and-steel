@@ -51,6 +51,9 @@ var ph = "menu"           # menu, sel, intro, fight, end, over
 var round_n = 1
 var wins = [0, 0]
 var timer = 60.0
+var round_winner := -1
+var interrupted := {}   # only populated for a surprise boss
+var last_random_map := ""
 var pT = 0.0
 var msg = ""
 var msg_t = 0.0
@@ -159,6 +162,7 @@ func _ready() -> void:
 	Sfx.to_screen = func(p: Vector2) -> Vector2: return world.transform * p
 	bunty = int(Save.get_value("bunty", D.BUNTY_START))
 	map_mode = str(Save.get_value("map", "random"))
+	if map_mode not in D.MAP_IDS: map_mode = "random"
 	warm_node = Node2D.new()
 	fworld.add_child(warm_node)
 	warm_node.draw.connect(_draw_warm)
@@ -789,7 +793,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.st == "ko" or f.st in DEATH_STATES:
 		I = _empty_input()
 	f.t += dt; f.anim += dt; f.flash -= dt
-	f.boots = max(0.0, f.boots - dt)
+	if ph == "fight": f.boots = max(0.0, f.boots - dt)
 	if f.land_t > 0: f.land_t -= dt
 	if f.shield_t > 0: f.shield_t -= dt
 	if f.leap_cd > 0: f.leap_cd -= dt
@@ -809,7 +813,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		if f.bkey == "chameleon":
 			f.form_t -= dt
 			_chameleon_look(f, dt)
-	if f.gl != null and f.st != "ko":
+	if f.gl != null and f.st != "ko" and ph == "fight":
 		f.gl.t -= dt
 		if f.gl.t <= 0:
 			pop(f.x, GY + f.y - 195, Lang.t("gloves_over"), Color("#ff8fa3"))
@@ -833,7 +837,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.throw_t > 0: f.throw_t -= dt
 	if f.thr_pop > 0: f.thr_pop -= dt
 	if f.milk_t > 0: f.milk_t -= dt
-	if f.grab_cd > 0: f.grab_cd -= dt
+	if ph == "fight" and f.grab_cd > 0: f.grab_cd -= dt
 	if f.st == "grab" or f.st == "grabbed": f.vx = 0.0
 	if f.extra != null:
 		var e: Dictionary = f.extra
@@ -1542,25 +1546,39 @@ func reset_fighters() -> void:
 	F = [Fighter.new(0, sel[0]), Fighter.new(1, sel[1])]
 	if F[0].id == F[1].id: F[1].make_alt()   # mirror match in multiplayer: player 2 wears the second costume
 
+func _clear_attacks() -> void:
+	for pr in proj: Sfx.stop(pr.snd)
+	proj = []
+	spikes = []; strikes = []; pilot = null; boxes = []; lizard = null
+	for f in F:
+		f.extra = null
+		f.atk = ""
+		f.buf = ""
+		if f.st == "atk" or f.st in BOSS_STATES or f.st == "leap":
+			f.hidden = false
+			set_st(f, "idle")
+
 func start_round() -> void:
+	_clear_attacks()
+	round_winner = -1
+	hitstop = 0.0; slow = 0.0; shake = 0.0; white = 0.0; blur.t = 0.0
+	quake = {}; shock = []; flash_t = 0.0
+	block_was = false; move_was = 0
 	var keep = [F[0].ul, F[1].ul] if round_n > 1 else [0.0, 0.0]
 	reset_fighters()
 	F[0].ul = keep[0]; F[1].ul = keep[1]
 	if pending_wp != "":
 		F[0].inv.append({type=pending_wp, hits=0, n=D.THROW[pending_wp].n} if D.THROW.has(pending_wp) else {type=pending_wp, hits=0})
-		F[0].cur = 0
+		F[0].cur = F[0].inv.size() - 1
 		F[0].equip()
 		pending_wp = ""
 	fixed_day()
 	timer = 60.0
-	ph = "intro"; pT = 0.0
+	ph = "intro"; pT = 0.0; msg_kind = ""
 	cut = null; grab = null; fin = null; fin_fx = []; lizard = null
 	map = match_map; boss_fight = false
 	props = _make_props(map)
 	sea.reset()
-	spikes = []; strikes = []; pilot = null; boxes = []
-	for pr in proj: Sfx.stop(pr.snd)
-	proj = []
 	if not boss_seen and not boss_plan.is_empty() and round_n > boss_plan.round:
 		boss_plan.round = round_n
 	drops = []; drop_t = 3 + randf() * 3
@@ -1571,6 +1589,40 @@ func start_round() -> void:
 	ai = {cd=.6, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 	parts = []; pops = []
 	msg = ""
+
+# A bonus fight has its own health and inventory. Resume at neutral spacing
+# with the resources both fighters had, without carrying over a cutscene pose.
+func _save_duel() -> void:
+	interrupted = {timer=timer, day=day_p, props=props.duplicate(true), drops=drops.duplicate(true),
+		drop_t=drop_t, used=ult_used, first=first_hit, fighters=[]}
+	for f in F:
+		interrupted.fighters.append({hp=f.hp, en=f.en, ul=f.ul, inv=f.inv.duplicate(true),
+			cur=f.cur, boots=f.boots, grab_cd=f.grab_cd, sp_cd=f.sp_cd, rain=f.rain,
+			rain_seen=f.rain_seen, rain_t=f.rain_t, rage_said=f.rage_said})
+
+func _resume_duel() -> void:
+	start_round()
+	if interrupted.is_empty(): return
+	timer = interrupted.timer
+	day_p = interrupted.day
+	props = interrupted.props
+	drops = interrupted.drops
+	drop_t = interrupted.drop_t
+	ult_used = interrupted.used
+	first_hit = interrupted.first
+	for f in F:
+		var saved: Dictionary = interrupted.fighters[f.i]
+		for key in saved: f.set(key, saved[key])
+		f.lag = f.hp
+		f.equip()
+	interrupted = {}
+
+func _choose_map() -> String:
+	if map_mode != "random": return map_mode
+	var options = D.MAP_IDS.duplicate()
+	if options.size() > 1: options.erase(last_random_map)
+	last_random_map = options.pick_random()
+	return last_random_map
 
 func start_match() -> void:
 	Poki.commercial_break(func():
@@ -1585,7 +1637,7 @@ func start_match() -> void:
 		_queue_warm()
 		day_p = 0.0
 		boss_mode = false
-		match_map = D.MAP_IDS[randi() % D.MAP_IDS.size()] if map_mode == "random" else map_mode
+		match_map = _choose_map()
 		sea.new_match()
 		start_round()
 		brain.new_match()
@@ -1615,7 +1667,10 @@ func start_boss(id: int) -> void:
 		ui.hide_all())
 
 func end_round(w: int, why: String) -> void:
+	if ph == "end" or ph == "over": return
+	round_winner = w
 	ph = "end"; pT = 0.0
+	_clear_attacks()
 	if w == 0: Haptics.play("win_round")
 	elif w == 1: Haptics.play("lose_round")
 	_arena_mood(w)
@@ -1661,7 +1716,11 @@ func quit_to_menu() -> void:
 		Net.leave()
 	paused = false
 	Poki.gameplay_stop()
+	_clear_attacks()
 	ph = "menu"; cut = null; grab = null; fin = null; fin_fx = []; drops = []
+	interrupted = {}; quake = {}; shock = []; props = []; parts = []; pops = []; calls = []
+	loading = null; boss_mode = false; slow = 0.0; hitstop = 0.0
+	sea.reset()
 	reset_fighters()
 	ui.show_menu()
 
@@ -1703,7 +1762,7 @@ func step(dt: float) -> void:
 			if L.t >= .95:
 				L.ph = "hold"; L.t = 0.0
 				if L.get("boss", false): boss_enter()
-				elif L.get("back", false): start_round()
+				elif L.get("back", false): _resume_duel()
 				elif L.get("ship", false): sea.board()
 		elif L.ph == "hold":
 			# leaves only when every sound is synthesised and every sprite drawn once;
@@ -1715,8 +1774,10 @@ func step(dt: float) -> void:
 			loading = null
 			pT = 0.0
 			Poki.gameplay_start()
-		if loading != null and loading.ph != "out":
-			return
+		# The ship already sets ph to fight. Wait for the curtain before taking input,
+		# running the clock or letting the AI attack. Start the intro only once.
+		if loading != null: return
+		_read_input() # discard presses made while the arena was covered
 	pT += dt; msg_t += dt
 	var fight = ph == "fight"
 	if tod_mode == "cycle" and ph != "menu" and ph != "over" and ph != "sel":
@@ -1739,7 +1800,7 @@ func step(dt: float) -> void:
 	# learning: log the player's choices
 	var a = F[0]
 	var b = F[1]
-	if fight and cut == null and a.st != "hurt" and a.st != "ko" and not mp_playing:
+	if fight and cut == null and fin == null and grab == null and a.st not in ["hurt", "ko"] and not mp_playing:
 		var dist = Brain.dist_bucket(absf(a.x - b.x))
 		var ev = ""
 		if pi.gb and a.grab_cd <= 0: ev = "g"
@@ -1764,8 +1825,8 @@ func step(dt: float) -> void:
 	clk += dt
 	var ii = none
 	if mp_playing:
-		if fight and not cut_combo and grab == null and not (cut != null and cut.a == b): ii = raw2
-	elif fight and not cut_combo and grab == null:
+		if fight and not cut_combo and fin == null and grab == null and not (cut != null and cut.a == b): ii = raw2
+	elif fight and not cut_combo and fin == null and grab == null:
 		ii = ai_input(b, a, dt)
 	if grab != null:
 		pi = none
@@ -1779,7 +1840,7 @@ func step(dt: float) -> void:
 	upd(a, b, pi, dt)
 	upd(b, a, ii, dt)
 	_separate(a, b)
-	if fight and cut == null and grab == null:
+	if fight and cut == null and grab == null and fin == null:
 		drop_t -= dt
 		if drop_t <= 0 and drops.size() < (3 if boss_fight else 2):
 			drop_t = (3.0 + randf() * 2.0) if boss_fight else (6 + randf() * 5)
@@ -1801,7 +1862,7 @@ func step(dt: float) -> void:
 			d.life -= dt
 			var bag: bool = d.type != "boots"
 			for f in F:
-				if not f.boss and (not bag or f.inv.size() < 4) and not (f.st in ["ko", "hurt", "ult", "flee", "fin", "fin_d", "grab", "grabbed", "win", "leave"]) and f.atk == "" and f.y > -20 and absf(f.x - d.x) < 38:
+				if fight and cut == null and grab == null and fin == null and not f.boss and (not bag or f.inv.size() < 4) and not (f.st in ["ko", "hurt", "ult", "flee", "fin", "fin_d", "grab", "grabbed", "win", "leave"]) and f.atk == "" and f.y > -20 and absf(f.x - d.x) < 38:
 					if bag:
 						var item = {type="gloves", t=D.ITEM_DUR} if d.type == "gloves" else {type=d.type, hits=0}
 						if D.THROW.has(d.type): item["n"] = D.THROW[d.type].n
@@ -1820,32 +1881,36 @@ func step(dt: float) -> void:
 					break
 	drops = drops.filter(func(d): return d.life > 0)
 	if ph == "intro":
-		if pT < .05 and msg == "":
+		if msg == "":
 			if boss_fight: say("boss_intro", {}, "ult") if F[1].bkey == "boss" else say("n_" + F[1].bkey, {}, "ult")
-			else: say("round", {n=round_n, tod=Lang.t(day.name)})
-		if pT > 1.3 and msg_kind != "go":
+			else:
+				var place = Lang.t(day.name) if map == "canyon" else Lang.t("map_" + map)
+				say("round", {n=round_n, tod=place})
+		var ready_time := .85 if round_n > 1 and not boss_fight else 1.2
+		if pT > ready_time and msg_kind != "go":
 			say("go", {}, "go")
-		if pT > 1.9:
+		if pT > ready_time + .55:
 			ph = "fight"; msg = ""
 	elif fight:
-		if cut == null:
-			timer -= dt
+		if cut == null and grab == null and fin == null:
+			timer = maxf(0.0, timer - dt)
 			var why = Lang.t("ult_ko") if ult_ko else Lang.t("ko")
 			if a.finished or b.finished: why = Lang.t("fin_done")
-			if fin != null:
-				pass
+			if a.hp <= 0 and b.hp <= 0:
+				end_round(-1, Lang.t("draw"))
 			elif a.hp <= 0:
 				if can_revive() and not a.finished: offer_revive()
 				else: end_round(1, Lang.t("bwin_" + b.bkey if b.bkey != "boss" else "boss_won") if boss_fight else why)
 			elif b.boss and b.flee_done: end_round(0, Lang.t("bdeath_" + b.bkey))
 			elif b.hp <= 0 and not b.boss: end_round(0, why)
-			elif not boss_seen and not boss_plan.is_empty() and round_n == boss_plan.round and 60.0 - timer >= boss_plan.at and grab == null and fin == null and a.st != "ko" and b.st != "ko":
-				boss_summon()
+			elif b.boss and b.hp <= 0:
+				pass # let the boss exit animation finish
 			elif timer <= 0:
-				timer = 0.0
 				var pa: float = a.hp / a.hpmax
 				var pb: float = b.hp / b.hpmax
 				end_round(0 if pa > pb else (1 if pb > pa else -1), Lang.t("draw") if pa == pb else Lang.t("time_up"))
+			elif not boss_seen and not boss_plan.is_empty() and round_n == boss_plan.round and 60.0 - timer >= boss_plan.at:
+				boss_summon()
 	elif ph == "boss_in":
 		_quake_step(dt)
 	elif ph == "voyage":
@@ -1861,18 +1926,21 @@ func step(dt: float) -> void:
 	elif ph == "end" and pT > 3 and boss_fight and boss_mode:
 		ph = "over"
 		Poki.gameplay_stop()
-		var bw: bool = F[1].hp <= 0
+		var bw: bool = round_winner == 0
 		var ba = names()
 		ba["b"] = Lang.t("n_" + F[1].bkey)
 		ba["r"] = Lang.bunty(D.REWARD.boss)
 		ba["g"] = D.CHARS[sel[0]].g
-		ui.show_result(Lang.t("bwin_title" if bw else "blose_title"), Lang.t("bwin_text" if bw else "blose_text", ba))
+		if round_winner < 0:
+			ui.show_result(Lang.t("draw"), Lang.t("boss_draw", ba))
+		else:
+			ui.show_result(Lang.t("bwin_title" if bw else "blose_title"), Lang.t("bwin_text" if bw else "blose_text", ba))
 		boss_mode = false
 		boss_fight = false
 		match_map = "canyon"
 		reset_fighters()
 	elif ph == "end" and pT > 3 and boss_fight:
-		# the boss bout is a bonus: it never counts as a round, the interrupted round is replayed
+		# the boss bout is a bonus: it never counts as a round, the interrupted duel resumes
 		if loading == null:
 			Poki.gameplay_stop()
 			loading = {t=0.0, ph="in", n=randi() % 20, done=0.0, back=true}
@@ -1880,7 +1948,7 @@ func step(dt: float) -> void:
 		start_leave(F[1], F[0])
 	elif ph == "end" and F[1].st == "leave" and not F[1].flee_done and pT < 7.0:
 		pass
-	elif ph == "end" and pT > 3:
+	elif ph == "end" and not boss_fight and pT > (3.0 if wins.max() >= 2 else 2.15):
 		if (wins[0] >= 2 or wins[1] >= 2) and mp_playing:
 			mp_over(wins)
 		elif wins[0] >= 2 or wins[1] >= 2:
@@ -1934,7 +2002,8 @@ func step(dt: float) -> void:
 	for p in pops:
 		p.t += dt; p.y -= 40 * dt
 	pops = pops.filter(func(p): return p.t < 1.2)
-	_update_proj(dt)
+	if ph == "fight" and cut == null and grab == null and fin == null:
+		_update_proj(dt)
 	_update_arena(dt)
 	for sw in shock: sw.t += dt
 	shock = shock.filter(func(q): return q.t < .6)
@@ -2160,6 +2229,8 @@ func _draw_overlay() -> void:
 ## Summon cinematic (about 3.6 s): the ground cracks open, the rival is lifted and floats away,
 ## the canyon slowly turns burgundy, then the hell loading screen wipes in.
 func boss_summon() -> void:
+	_save_duel()
+	_clear_attacks()
 	Haptics.play("quake")
 	boss_id = boss_plan.get("id", D.BOSS_ID)
 	ph = "boss_in"
@@ -2447,6 +2518,7 @@ func can_revive() -> bool:
 	return not mp_playing and bunty >= D.REVIVE_PRICE and revives < D.REVIVE_MAX and cut == null
 
 func offer_revive() -> void:
+	_clear_attacks()
 	ph = "revive"
 	pT = 0.0
 	msg = ""
@@ -2649,7 +2721,7 @@ func try_pickup(f) -> bool:
 
 ## Fighters knocked flying (grab throws, rams, big hits) crash into hazards: cactus, snowman, lantern, crates.
 func _hazard_check(f, o) -> void:
-	if f.st != "hurt" or absf(f.vx) < 240 or f.y < -150 or f.hp <= 0:
+	if ph != "fight" or f.st != "hurt" or absf(f.vx) < 240 or f.y < -150 or f.hp <= 0:
 		return
 	for p in props:
 		if not p.hz or p.broken or p.cd > 0:
@@ -2734,6 +2806,7 @@ func _update_arena(dt: float) -> void:
 	if map == "port" and randf() < dt * .08:
 		flash_t = .1
 		sfx("boom", Vector2(randf() * W, -200), -18.0)
+	if ph != "fight" or cut != null or grab != null or fin != null: return
 	# Frost's ice spikes
 	for s in spikes:
 		s.t += dt
@@ -2785,7 +2858,7 @@ const SPIKE_W := .35
 
 ## Direct damage from boss specials and arena hazards. Blocking halves it; a shield or a revive ignores it.
 func _deal(f, o, dm: float, dir: float, stun: float, kbx: float, kby: float) -> void:
-	if o.shield_t > 0 or o.st == "rise" or o.st == "ult" or o.hidden or o.st == "ko" or cut != null or grab != null or fin != null:
+	if ph != "fight" or o.shield_t > 0 or o.st == "rise" or o.st == "ult" or o.hidden or o.st == "ko" or cut != null or grab != null or fin != null:
 		return
 	if o.st in DEATH_STATES or o.st == "flee":
 		return

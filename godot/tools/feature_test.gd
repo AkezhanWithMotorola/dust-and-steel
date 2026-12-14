@@ -99,6 +99,9 @@ func _run() -> void:
 	print("enemy combo beat: ", H.played, " on impact=", on_impact, " frames=", Engine.get_process_frames() - f0)
 	await until(func(): return b.atk == "", 90)
 	# --- boss
+	var duel_hp = [a.hp, b.hp]
+	var duel_time = game.timer
+	var duel_inv = a.inv.duplicate(true)
 	game.boss_plan = {id=100}
 	game.boss_summon()
 	await until(func(): return game.map == "hell" and game.ph == "fight")
@@ -143,7 +146,7 @@ func _run() -> void:
 	_shot("h_rise")
 	print("revive: ph=", game.ph, " st=", a.st, " hp=", int(a.hp), " bunty=", game.bunty, " revives=", game.revives)
 	await until(func(): return game.ph == "fight", 200)
-	# --- boss flees -> bonus, the interrupted round is replayed
+	# --- boss flees -> bonus, the interrupted duel resumes
 	var wins_before = game.wins.duplicate()
 	var round_before = game.round_n
 	b.hp = 1.0
@@ -153,6 +156,11 @@ func _run() -> void:
 	_shot("i_back_loading")
 	await until(func(): return game.loading == null and game.ph == "fight", 900)
 	print("after boss: map=", game.map, " wins ", wins_before, " -> ", game.wins, " round ", round_before, " -> ", game.round_n, " enemy=", game.F[1].ch.key)
+	if game.wins != wins_before or game.round_n != round_before or game.F[0].inv != duel_inv or [game.F[0].hp, game.F[1].hp] != duel_hp or not is_equal_approx(game.timer, duel_time):
+		push_error("Interrupted duel lost progress")
+		quit(1)
+		return
+	print("PASS interrupted duel resumed")
 	# --- win poses
 	for v in [1, 3, 4]:
 		_calm()

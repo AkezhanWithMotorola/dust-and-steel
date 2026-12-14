@@ -66,8 +66,11 @@ func step(dt: float) -> void:
 		_overboard(dt)
 
 # ------------------------------------------------------------------ gulls and eggs
+func _live() -> bool:
+	return g.ph == "fight" and g.cut == null and g.fin == null and g.grab == null
+
 func _gulls(dt: float) -> void:
-	var fight: bool = g.ph == "fight" and g.cut == null and g.fin == null
+	var fight: bool = _live()
 	gull_t -= dt
 	if gull_t <= 0 and gulls.size() < 3:
 		gull_t = 3.5 + randf() * 4.0
@@ -84,7 +87,7 @@ func _gulls(dt: float) -> void:
 			q.cry = 2.0 + randf() * 2.0
 			g.sfx("gull", q, -12.0)
 		# drop the egg a little ahead of the target so it lands on the head
-		if q.egg and g.ph == "fight":
+		if q.egg and fight:
 			var f = q.tgt
 			var lead: float = f.x + f.vx * .45
 			if absf(q.x - lead) < 18.0 and not f.hidden:
@@ -104,7 +107,7 @@ func _eggs(dt: float) -> void:
 		e.r += dt * 8.0
 		# head hit
 		for f in g.F:
-			if f.hidden or f.st == "ko" or f.boss:
+			if not _live() or f.hidden or f.st == "ko" or f.boss or f.shield_t > 0:
 				continue
 			var sc: float = f.ch.get("scale", 1.0)
 			var hy: float = GY + f.y - 150.0 * sc
@@ -244,7 +247,7 @@ func _rock(dt: float) -> void:
 		Haptics.play("sway")
 		g.sfx("creak", {x=480.0, y=300.0}, -10.0)
 	if side != 0: sway_side = side
-	if g.ph != "fight":
+	if not _live():
 		return
 	# fighters standing on the deck slide towards the low side
 	for f in g.F:
@@ -274,7 +277,7 @@ func big_wave() -> void:
 	g.pop(480.0, 150.0, Lang.t("ship_wave"), Color("#8ad8ff"))
 
 func _fish(dt: float) -> void:
-	if g.ph == "fight" and g.cut == null and g.fin == null:
+	if _live():
 		fish_t -= dt
 		if fish_t <= 0 and fish.size() < 4:
 			fish_t = 3.0 + randf() * 3.5
@@ -294,7 +297,7 @@ func _fish(dt: float) -> void:
 			q.r = atan2(q.vy, q.vx)
 			# a flying fish slaps whoever it meets
 			for f in g.F:
-				if f.hidden or f.st == "ko" or f.st.begins_with("fin") or f.st == "grab" or f.st == "grabbed":
+				if not _live() or f.hidden or f.st == "ko" or f.shield_t > 0:
 					continue
 				if absf(q.x - f.x) < 26 and q.y > GY + f.y - 170 and q.y < GY + f.y - 20 and q.t > .2:
 					slip(f, signf(q.vx), true)
@@ -317,7 +320,7 @@ func _fish(dt: float) -> void:
 				q.air = true; q.vy = 100.0; q.vx = signf(q.x - 480) * 80
 			# stepping on a fish: down you go
 			for f in g.F:
-				if f.hidden or f.y < 0 or f.st in ["ko", "hurt", "grab", "grabbed", "fin", "fin_d", "leave", "win"]:
+				if not _live() or f.shield_t > 0 or f.hidden or f.y < 0 or f.st in ["ko", "hurt", "grab", "grabbed", "fin", "fin_d", "leave", "win"]:
 					continue
 				var moving: bool = f.st == "walk" or absf(f.vx) > 60 or f.atk != ""
 				if moving and absf(f.x - q.x) < 22:
@@ -357,7 +360,7 @@ func off_deck(f) -> bool:
 
 func _overboard(dt: float) -> void:
 	for f in g.F:
-		if f.overboard or f.hidden or g.ph != "fight" or f.boss:
+		if f.overboard or f.hidden or not _live() or f.boss:
 			continue
 		if off_deck(f) and (f.st == "hurt" or f.st == "ko"):
 			f.overboard = true
