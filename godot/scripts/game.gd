@@ -318,6 +318,7 @@ func iname(it) -> String:
 	return Lang.t(("w_" if D.WP.has(it.type) else "i_") + it.type)
 
 func set_st(f, s: String) -> void:
+	if s != f.st: f.spin_a = 0.0
 	f.st = s
 	f.t = 0.0
 
@@ -573,6 +574,7 @@ func _corner_press(f, o) -> void:
 
 const CORNER_T := 2.55
 const CORNER_KINDS := 5
+const KO_SPIN := .55   # the spinning knockout: one turn of the body before the fall
 
 ## Corner finisher: a flurry against the wall, then the attacker drags the victim out to the open middle and slams it.
 ## It knocks out only a victim that was already low; otherwise the fight goes on from the centre.
@@ -622,6 +624,7 @@ func _pick_fall(o, thrown: bool) -> void:
 	last_fall = s
 	o.ko_style = s
 	o.spin_t = 0.0
+	o.spin_a = 0.0
 	if s == 4: o.koV = 3.4   # hits the ground hard enough to bounce twice
 
 func knock_out(f, o) -> void:
@@ -760,12 +763,14 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		else:
 			if f.ko_style == 3 and f.koV == 0.0 and not f.ko_land: f.koV = 1.2
 			f.koV += (3.0 if f.y < 0 else (9.0 if f.ko_style == 3 else 16.0)) * dt
-		if f.ko_style == 2 and not f.ko_land and f.t < .7:
-			# spins on the spot before going down
-			f.spin_t += dt
-			if f.spin_t > .09:
-				f.spin_t = 0.0
-				f.face = -f.face
+		if f.ko_style == 2 and not f.ko_land:
+			# a real cartwheel: one full turn of the whole body, then it goes down (no more mirror flicker)
+			if f.t < KO_SPIN:
+				f.koV = 0.0
+				var k: float = f.t / KO_SPIN
+				f.spin_a = TAU * (1.0 - pow(1.0 - k, 2.0))
+			else:
+				f.spin_a = 0.0
 		f.koA += f.koV * dt
 		if f.koA >= 1.5:
 			f.koA = 1.5
@@ -3086,13 +3091,14 @@ func _fin_step(dt: float) -> void:
 		"fox":
 			if t >= .35 and t < 1.15:
 				a.pose_ovr = FP.whirl
-				a.face = fc if fmod(t, .2) < .1 else -fc
+				a.spin_a = TAU * 2.0 * smoothstep(.35, 1.15, t)   # a wheel of fire: two full turns
 				if randf() < dt * 40:
 					var ang = randf() * TAU
 					parts.append({x=d.x + cos(ang) * 60, y=GY - 100 + sin(ang) * 60, vx=-sin(ang) * 200, vy=cos(ang) * 200 - 80, l=.5, t=0.0, c=Color(1, .5 + randf() * .3, .1), k="spark"})
 				if E.call("w", .4): sfx("whoosh", a)
 			if E.call("burst", 1.15):
 				a.face = fc
+				a.spin_a = 0.0
 				a.pose_ovr = FP.punch
 				sparks(d.x, GY - 110, Color(1, .55, .1), 70, fc, 6.3)
 				_fx("ring", dpos, Vector2.ZERO, .5, Color(1, .6, .2), 10)
@@ -3576,7 +3582,7 @@ func _cv_drag(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
 func _corner_end(a, d, hp0: float) -> void:
 	a.pose_ovr = null
 	d.pose_ovr = null
-	a.koA = 0.0; d.koA = 0.0
+	a.koA = 0.0; d.koA = 0.0; a.spin_a = 0.0
 	fin = null
 	d.atk = ""
 	set_st(d, "hurt")
@@ -3594,7 +3600,7 @@ func _corner_end(a, d, hp0: float) -> void:
 func _fin_kill(a, d) -> void:
 	if human(a) or human(d): Haptics.play("fin_kill")
 	a.hidden = false
-	a.koA = 0.0
+	a.koA = 0.0; a.spin_a = 0.0
 	a.pose_ovr = null
 	d.pose_ovr = null
 	fin = null

@@ -31,6 +31,7 @@ var koA = 0.0
 var koV = 0.0
 var ko_land = false
 var spin_t = 0.0
+var spin_a = 0.0          # spinning knockout: rotation of the whole body (radians)
 var chute = 0.0           # ship exit: parachute opening, 0..1
 var ko_style = 0          # how it falls when knocked out: 0 back, 1 face down, 2 spin, 3 knees buckle, 4 bounce
 var hurt_v = "high"

@@ -16,7 +16,7 @@ static func pose_mix(a: Dictionary, b: Dictionary, k: float) -> Dictionary:
 	return o
 
 ## Draws the weapon held at `pos`, pointing along `ang`.
-const STOW_ST := ["grab", "grabbed", "fin", "fin_d"]
+const STOW_ST := ["grab", "grabbed", "fin", "fin_d", "ko", "rise"]
 
 static func weapon(pn: Pen, type: String, pos: Vector2, ang: float) -> void:
 	pn.push(Transform2D(ang, pos))
@@ -137,6 +137,10 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		bscale = true
 		var bs: float = pl.get("scale", 1.3)
 		pn.push(Transform2D(0, Vector2(bs, bs), 0, foot) * Transform2D(0, -foot))
+	var spun: bool = absf(f.spin_a) > .001 and (f.st == "ko" or f.st == "fin")
+	if spun:
+		var c := Vector2(f.x, D.GY + f.y - 70)
+		pn.push(Transform2D(0, c) * Transform2D(f.spin_a * fc, Vector2.ZERO) * Transform2D(0, -c))
 	if f.koA > 0:
 		pushed = true
 		pn.push(Transform2D(0, foot) * Transform2D(-fc * f.ko_dir() * f.koA, Vector2.ZERO) * Transform2D(0, -foot - Vector2(0, min(1.0, f.koA / 1.5) * 8.0)))
@@ -232,10 +236,11 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 				tp.append(hip + Vector2(-fc * i * 11, i * 4 + sin(f.anim * 9 + i) * 4))
 			pn.polyline(tp, pl.acc, 5)
 
-	# grabs and finishers are bare-handed: the weapon goes on the back, hilt over the shoulder
+	# grabs, finishers and knockouts are bare-handed: the weapon hangs at the belt like a sheath, pointing down
+	# and back, well away from the head
 	var stow: bool = f.wp != null and f.st in STOW_ST
 	if stow and not ghost:
-		weapon(pn, f.wp.type, sh + Vector2(-fc * 10, -16), Vector2(-fc * .55, 1).angle())
+		weapon(pn, f.wp.type, hip + Vector2(-fc * 8, -4), Vector2(-fc * .75, 1).angle())
 	leg.call(P.bTh, P.bSh, pl.legD, pl.mainD)
 	arm.call(P.bUa, P.bFa, pl.mainD, pl.skin if pl.org else pl.mainD, "")
 	pn.line(hip, neck, C.call(pl.main), 28)
@@ -316,6 +321,8 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 	if f.chute > 0 and not ghost:
 		_chute(pn, f, head, sh, hand, fc, pl)
 	if pushed:
+		pn.pop()
+	if spun:
 		pn.pop()
 	if bscale:
 		pn.pop()

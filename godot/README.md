@@ -236,5 +236,9 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Ultra:** the touch buttons stay on screen during an ultra, so the parry and the breaker can be pressed. They still fade out for grabs, finishers and cinematics.
 - **Dead means down:** a fighter at zero HP is always knocked out and takes no more input. A blocked boss ultra could leave the player at zero HP still standing and walking.
 - **Five corner finishers**, never the same twice in a row: *Out of the corner!* (flurry, drag, slam), *Off the wall!* (kick into the wall, bounce, uppercut over the head, ground pound), *Suplex!* (clinch, knees, backwards throw, elbow drop), *Carousel!* (swung round by the arm, smacked into the wall, thrown into the middle), *Wall run!* (jabs, runs up the wall, flips off it into a drop kick, dash and slash). Each ends with the victim in the open.
-- **Weapons in grabs and finishers** are carried on the back (hilt over the shoulder) instead of sticking out of the fist through the victim. No items are picked up during grabs, finishers or celebrations.
+- **Weapons in grabs and finishers** hang at the belt like a sheath (pointing down and back, away from the head) instead of sticking out of the fist through the victim. No items are picked up during grabs, finishers or celebrations.
 - **Playtest fixes:** Hamilion copying Inferno could never change form again; a finisher could knock the victim out of the arena.
+
+## Spinning knockout, weapons at the belt (1.9.1)
+- **Spinning knockout** is a real turn now: the whole body does one cartwheel and then falls. Before, the fighter was flipped left-right every 0.09 s, which in the knockout slow-motion looked like endless mirroring. The fox's finisher whirl is a two-turn wheel of fire instead of the same flicker.
+- **Weapons** of a fighter that is grabbed, in a finisher or knocked out hang at the belt, so no stick or blade pokes out of the head any more.

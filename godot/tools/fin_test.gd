@@ -135,6 +135,23 @@ func _run() -> void:
 		if not player_side:
 			await until(func(): return game.ph == "end" or game.ph == "revive", 60)
 			check(game.ph == "end", "no revive offer after being finished (" + game.ph + ")")
+	# ---- the spinning knockout turns the body round instead of flipping it like a mirror
+	_pair(0, 5)
+	var kv = game.F[1]
+	kv.hp = 1.0
+	game.knock_out(game.F[0], kv)
+	kv.ko_style = 2; kv.koV = 2.5
+	var kf0: float = kv.face
+	var kflips := 0
+	var max_spin := 0.0
+	for i in 400:
+		if kv.ko_land or kv.t > game.KO_SPIN + .1: break   # the knockout slow-motion stretches the turn
+		_calm()
+		game.ph = "fight"
+		if kv.face != kf0: kflips += 1; kf0 = kv.face
+		max_spin = maxf(max_spin, kv.spin_a)
+		await process_frame
+	check(kflips == 0 and max_spin > 3.0 and kv.spin_a == 0.0, "spinning knockout: one real turn (%.1f rad), no mirror flips (%d)" % [max_spin, kflips])
 	# ---- corner: pinning, wall recoil, the corner finisher
 	_pair(0, 5)
 	game.map = "canyon"
