@@ -4,6 +4,7 @@ extends RefCounted
 const D := preload("res://scripts/data.gd")
 const Pen := preload("res://scripts/pen.gd")
 const Art := preload("res://scripts/draw.gd")
+const Landscapes := preload("res://scripts/landscapes.gd")
 const SeaDraw := preload("res://scripts/sea_draw.gd")
 const W := D.W
 const H := D.H
@@ -56,11 +57,17 @@ static func background(g, pn: Pen) -> void:
 	var T: Dictionary = g.T
 	var dt: float = 0.0 if g.paused else min(.033, ci.get_process_delta_time())
 	var now: float = g.now
-	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus"]:
-		if g.map in ["snow", "bamboo", "port", "circus"]:
+	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus", "steppe", "grotto"]:
+		if g.map not in ["beach", "ship"]:
 			_alt_sky(g, pn)
 			_orbs(g, pn)
 		match g.map:
+			"steppe", "grotto":
+				var mood: float = g.mood_v.get(g.map, g.mood_of(g.map))
+				if g.map == "steppe": Landscapes.steppe(pn, now, mood, g.cam_x)
+				else: Landscapes.grotto(pn, now, mood, g.cam_x)
+				_ground(g, pn)
+				Landscapes.floor_detail(pn, g.map, now)
 			"snow": _snow(g, pn, dt, now)
 			"bamboo": _bamboo(g, pn, dt, now)
 			"port": _port(g, pn, dt, now)
@@ -1411,6 +1418,8 @@ static func _arena(g, pn: Pen, now: float, pass_ := 0) -> void:
 			continue
 		pn.push(Transform2D(wob, Vector2(x, GY)))
 		match p.type:
+			"hay": Landscapes.hay(pn)
+			"crystal": Landscapes.crystals(pn, now, 1.0)
 			"cactus":
 				var cc: Color = Color("#4f8a3c")
 				var cl: Color = Color("#2f5a26")
@@ -1495,9 +1504,9 @@ static func _arena(g, pn: Pen, now: float, pass_ := 0) -> void:
 
 static func _boss_fx(g, pn: Pen, now: float) -> void:
 	var me = g.F[g.me()]
-	for p in g.props:
-		if not p.hz and not p.taken and absf(me.x - p.x) < 64 and g.ph == "fight" and me.y >= 0 and g.obj_a > .9:
-			text(pn.ci, Vector2(p.x, GY - 214), Lang.t("pick_hint"), 15, Color("#ffe9a8"), 0, 4, Color(.1, .05, .05, .85))
+	var pickup = g._near_pickable(me) if g.obj_a > .9 and g._can_swap(me) else null
+	if pickup != null:
+		text(pn.ci, Vector2(pickup.x, GY - 214), Lang.t("pick_hint"), 15, Color("#ffe9a8"), 0, 4, Color(.1, .05, .05, .85))
 	for s in g.spikes:
 		var up = s.t - .35
 		if up < 0:

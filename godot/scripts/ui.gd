@@ -248,6 +248,14 @@ func _build_menu() -> void:
 	hint_l = _label(v, "hint_touch" if touch else "hint_kb", 12)
 	hint_l.custom_minimum_size = Vector2(660, 0)
 
+# Keep the original card width in both languages, including the vote marker.
+func _arena_button(b: Button) -> void:
+	for state in ["normal", "pressed", "hover", "hover_pressed"]:
+		var style: StyleBoxFlat = b.get_theme_stylebox(state).duplicate()
+		style.content_margin_left = 8
+		style.content_margin_right = 8
+		b.add_theme_stylebox_override(state, style)
+
 func _build_select() -> void:
 	sel = _overlay()
 	var v = _card(sel, 880)
@@ -300,6 +308,7 @@ func _build_select() -> void:
 		game.map_mode = m
 		Save.set_value("map", m))
 	for b in mrow.get_child(1).get_children():
+		_arena_button(b)
 		b.custom_minimum_size = Vector2(0, 30)
 		b.add_theme_font_size_override("font_size", 12)
 	var row = HBoxContainer.new()
@@ -780,7 +789,8 @@ func _mp_lobby() -> void:
 			var b = Button.new()
 			b.toggle_mode = true
 			b.button_pressed = Net.votes[me] == m
-			b.custom_minimum_size = Vector2(120, 44)
+			b.custom_minimum_size = Vector2(80, 44)
+			b.add_theme_font_size_override("font_size", 13)
 			b.text = Lang.t("map_" + m)
 			if Net.votes[other] == m:
 				b.text += " ★"
@@ -789,6 +799,7 @@ func _mp_lobby() -> void:
 				Haptics.play("select")
 				Net.vote(m))
 			r.add_child(b)
+			_arena_button(b)
 		var mv = Lang.t("map_" + Net.votes[me]) if Net.votes[me] != "" else "…"
 		var ov = Lang.t("map_" + Net.votes[other]) if Net.votes[other] != "" else "…"
 		_txt(mp_box, Lang.t("mp_votes", {a=mv, n=other + 1, b=ov}), 14, Color("#8ffff0"))

@@ -830,7 +830,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		f.hp = max(1.0, f.hp - .8 * dt)
 		if randf() < dt * 16:
 			parts.append({x=f.x + (randf() - .5) * 24, y=GY + f.y - 95 - randf() * 20, vx=(randf() - .5) * 30, vy=-20.0, l=2.0, t=0.0, c=(Color.from_hsv(randf(), .7, 1.0) if f.rain else fluid_c(f)), k="liq", rain=f.rain})
-	if I.get("q", false) and f.atk == "" and f.st != "ko" and f.st != "ult":
+	if I.get("q", false) and _can_swap(f):
 		if not try_pickup(f):
 			switch_item(f)
 	f.chain_t += dt
@@ -1887,7 +1887,7 @@ func step(dt: float) -> void:
 	var ii = none
 	if mp_playing:
 		if fight and not cut_combo and fin == null and grab == null and not (cut != null and cut.a == b): ii = raw2
-	elif fight and not cut_combo and fin == null and grab == null:
+	elif fight and not cut_combo and fin == null and grab == null and not ai.get("passive", false):
 		ii = ai_input(b, a, dt)
 	if grab != null:
 		pi = none
@@ -2760,9 +2760,12 @@ func _near_pickable(f):
 			best = p
 	return best
 
+func _can_swap(f) -> bool:
+	return ph == "fight" and not f.boss and f.hp > 0 and f.atk == "" and f.st in ["idle", "walk", "block"] and cut == null and grab == null and fin == null
+
 ## Q next to a rock / snowball / pot / barrel lifts it; Punch throws it.
 func try_pickup(f) -> bool:
-	if f.boss or f.st == "grab" or f.st == "grabbed" or ph != "fight":
+	if not _can_swap(f):
 		return false
 	var p = _near_pickable(f)
 	if p == null:
@@ -4128,7 +4131,7 @@ func avail_of(f, o) -> Dictionary:
 	return {
 		left=free, right=free, jump=free and f.y >= 0, punch=free or (ring and f.wp == null), kick=free,
 		block=free or ring, special=free and f.en >= 100, ultra=free and f.ul >= 100 and not ult_used,
-		grab=free and f.grab_cd <= 0, swap=free and (f.inv.size() > 1 or _near_pickable(f) != null),
+		grab=free and f.grab_cd <= 0, swap=_can_swap(f) and (not f.inv.is_empty() or _near_pickable(f) != null),
 		finish=can_finish(f, o), parry=ring and f.wp == null,
 	}
 

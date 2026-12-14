@@ -148,8 +148,18 @@ static var HELL: Dictionary = {sky=[Color("#120204"), Color("#2c0608"), Color("#
 const LAVA_GLOW := Vector2(480, 590)
 
 # ------------------------------------------------------------------ maps
-const MAP_IDS := ["canyon", "snow", "bamboo", "port", "beach"]   # "ship" is reached from the beach
+const MAP_IDS := ["canyon", "snow", "bamboo", "port", "beach", "steppe", "grotto"]   # "ship" is reached from the beach
 static var MAPS: Dictionary = {
+	"steppe": {sky=[Color("#717fb0"), Color("#eea497"), Color("#ffd487"), Color("#ffda8e")],
+		far=Color("#b06458"), mid=Color("#8c4551"), gr=[Color("#e5a04b"), Color("#cf7946"), Color("#77374a")],
+		dust=Color(1, .9, .54, .48), star=0.0, amb=Color(1.04, .97, .93), rim=Color(1, .85, .48),
+		rim_k=.8, shade=Color(.38, .18, .32), fire=0.0, ldir=Vector2(.46, -1),
+		glow=Vector2(678, 232), glow_k=.25, glow_c=Color(1, .74, .38)},
+	"grotto": {sky=[Color("#10132e"), Color("#24537c"), Color("#75ddd3"), Color("#357585")],
+		far=Color("#376e8a"), mid=Color("#254866"), gr=[Color("#49868d"), Color("#375774"), Color("#171939")],
+		dust=Color(.4, .94, 1, .32), star=0.0, amb=Color(.82, .9, 1.02), rim=Color(.42, 1, .95),
+		rim_k=.95, shade=Color(.16, .12, .35), fire=0.0, ldir=Vector2(-.34, -1),
+		glow=Vector2(230, 350), glow_k=.55, glow_c=Color(.2, .94, 1)},
 	"snow": {sky=[Color("#2a4468"), Color("#5a80a6"), Color("#a6c3da"), Color("#e2ecf3")], far=Color("#93b2ca"), mid=Color("#4f6f8c"),
 		strata=Color("#c9dbe8"), gr=[Color("#f3f8fc"), Color("#d3e3ef"), Color("#a9c2d6")], cac=Color("#2f4a3a"), cacL=Color("#3e5e4a"), rock=Color("#6d7f90"),
 		cloud=Color(1, 1, 1, .5), dust=Color(1, 1, 1, .5), bird=0.0, star=0.0,
@@ -185,6 +195,8 @@ static var MAPS: Dictionary = {
 # ------------------------------------------------------------------ arena objects
 ## Hazards hurt whoever is thrown or knocked into them; pickables are taken with Swap (Q) and thrown with Punch.
 static var PROPS: Dictionary = {
+	"steppe": [{type="hay", x=148.0}, {type="hay", x=812.0}, {type="pot", x=228.0}, {type="pot", x=732.0}],
+	"grotto": [{type="crystal", x=98.0}, {type="crystal", x=862.0}, {type="rock", x=394.0}, {type="rock", x=566.0}],
 	"canyon": [{type="cactus", x=112.0}, {type="cactus", x=848.0}, {type="rock", x=318.0}, {type="rock", x=652.0}],
 	"snow": [{type="snowman", x=114.0}, {type="snowman", x=846.0}, {type="snowball", x=320.0}, {type="snowball", x=650.0}],
 	"bamboo": [{type="lantern", x=112.0}, {type="lantern", x=848.0}, {type="pot", x=318.0}, {type="pot", x=652.0}],
@@ -195,6 +207,8 @@ static var PROPS: Dictionary = {
 	"circus": [],
 }
 const HAZARD := {
+	"hay": {dm=5.0, c=Color("#ffd065"), breaks=true},
+	"crystal": {dm=8.0, c=Color("#65fff1"), breaks=true, slow=.65},
 	"cactus": {dm=9.0, c=Color("#5f9a44"), breaks=false},
 	"snowman": {dm=7.0, c=Color("#eef6ff"), breaks=true, slow=1.5},
 	"lantern": {dm=10.0, c=Color("#ffb347"), breaks=true},
