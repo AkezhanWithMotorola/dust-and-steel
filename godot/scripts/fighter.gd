@@ -45,6 +45,7 @@ var last_b = -9.0
 var seq: Array = []
 var rain = false
 var rain_seen = false
+var rain_t = 0.0         # rainbow coolant left: when it runs out the leak turns back to normal
 var skull = false
 var grab_cd = 3.0
 var trail: Array = []
@@ -93,6 +94,9 @@ var ch0 = {}             # Hamilion: its own look
 var rage_said = false    # Tiger: berserk callout shown
 var yolk_t = 0.0         # beach: egg on the head
 var overboard = false    # ship: fell into the sea
+var cpress = 0            # hits taken while pinned against a wall (corner finisher)
+var cpress_t = -9.0
+var alt = false          # mirror match: player 2's second costume (other colours, a headband)
 
 func _init(side: int, char_id: int) -> void:
 	i = side
@@ -118,6 +122,26 @@ func _init(side: int, char_id: int) -> void:
 			if D.THROW.has(ch.wp): inv[0]["n"] = D.THROW[ch.wp].n
 		cur = 0
 	equip()
+
+## Second costume for a mirror match: shifts the colours (dark for pale bodies) so the two copies never look alike.
+func make_alt() -> void:
+	if alt:
+		return
+	alt = true
+	ch = ch.duplicate(true)
+	var sh = func(c: Color, k: float) -> Color:
+		if c.s < .22:
+			# white or grey: a dark "shadow" version with a cool tint
+			return Color.from_hsv(.62, .25, clampf(c.v * .42 + .06, 0, 1), c.a)
+		return Color.from_hsv(fposmod(c.h + k, 1.0), c.s, c.v, c.a)
+	for key in ["main", "mainD", "leg", "legD"]:
+		ch[key] = sh.call(ch[key], .5)
+	if not ch.org:
+		ch["skin"] = sh.call(ch.skin, .5)
+	ch["acc"] = Color.from_hsv(fposmod(ch.acc.h + .42, 1.0), max(.65, ch.acc.s), max(.85, ch.acc.v))
+	if ch.has("fl"):
+		ch["fl"] = Color.from_hsv(fposmod(ch.fl.h + .42, 1.0), ch.fl.s, ch.fl.v)
+	ch["bar"] = [Color.from_hsv(fposmod(ch.bar[0].h + .42, 1.0), max(.35, ch.bar[0].s), ch.bar[0].v), Color.from_hsv(fposmod(ch.bar[1].h + .42, 1.0), max(.6, ch.bar[1].s), ch.bar[1].v)]
 
 ## 1 when the body topples backwards, -1 when it goes down face first.
 func ko_dir() -> float:
@@ -247,7 +271,7 @@ func target(grab_crush: bool) -> Dictionary:
 		b.bUa = .25
 		b.bFa = 1.85
 		b.fUa += h
-	if st == "win":
+	if st == "win" and absf(vx) < 1:
 		return _win_pose()
 	if st == "grab":
 		return {lean=.3, fUa=1.5, fFa=1.45, bUa=.9, bFa=1.9, bTh=-.25, bSh=-.5, fTh=.5, fSh=.1}
@@ -266,7 +290,7 @@ func target(grab_crush: bool) -> Dictionary:
 		else:
 			b.merge({bTh=.15, bSh=-.1, fTh=.55, fSh=.35, lean=.08}, true)
 			b.fUa -= .2; b.bUa -= .3
-	elif st == "walk" or (st == "leave" and absf(vx) > 1):
+	elif st == "walk" or ((st == "leave" or st == "win") and absf(vx) > 1):
 		var dirk = 1.0 if vx * face >= 0 else -1.0
 		var p = anim * (15.0 if boots > 0 or (st == "leave" and leave_v == 1) else 11.0) * dirk
 		b.bTh = -.1 + sin(p) * .45

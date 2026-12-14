@@ -68,14 +68,18 @@ static func background(g, pn: Pen) -> void:
 			"beach": SeaDraw.beach(g, pn, dt, now)
 			"ship": SeaDraw.ship(g, pn, dt, now)
 		SeaDraw.mood(g, pn, now)
+		pn.alpha = g.obj_a
 		_arena(g, pn, now)
+		pn.alpha = 1.0
 		if g.dim > .005:
 			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
 		_ground_life(g, pn, dt, now)
 		if not g.quake.is_empty():
 			_cracks(g, pn, now)
+		pn.alpha = g.obj_a
 		for d in g.drops:
 			Art.drop(pn, d, now)
+		pn.alpha = 1.0
 		for f in g.F:
 			Art.under(pn, f)
 		return
@@ -85,8 +89,10 @@ static func background(g, pn: Pen) -> void:
 			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
 		_ground_life(g, pn, dt, now)
 		_leap_fx(g, pn, now)
+		pn.alpha = g.obj_a
 		for d in g.drops:
 			Art.drop(pn, d, now)
+		pn.alpha = 1.0
 		for f in g.F:
 			Art.under(pn, f)
 		return
@@ -110,14 +116,18 @@ static func background(g, pn: Pen) -> void:
 	_cacti(g, pn, now)
 	SeaDraw.mood(g, pn, now)
 	_tumble(pn, dt)
+	pn.alpha = g.obj_a
 	_arena(g, pn, now)
+	pn.alpha = 1.0
 	if g.dim > .005:
 		pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
 	_ground_life(g, pn, dt, now)
 	if not g.quake.is_empty():
 		_cracks(g, pn, now)
+	pn.alpha = g.obj_a
 	for d in g.drops:
 		Art.drop(pn, d, now)
+	pn.alpha = 1.0
 	for f in g.F:
 		Art.under(pn, f)
 
@@ -298,6 +308,7 @@ static func _ground_life(g, pn: Pen, dt: float, now: float) -> void:
 	for q in g.puddles:
 		var a = min(1.0, q.life / 2.0)
 		var c: Color = Color.from_hsv(fmod(now * .2, 1.0), .7, 1.0) if q.rain else q.c
+		a *= g.obj_a
 		pn.ellipse(Vector2(q.x, GY + 3), q.w, q.w * .22, Color(c, .65 * a))
 		pn.ellipse(Vector2(q.x - q.w * .3, GY + 2), q.w * .25, q.w * .05, Color(1, 1, 1, .45 * a))
 
@@ -416,8 +427,9 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	var ut = Lang.t("ult_spent") if g.ult_used else (Lang.t("ult_ready") if f.ul >= 100 else (Lang.t("ult_enemy") if locked else Lang.t("ult_pct", {n=int(f.ul)})))
 	text(ci, Vector2(x + w * .75 + 6 if dir > 0 else x + w - w * .75 - 6, y + 28), ut, 11, Color("#ffb09c"), al, 0, Color.BLACK, ThemeDB.fallback_font)
 	var nx = x if dir > 0 else x + w
-	text(ci, Vector2(nx + 2, y + 50), Lang.t("n_" + f.ch.key), 20, Color("#1b0f1c"), al)
-	text(ci, Vector2(nx, y + 48), Lang.t("n_" + f.ch.key), 20, Color("#fff3e4"), al)
+	var nm: String = Lang.t("n_" + f.ch.key) + (" II" if f.alt else "")
+	text(ci, Vector2(nx + 2, y + 50), nm, 20, Color("#1b0f1c"), al)
+	text(ci, Vector2(nx, y + 48), nm, 20, Color("#fff3e4"), al)
 	var tags = []
 	if f.inv.size() > 0:
 		tags.append(("▸" if f.cur < 0 else "") + Lang.t("fists"))
@@ -1336,6 +1348,9 @@ static func _port(g, pn: Pen, dt: float, now: float) -> void:
 # =============================== arena objects ===============================
 static func _arena(g, pn: Pen, now: float) -> void:
 	for p in g.props:
+		# splashed with rainbow coolant: the object shimmers through the colours, then fades back to normal
+		var rb: float = p.get("rb", 0.0)
+		pn.tint = Color.from_hsv(fmod(now * .6 + p.x * .004, 1.0), .75, 1.0, min(1.0, rb) * .7) if rb > 0 else Color(0, 0, 0, 0)
 		var wob = sin(now * 30.0) * p.wob * .12
 		var x: float = p.x
 		if p.broken or p.taken:
@@ -1425,10 +1440,12 @@ static func _arena(g, pn: Pen, now: float) -> void:
 			pn.ring(Vector2(s.x, GY + 2), D.STRIKE.r * (1.4 - k * .4), Color(.8, .95, 1, .8), 2)
 
 ## Spikes, lightning bolts and the ejected pilot drawn above the fighters.
+	pn.tint = Color(0, 0, 0, 0)
+
 static func _boss_fx(g, pn: Pen, now: float) -> void:
 	var me = g.F[g.me()]
 	for p in g.props:
-		if not p.hz and not p.taken and absf(me.x - p.x) < 64 and g.ph == "fight" and me.y >= 0:
+		if not p.hz and not p.taken and absf(me.x - p.x) < 64 and g.ph == "fight" and me.y >= 0 and g.obj_a > .9:
 			text(pn.ci, Vector2(p.x, GY - 214), Lang.t("pick_hint"), 15, Color("#ffe9a8"), 0, 4, Color(.1, .05, .05, .85))
 	for s in g.spikes:
 		var up = s.t - .35

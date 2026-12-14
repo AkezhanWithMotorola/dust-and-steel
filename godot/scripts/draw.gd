@@ -71,6 +71,13 @@ static func item(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 static func drop(pn: Pen, d: Dictionary, now: float) -> void:
 	if d.landed and d.life < 3.0 and int(now / 0.12) % 2 == 1:
 		return
+	var rb: float = d.get("rb", 0.0)
+	if rb > 0:
+		pn.tint = Color.from_hsv(fmod(now * .6 + d.x * .004, 1.0), .75, 1.0, min(1.0, rb) * .7)
+	_drop(pn, d, now)
+	pn.tint = Color(0, 0, 0, 0)
+
+static func _drop(pn: Pen, d: Dictionary, now: float) -> void:
 	var is_w: bool = D.WP.has(d.type)
 	if d.landed:
 		pn.ellipse(Vector2(d.x, D.GY + 2), 46, 10, Color("#ffcf6b33") if is_w else Color("#ff5a7a33"))
@@ -274,6 +281,17 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 			glows.append([pn.M * core, Color(1, .5, .1), 9.0 * pulse])
 
 	_head(pn, f, head, fc, pl, ghost, fl, hurt1, hurt2, glows)
+	if f.alt and not ghost and not f.boss:
+		# second costume: a headband with two long tails streaming behind, and a sash across the chest
+		var bandc: Color = C.call(pl.acc)
+		pn.line(head + Vector2(-fc * 15, -11), head + Vector2(fc * 15, -13), bandc, 6)
+		var knot = head + Vector2(-fc * 15, -11)
+		for k2 in 2:
+			var tail = PackedVector2Array([knot])
+			for j in range(1, 6):
+				tail.append(knot + Vector2(-fc * j * 8, j * (2.0 + k2 * 2.5) + sin(f.anim * 9.0 + j * .9 + k2) * (1.5 + j)))
+			pn.polyline(tail, bandc, 4.0 - k2)
+		pn.line(sh + Vector2(-fc * 8, -4), hip + Vector2(fc * 10, -6), Color(bandc, .9), 5)
 
 	leg.call(P.fTh, P.fSh, pl.leg, pl.main)
 	var hand: Vector2 = arm.call(P.fUa, P.fFa, pl.main, pl.skin if pl.org else pl.main, f.wp.type if f.wp != null else "")

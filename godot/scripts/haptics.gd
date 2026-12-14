@@ -29,7 +29,10 @@ const PATTERNS := {
 	"foe_beat_named": [[34, .85, 18], [16, .4, 0]], # a named combo's finishing blow
 	# big moments
 	"ult": [[10, .2, 10], [12, .35, 10], [14, .5, 10], [18, .7, 10], [30, 1.0, 0]],
-	"finisher": [[35, .8, 110], [60, 1.0, 260], [35, .8, 110], [60, 1.0, 0]],
+	"finisher": [[45, .8, 110], [80, 1.0, 260], [45, .8, 110], [80, 1.0, 0]],
+	"fin_hit": [[38, .75, 0]],                      # each blow inside a finisher
+	"fin_heavy": [[70, 1.0, 25], [30, .5, 0]],      # slams, explosions inside a finisher
+	"fin_kill": [[120, 1.0, 50], [60, .7, 40], [40, .45, 40], [25, .25, 0]],
 	"ko": [[90, 1.0, 60], [50, .6, 50], [30, .35, 40], [15, .2, 0]],
 	"boom": [[70, 1.0, 20], [40, .5, 0]],
 	"quake": [[120, .4, 40], [120, .6, 40], [200, .9, 0]],
@@ -52,7 +55,7 @@ var _prio = 0
 var played: Array = []      # names, for tests
 var tap: Callable           # sees every pattern asked for (multiplayer forwards some to player 2)
 
-const PRIO := {"ko": 3, "finisher": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
+const PRIO := {"ko": 3, "finisher": 3, "fin_kill": 3, "fin_heavy": 3, "fin_hit": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
 	"hurt_heavy": 2, "boom": 2, "quake": 2, "combo": 1, "hurt": 1, "foe_beat1": 1, "foe_beat2": 1, "foe_beat_named": 1, "grab": 1, "parry": 1, "slip": 1, "revive": 2}
 
 func _ready() -> void:

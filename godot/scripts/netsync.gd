@@ -15,7 +15,7 @@ const GAME_VARS := ["ph", "pT", "round_n", "wins", "timer", "msg", "msg_t", "msg
 ## Bots: everything that moves on its own besides the two players.
 const SEA_BOTS := ["gulls", "eggs", "chicks", "fish"]
 const GAME_BOTS := ["lizard", "pilot", "boxes"]
-const FIGHTER_SKIP := ["i", "ch", "ch0"]
+const FIGHTER_SKIP := ["i", "ch", "ch0", "alt"]
 const BUTTONS := ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab"]
 
 # ---------------------------------------------------------------- values
@@ -140,6 +140,7 @@ static func apply(g, s: Dictionary) -> void:
 		var id = int(s.F[i].id)
 		if g.F[i].id != id:
 			g.F[i] = Fighter.new(i, id)
+	if g.F[0].id == g.F[1].id: g.F[1].make_alt()
 	for i in 2:
 		var fs: Dictionary = s.F[i]
 		for k in fs:

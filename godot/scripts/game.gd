@@ -120,6 +120,9 @@ var T = {}                # blended time-of-day palette
 # multiplayer (net.gd): the host runs the match, the guest draws the host's snapshots
 var hud: Node2D            # health bars, timer, balance
 var cine = 0.0             # 0..1, smoothed: how much a cutscene has taken over the screen
+var obj_a = 1.0            # 0..1, smoothed: arena objects fade out during an ultra, grab or finisher
+var _fin_hap = 0.0         # last finisher impact felt (real seconds)
+var side_ab = 1.0          # which side player 2 is on (+1 right of player 1), kept while both stand
 var dim = 0.0              # smoothed darkening behind the ultra combo
 var last_fall = -1         # the last knockout fall style, so the next one differs
 var mp_playing = false     # a multiplayer match is running
@@ -228,10 +231,19 @@ func _build_layers() -> void:
 # ======================= helpers =======================
 func sfx(k: String, src = null, db := 0.0) -> void:
 	Sfx.play(k, src, db)
+	# a finisher is felt blow by blow: every impact sound of its timeline gives a beat
+	if fin != null and k in FIN_HAP and (human(fin.a) or human(fin.d)):
+		var tnow = Time.get_ticks_msec() / 1000.0
+		if tnow - _fin_hap > .07:
+			_fin_hap = tnow
+			Haptics.play(FIN_HAP[k])
 	if mp_playing and Net.is_host():
 		var at = src
 		if src is Dictionary: at = {x=src.x, y=src.y}
 		sfx_out.append([k, NetSync.enc(at, F), db])
+
+const FIN_HAP := {"p": "fin_hit", "k": "fin_hit", "sword": "fin_hit", "clang": "fin_hit", "blk": "fin_hit", "snap": "fin_hit",
+	"thud": "fin_heavy", "boom": "fin_heavy", "roar": "fin_heavy", "ult": "fin_heavy"}
 
 ## A fighter steered by a person: the player, and in multiplayer both fighters.
 func human(f) -> bool:
@@ -277,6 +289,15 @@ func fluid_c(f) -> Color:
 	if f.rain:
 		return Color.from_hsv(fmod(now * 250.0 / 360.0 + f.x * 3 / 360.0, 1.0), .7, 1.0)
 	return f.ch.get("fl", Color("#5fd0ff"))
+
+## Rainbow coolant splashed near arena objects and dropped items paints them; the paint wears off in a few seconds.
+func _paint_rainbow(x: float) -> void:
+	for q in props:
+		if absf(q.x - x) < 80 and not q.get("broken", false):
+			q["rb"] = min(1.6, q.get("rb", 0.0) + .5)
+	for d in drops:
+		if absf(d.x - x) < 60:
+			d["rb"] = min(1.6, d.get("rb", 0.0) + .5)
 
 func leak_splash(o, dir: float, n: int) -> void:
 	for k in n:
@@ -491,6 +512,7 @@ func do_hit(f, o) -> void:
 			leak_splash(o, f.face, 8)
 			if o.rain and not o.rain_seen:
 				o.rain_seen = true
+				o.rain_t = 7.0
 				callout(o, Lang.t("c_rainbow"), Color("#ffd27a"))
 		o.flash = .1
 		f.en = min(100.0, f.en + 12)
@@ -517,10 +539,71 @@ func do_hit(f, o) -> void:
 		elif counter: callout(f, Lang.t("c_counter"), Color("#8ffff0"))
 		elif mixed: callout(f, Lang.t("c_mixed"), Color("#ffd27a"))
 		elif kc: callout(f, Lang.t("c_kicks"), Color("#ff9b8f"))
+	_wall_push(f, o, A)
+	if not blocking and o.hp > 0:
+		_corner_press(f, o)
 	if f.atk == "w":
 		break_check(f)
 	if o.hp <= 0:
 		knock_out(f, o)
+
+## Against a wall the victim has nowhere to fly, so the attacker recoils instead: no endless pinning.
+func _wall_push(f, o, A: Dictionary) -> void:
+	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
+	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
+	var pinned: bool = (f.face < 0 and o.x <= lo + 8) or (f.face > 0 and o.x >= hi - 8)
+	if pinned and f.y >= -10:
+		f.vx = -f.face * A.kb * .55
+
+## Hits landed on a fighter pinned in a corner add up; the fourth in a row starts the corner finisher.
+func _corner_press(f, o) -> void:
+	var wall: bool = (o.x <= 80.0 and f.x > o.x) or (o.x >= 880.0 and f.x < o.x)
+	if not wall or f.boss or o.boss or map == "ship":
+		o.cpress = 0
+		return
+	if clk - o.cpress_t > 1.6:
+		o.cpress = 0
+	o.cpress += 1
+	o.cpress_t = clk
+	if o.cpress >= 4 and fin == null and grab == null and cut == null and ph == "fight" and o.st != "ko" and not o.hidden:
+		o.cpress = 0
+		start_corner(f, o)
+
+const CORNER_T := 2.55
+
+## Corner finisher: a flurry against the wall, then the attacker drags the victim out to the open middle and slams it.
+## It knocks out only a victim that was already low; otherwise the fight goes on from the centre.
+func start_corner(f, o) -> void:
+	if human(f) or human(o): Haptics.play("finisher")
+	f.atk = ""; o.atk = ""; f.extra = null; o.extra = null
+	f.vx = 0.0; o.vx = 0.0; o.vy = 0.0; o.y = 0.0
+	f.face = 1.0 if o.x > f.x else -1.0
+	o.face = -f.face
+	set_st(f, "fin"); set_st(o, "fin_d")
+	f.pose_ovr = FP.guard
+	o.pose_ovr = VP.daze
+	fin = {a=f, d=o, t=0.0, kind="corner", ev={}, x0=f.x, dx0=o.x, lethal=o.hp <= o.hpmax * D.FIN_HP, hp0=o.hp}
+	slow = .2
+	white = .2
+	sfx("ult", f)
+	callout(f, Lang.t("fin_corner"), Color("#ff9b6b"))
+
+## Keeps the two bodies apart. Which side each one is on is remembered while both are on the ground, so a fighter
+## pinned against a wall can never be walked through; jumping over is the only way to swap sides. When one of them
+## is against the wall the other takes the whole push.
+func _separate(a, b) -> void:
+	var dx: float = b.x - a.x
+	var level: bool = absf(a.y - b.y) < 70
+	if not level or absf(dx) >= 46:
+		if absf(dx) > .5: side_ab = signf(dx)
+		return
+	if a.st == "ko" or b.st == "ko" or b.st == "flee" or b.st == "float" or fin != null or b.hidden or grab != null or a.overboard or b.overboard:
+		return
+	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
+	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
+	var mid: float = clampf((a.x + b.x) / 2, lo + 23, hi - 23)
+	a.x = mid - side_ab * 23
+	b.x = mid + side_ab * 23
 
 ## A different fall each time: on the back, face down, spinning, knees first or bouncing.
 ## Knees first needs the ground under the feet, so a fighter thrown through the air never gets it.
@@ -601,6 +684,13 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		if f.gl.t <= 0:
 			pop(f.x, GY + f.y - 195, Lang.t("gloves_over"), Color("#ff8fa3"))
 			remove_cur(f)
+	if f.rain and f.rain_seen:
+		f.rain_t -= dt
+		if f.rain_t <= 0:
+			# the rainbow coolant has run dry: the leak stops and the fluid is normal again
+			f.rain = false
+			f.leak = 0.0
+			callout(f, Lang.t("c_rainbow_end"), Color("#c9e8ff"))
 	if f.leak > 0 and f.st != "ko":
 		f.leak -= dt
 		f.hp = max(1.0, f.hp - .8 * dt)
@@ -761,7 +851,29 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	elif f.st == "ult":
 		f.vx = 0.0
 	elif f.st == "win":
-		f.vx = 0.0
+		if f.y >= 0: f.vx = 0.0
+		# never stand on a fallen body: step back first, facing it, then celebrate
+		# a body on the ground stretches from the feet to the head: measure to the nearest point of it
+		var head_x: float = o.x - o.face * o.ko_dir() * 150.0 * clampf(o.koA / 1.4, 0, 1)
+		var bmin: float = min(o.x, head_x)
+		var bmax: float = max(o.x, head_x)
+		var gap: float = 0.0 if (f.x > bmin and f.x < bmax) else min(absf(f.x - bmin), absf(f.x - bmax))
+		if o.st == "ko" and gap < 140 and f.y >= 0 and not f.sp.get("backed", false):
+			var away = -1.0 if (bmin + bmax) / 2 > f.x else 1.0
+			var room = (f.x > 70.0) if away < 0 else (f.x < 890.0)
+			if room:
+				f.vx = away * 230.0
+				f.face = -away
+				f.t = 0.0
+				if randf() < dt * 6: puff(f.x, 1)
+			else:
+				# stuck between the wall and the body: hop over it to the open side
+				f.vy = -720.0
+				f.vx = -away * 330.0
+				f.t = 0.0
+				sfx("whoosh", f, -8.0)
+		elif o.st == "ko" and gap >= 140 and o.koA > 1.2:
+			f.sp["backed"] = true
 		if (f.win_v == 1 or f.win_v == 4) and f.y >= 0 and f.t > .3:
 			f.hop_t -= dt
 			if f.hop_t <= 0:
@@ -1271,6 +1383,8 @@ func reset_fighters() -> void:
 	map = match_map if ph != "menu" and ph != "sel" else "canyon"
 	boss_fight = false
 	F = [Fighter.new(0, sel[0]), Fighter.new(1, sel[1])]
+	side_ab = 1.0
+	if F[0].id == F[1].id: F[1].make_alt()   # mirror match in multiplayer: player 2 wears the second costume
 
 func start_round() -> void:
 	var keep = [F[0].ul, F[1].ul] if round_n > 1 else [0.0, 0.0]
@@ -1354,6 +1468,7 @@ func end_round(w: int, why: String) -> void:
 		if not boss_fight:
 			wins[w] += 1
 		set_st(F[w], "win")
+		F[w].sp = {} if not F[w].boss else F[w].sp
 		F[w].win_v = randi() % 6
 		F[w].hop_t = .35
 		F[w].atk = ""
@@ -1507,11 +1622,7 @@ func step(dt: float) -> void:
 		cut_step(dt, cr.pp, cr.bs)
 	upd(a, b, pi, dt)
 	upd(b, a, ii, dt)
-	var dx: float = b.x - a.x
-	if absf(dx) < 46 and absf(a.y - b.y) < 70 and a.st != "ko" and b.st != "ko" and b.st != "flee" and b.st != "float" and fin == null and not b.hidden:
-		var p = (46 - absf(dx)) / 2 * (1.0 if dx >= 0 else -1.0)
-		a.x = clampf(a.x - p, 50, 910)
-		b.x = clampf(b.x + p, 50, 910)
+	_separate(a, b)
 	if fight and cut == null and grab == null:
 		drop_t -= dt
 		if drop_t <= 0 and drops.size() < (3 if boss_fight else 2):
@@ -1524,6 +1635,7 @@ func step(dt: float) -> void:
 				if has: t = "stick"
 			drops.append({type=t, x=140 + randf() * 680, y=-60.0, vy=0.0, rot=randf() * 6, landed=false, life=14.0})
 	for d in drops:
+		if d.get("rb", 0.0) > 0: d.rb = max(0.0, d.rb - dt * .3)
 		if not d.landed:
 			d.vy += 700 * dt; d.y += d.vy * dt; d.rot += dt * 6
 			if d.y >= GY - 8:
@@ -1642,6 +1754,8 @@ func step(dt: float) -> void:
 				found.w = min(60.0, found.w + 1.5); found.life = 8.0
 			elif puddles.size() < 12:
 				puddles.append({x=p.x, w=6.0, life=8.0, c=p.c, rain=p.get("rain", false)})
+			if p.get("rain", false):
+				_paint_rainbow(p.x)
 			continue
 		if p.k == "cloud":
 			p.vx *= .95; p.vy *= .95
@@ -1693,6 +1807,7 @@ func _process(delta: float) -> void:
 		lb += ((50.0 if c != null else 0.0) - lb) * min(1.0, rdt * 8)
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
 		cine += ((1.0 if in_cine else 0.0) - cine) * min(1.0, rdt * 7)
+		obj_a += ((0.0 if c != null else 1.0) - obj_a) * min(1.0, rdt * 5)
 		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * min(1.0, rdt * 7)
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else (F[0].x + F[1].x) / 2)
 		var hw = W / (2 * zoom)
@@ -2157,6 +2272,15 @@ func offer_revive() -> void:
 	ph = "revive"
 	pT = 0.0
 	msg = ""
+	# while the player decides, the enemy backs off the body and taunts
+	var b = F[1]
+	if b.st in ["idle", "walk", "atk", "hurt", "block", "parry"] and not b.hidden:
+		b.atk = ""
+		b.extra = null
+		set_st(b, "win")
+		b.sp = {}
+		b.win_v = [5, 3, 0, 4][randi() % 4]
+		b.hop_t = .35
 
 func decline_revive() -> void:
 	if ph != "revive":
@@ -2405,6 +2529,7 @@ func _update_arena(dt: float) -> void:
 	for q in fin_fx: q.t += dt
 	fin_fx = fin_fx.filter(func(q): return q.t < q.l)
 	for p in props:
+		if p.get("rb", 0.0) > 0: p.rb = max(0.0, p.rb - dt * .3)
 		if p.cd > 0: p.cd -= dt
 		if p.wob > 0: p.wob = max(0.0, p.wob - dt * 1.6)
 		if (p.broken or p.taken) and p.rt > 0:
@@ -2794,7 +2919,7 @@ func _box_step(dt: float) -> void:
 				b.x = clampf(b.x + b.dir * D.TEETH.v * dt, 30, W - 30)
 				if int(b.t * 12) != int((b.t - dt) * 12) and int(b.t * 12) % 3 == 0:
 					sfx("chomp", Vector2(b.x, GY), -16.0)
-				var can_hit = not v.hidden and v.st != "ko" and v.st != "rise" and not (v.st in DEATH_STATES)
+				var can_hit = not v.hidden and v.st != "ko" and v.st != "rise" and v.st != "grabbed" and not (v.st in DEATH_STATES) and grab == null and fin == null and cut == null
 				if can_hit and b.cd <= 0 and absf(v.x - b.x) < D.TEETH.r and v.y > -50:
 					b.cd = 1.0
 					b.bite = .25
@@ -2922,6 +3047,8 @@ func _fin_step(dt: float) -> void:
 	if t < .35:
 		a.pose_ovr = FP.guard
 	match F2.kind:
+		"corner":
+			_corner_step(F2, a, d, t, dt, E)
 		"fox":
 			if t >= .35 and t < 1.15:
 				a.pose_ovr = FP.whirl
@@ -3115,10 +3242,88 @@ func _fin_step(dt: float) -> void:
 					sfx("sword", d); d.pose_ovr = VP.jolt if i % 2 == 0 else VP.hit
 			if E.call("flash", 1.5):
 				white = .35; sparks(d.x, GY - 110, Color("#ff6a7d"), 40, 1.0, 6.3); d.pose_ovr = VP.kneel
-	if t >= D.FIN_T:
+	if F2.kind == "corner":
+		if t >= CORNER_T:
+			if F2.lethal: _fin_kill(a, d)
+			else: _corner_end(a, d, F2.hp0)
+	elif t >= D.FIN_T:
 		_fin_kill(a, d)
 
+func _corner_step(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
+	var fc: float = F2.get("fc", a.face)
+	F2["fc"] = fc
+	var dpos = Vector2(d.x, GY + d.y - 110)
+	# 1. a flurry while the victim is stuck against the wall
+	if t >= .3 and t < 1.25:
+		a.x = lerpf(a.x, d.x - fc * 70, min(1.0, dt * 10))
+	for i in 5:
+		if E.call("f" + str(i), .35 + i * .17):
+			a.pose_ovr = [FP.punch, FP.punch2, FP.kick, FP.punch, FP.slash][i]
+			d.pose_ovr = VP.hit if i % 2 == 0 else VP.jolt
+			var hit = dpos + Vector2(-fc * 10, (-30.0 if i != 2 else 30.0) + randf() * 20)
+			sparks(hit.x, hit.y, Color("#fff2b0"), 12, -fc)
+			_fx("ring", hit, Vector2.ZERO, .25, Color(1, .9, .6), 4)
+			sfx("k" if i == 2 else "p", d)
+			shake = max(shake, 7.0)
+			d.x += fc * 4.0   # pressed into the wall
+			chunks(d.x + fc * 26, GY - 80 - randf() * 80, Color(.55, .5, .45), 1)
+			if not F2.lethal:
+				d.hp = max(1.0, d.hp - 2.4 * a.ch.dm)
+	# 2. grabs it and drags it out of the corner, walking backwards
+	if E.call("grab", 1.25):
+		a.pose_ovr = FP.punch
+		d.pose_ovr = VP.limp
+		sfx("blk", d)
+		callout(a, Lang.t("fin_corner_drag"), Color("#ff9b6b"))
+		F2["ax0"] = a.x
+		F2["ax1"] = clampf(480.0 - fc * 60.0, 140, 820)
+	if t >= 1.25 and t < 2.0:
+		var k = smoothstep(1.25, 2.0, t)
+		a.x = lerpf(F2.ax0, F2.ax1, k)
+		d.x = a.x + fc * 62.0
+		d.y = -12.0 - sin(k * PI) * 10.0
+		var ph2 = t * 16.0
+		a.pose_ovr = {lean=-.3, fUa=1.45, fFa=1.5, bUa=1.3, bFa=1.6, bTh=-.1 + sin(ph2) * .45, bSh=-.5 - max(0.0, cos(ph2)) * .3, fTh=.3 - sin(ph2) * .45, fSh=-.2 - max(0.0, -cos(ph2)) * .3}
+		d.pose_ovr = VP.limp
+		if randf() < dt * 14: puff(d.x - fc * 10, 1)
+	# 3. swings it round over the shoulder and slams it down in the open
+	if E.call("lift", 2.0):
+		a.pose_ovr = FP.up
+		d.y = -150.0
+		d.vy = 0.0
+		d.x = a.x
+		sfx("whoosh", a)
+	if E.call("slam", 2.2):
+		a.pose_ovr = FP.slam
+		d.y = 0.0
+		d.x = clampf(a.x - fc * 75.0, 70, 890)
+		d.pose_ovr = VP.kneel
+		shake = 18; white = .25
+		sfx("boom", d); puff(d.x, 16)
+		_fx("ring", Vector2(d.x, GY), Vector2.ZERO, .6, Color(1, .8, .5), 8)
+		if not F2.lethal:
+			d.hp = max(1.0, d.hp - 6.0 * a.ch.dm)
+
+## The non-lethal corner finisher ends with the victim knocked onto its back in the middle; the round goes on.
+func _corner_end(a, d, hp0: float) -> void:
+	a.pose_ovr = null
+	d.pose_ovr = null
+	fin = null
+	d.atk = ""
+	set_st(d, "hurt")
+	d.hurt_v = "high"
+	d.stun = .9
+	d.vy = -260
+	d.face = 1.0 if a.x > d.x else -1.0
+	d.vx = -d.face * 120
+	set_st(a, "idle")
+	a.x = clampf(a.x, 50, 910)
+	d.x = clampf(d.x, 50, 910)
+	pop(d.x, GY - 230, "-" + str(int(round(max(0.0, hp0 - d.hp)))), Color("#ff9b6b"))
+	if human(a) or human(d): Haptics.play("fin_heavy")
+
 func _fin_kill(a, d) -> void:
+	if human(a) or human(d): Haptics.play("fin_kill")
 	a.hidden = false
 	a.pose_ovr = null
 	d.pose_ovr = null
@@ -3243,7 +3448,7 @@ func _arena_mood(w: int) -> void:
 
 # ======================= multiplayer =======================
 ## Vibrations that belong to the whole arena, so player 2 feels them too (the rest it works out from its own hits).
-const HAP_SHARED := ["wave", "sway", "quake", "ko", "ult", "finisher", "boom"]
+const HAP_SHARED := ["wave", "sway", "quake", "ko", "ult", "finisher", "boom", "fin_hit", "fin_heavy", "fin_kill"]
 
 func _on_net(m: Dictionary) -> void:
 	match m.get("t", ""):

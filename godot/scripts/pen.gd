@@ -5,6 +5,7 @@ extends RefCounted
 var ci: CanvasItem
 var M = Transform2D.IDENTITY
 var alpha = 1.0
+var tint := Color(0, 0, 0, 0)   # every colour is pulled towards tint.rgb by tint.a (rainbow-painted objects)
 var _stack: Array[Transform2D] = []
 
 func _init(item: CanvasItem) -> void:
@@ -21,8 +22,11 @@ func reset() -> void:
 	M = Transform2D.IDENTITY
 	_stack.clear()
 	alpha = 1.0
+	tint = Color(0, 0, 0, 0)
 
 func _c(col: Color) -> Color:
+	if tint.a > 0:
+		return Color(lerpf(col.r, tint.r, tint.a), lerpf(col.g, tint.g, tint.a), lerpf(col.b, tint.b, tint.a), col.a * alpha)
 	return Color(col.r, col.g, col.b, col.a * alpha)
 
 func _sc() -> float:

@@ -106,6 +106,50 @@ func _run() -> void:
 		if not player_side:
 			await until(func(): return game.ph == "end" or game.ph == "revive", 60)
 			check(game.ph == "end", "no revive offer after being finished (" + game.ph + ")")
+	# ---- corner: pinning, wall recoil, the corner finisher
+	_pair(0, 5)
+	game.map = "canyon"
+	var ca = game.F[0]; var cd = game.F[1]
+	cd.x = 60.0; ca.x = 140.0; ca.face = -1.0; cd.face = 1.0
+	game.side_ab = -1.0
+	var crossed = false
+	Input.action_press("left")
+	for i in 90:
+		_calm()
+		await process_frame
+		if ca.x < cd.x - 1 and ca.y > -20: crossed = true
+	Input.action_release("left")
+	check(not crossed and ca.x - cd.x >= 44, "walking into a cornered enemy never passes through it (gap " + str(int(ca.x - cd.x)) + ")")
+	_pair(0, 5)
+	ca = game.F[0]; cd = game.F[1]
+	cd.x = 52.0; ca.x = 120.0; ca.face = -1.0; cd.face = 1.0
+	game.side_ab = -1.0
+	game.start_atk(ca, "p", 0)
+	await until(func(): return ca.hit_done, 30)
+	await frames(2)
+	check(ca.vx > 20, "hitting a fighter against the wall pushes the attacker back (vx " + str(int(ca.vx)) + ")")
+	_pair(0, 5)
+	ca = game.F[0]; cd = game.F[1]
+	cd.x = 60.0; ca.x = 125.0; ca.face = -1.0; cd.face = 1.0
+	game.side_ab = -1.0
+	var hp0 = cd.hp
+	for i in 4:
+		cd.cpress_t = game.clk
+		game._corner_press(ca, cd)
+	check(game.fin != null and game.fin.kind == "corner", "four hits on a pinned fighter start the corner finisher")
+	await until(func(): return game.fin == null, 400)
+	await frames(3)
+	check(cd.x > 250 and cd.hp < hp0 and cd.hp > 0 and cd.st != "ko", "corner finisher drags the victim out to the open (x " + str(int(cd.x)) + ", hp " + str(int(hp0)) + " -> " + str(int(cd.hp)) + ")")
+	_pair(0, 5)
+	ca = game.F[0]; cd = game.F[1]
+	cd.x = 60.0; ca.x = 125.0; ca.face = -1.0; cd.face = 1.0; cd.hp = 15.0
+	game.side_ab = -1.0
+	for i in 4:
+		cd.cpress_t = game.clk
+		game._corner_press(ca, cd)
+	await until(func(): return game.fin == null, 400)
+	await frames(3)
+	check(cd.st == "ko" and cd.finished, "corner finisher on a low-HP fighter knocks it out")
 	# ---- Hamilion
 	game.quit_to_menu()
 	await frames(5)
