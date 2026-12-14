@@ -33,7 +33,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/game.gd` | main scene: game flow, combat, grab, ultra, bot driver, camera, layers |
 | `scripts/fighter.gd` | fighter state + target pose |
 | `scripts/draw.gd` | procedural fighters, weapons, items |
-| `scripts/render.gd` | sky, canyon, campfire, scenery, effects, HUD, loading tips |
+| `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot |
 | `scripts/lang.gd` | EN/RU strings |
@@ -88,6 +88,7 @@ Beating (or losing to) Inferno never counts as a round: the interrupted round wi
 ## Real loading
 The loading screen synthesises every sound and draws every sprite once; the bar shows real progress.
 It closes only when all assets are ready, and plays a chime at that moment.
+While it loads, the two picked fighters spar on the paper stage under a small AI (`Render._spar_step`): they close in, punch, kick, chain short combos, block, jump and step back, with hit sparks and sounds. The tip text stays underneath.
 
 ## Signed Android APK
 `./build.sh android` builds a release APK signed with the "Dust-GD" key from `../signing/`.
@@ -101,7 +102,7 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
    - `ANDROID_KEY_PASSWORD`: the password from `../signing/password.txt`.
 2. Each release: raise `version/code` in `export_presets.cfg`, commit, then push a tag: `git tag v1.5.2 && git push origin v1.5.2`. The version name is taken from the tag. You can also start it by hand from the Actions tab ("Run workflow").
 
-## Arenas, arena objects and four bosses
+## Arenas, arena objects and bosses
 - **Arenas:** Canyon, Snow Pass, Bamboo Temple and Storm Port, each with its own light. Pick one on the select screen or leave it on Random.
 - **Arena objects:**
   - Hazards: cactus, snowman, lantern and crates. A fighter knocked into one takes damage. A grab throws the enemy at the nearest hazard. Snowmen, lanterns and crates break and come back later.
@@ -114,6 +115,9 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 | Frost | Snow Pass | Ice spikes run along the ground (jump over them). Ice armour blocks hits from the front and slows his turning. | Shatters |
 | Shade | Bamboo Temple | Vanishes into smoke and comes back behind the player. Jumps and throws a fan of kunai. | Turns into crows |
 | Thunder | Storm Port | Charges across the arena; hitting a wall stuns it. Calls lightning on marked spots. | Pilot ejects with a parachute |
+| Confetti | Big top (circus) | Winds up a chattering-teeth box and lobs it: it lands, hops after the player and bites once (any strike smashes it, +8 special). Shoots a toy blaster: three laser bolts (block or jump). | Goes off like a balloon, zips around the tent and pops into confetti |
+
+**Confetti's entrance.** Its loading screen is a short cutscene (`Render._confetti_intro`, about 4.7 s): a gift box shakes, the lid blows off in a burst of confetti, the clown springs out on a spring, hops down, winds up a teeth box that runs off chattering, then fires the blaster and its name slams in. Confetti can also burst into a regular match (Hamilion stays in the Bosses menu only).
 
 - Test: `godot --fixed-fps 60 --path . -s tools/arena_test.gd`
 
@@ -194,13 +198,13 @@ Test: `godot --fixed-fps 60 --path . -s tools/sea_test.gd`
 
 **Who sends what.** Player 1's copy (the host, port 83) runs the whole match; player 2's copy only sends input and draws what it receives.
 - Host → player 2, once per match: the arena as XML (`NetSync.map_xml`: arena id, time of day, both fighters, every arena object with typed attributes).
-- Host → player 2, every frame (`NetSync.snapshot`, ZSTD-compressed, about 2–4 KB): player 1's movement (X/Y, speed, facing) and pressed buttons (`p1`), the buttons player 2 may use right now (`avail`: punch, kick, block, special, ultra, grab, swap, finisher, ultra parry…), the bots' movements (`bots`: gulls, eggs, chicks, fish, Hamilion's lizard, Thunder's pilot), both fighters, particles, projectiles, the sea and the round state, plus the sounds and arena-wide vibrations of that frame.
+- Host → player 2, every frame (`NetSync.snapshot`, ZSTD-compressed, about 2–4 KB): player 1's movement (X/Y, speed, facing) and pressed buttons (`p1`), the buttons player 2 may use right now (`avail`: punch, kick, block, special, ultra, grab, swap, finisher, ultra parry…), the bots' movements (`bots`: gulls, eggs, chicks, fish, Hamilion's lizard, Thunder's pilot, Confetti's teeth boxes), both fighters, particles, projectiles, the sea and the round state, plus the sounds and arena-wide vibrations of that frame.
 - Player 2 → host, every frame (`NetSync.guest_input`): its movement on X/Y, the buttons held, and a press counter per button, so a press is never lost with a dropped packet.
 - Reliable messages: hello/welcome, fighter picks, votes, start (with the XML), loaded, match over, bye.
 
 **Ports.** Ports below 1024 need admin rights on Android, Linux and macOS. When port 83 cannot be opened the room uses **8383** and says so; player 2 finds it by the broadcast, and when typing an address it tries 83 first, then 8383. On Windows port 83 opens normally. The browser build has no UDP sockets, so the Multiplayer button is hidden there.
 
-**What changes in a multiplayer match.** No bot, no surprise bosses, no revives, no Bunty rewards, no bot learning. Both fighters can parry each other's strikes and the ultra combo (the rings show for whoever is being hit). Pause only opens the card with Menu: the other player keeps playing. Player 2 feels its own hits, the hits it takes, the enemy's wind-up and each beat of an enemy combo, plus waves, quakes and KOs.
+**What changes in a multiplayer match.** No bot, no surprise bosses, no revives, no Bunty rewards. The bot still learns in the background: both copies watch both players' moves (`_watch`) and fill the bot's player model and its answers (`Brain.watch`), saved when the match ends; the stats card shows how many moves it picked up there. Both fighters can parry each other's strikes and the ultra combo (the rings show for whoever is being hit). Pause only opens the card with Menu: the other player keeps playing. Player 2 feels its own hits, the hits it takes, the enemy's wind-up and each beat of an enemy combo, plus waves, quakes and KOs.
 
 **Android.** The APK now asks for `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` and `CHANGE_WIFI_MULTICAST_STATE`.
 
@@ -209,3 +213,10 @@ Test (two copies, real time, no `--fixed-fps`):
 godot --headless --path . -s tools/net_test.gd -- host &
 godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type 127.0.0.1, "drop" to both for a host leaving mid-fight
 ```
+
+## Confetti, falls, the ship exit, cutscene fades, finishers (1.7.0)
+- **Varied KO falls** (`Fighter.ko_style`): on the back, face down, a spin, knees buckling first, or a bounce. The same fall never plays twice in a row; a thrown or airborne fighter never buckles at the knees.
+- **Ship exit:** the winner who leaves the ship sprints to the deck edge, jumps over the rail and floats away under a parachute in their colours ("See you on shore!").
+- **Smooth cutscenes:** during an ultra, grab, finisher, the boss summon and the ship voyage, the HP bars, timer, coins, pause button and touch pad fade out and back in instead of vanishing; the combo-cutscene darkening fades too.
+- **Finishers:** pressing Punch a moment before Block now still starts the finisher (it used to start a jab).
+- **Smarter bot:** continues a combo only when the hit landed (mixing punches and kicks, or three punches against a block), throws its ultra into an opening (a stagger, a whiffed strike, a jump), grabs a player who turtles, and backs off at low HP when the player's ultra is ready.

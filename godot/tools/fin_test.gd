@@ -71,6 +71,15 @@ func _run() -> void:
 	check(not game.can_finish(game.F[0], game.F[1]), "no finisher at 50% HP")
 	game.F[1].hp = game.F[1].hpmax * .2
 	check(game.can_finish(game.F[0], game.F[1]), "finisher available in round 2 at 20% HP")
+	# punch a hair before block (how it goes on a touch screen): still a finisher, not a jab
+	Input.action_press("punch")
+	await frames(2)
+	Input.action_press("block")
+	await frames(3)
+	Input.action_release("punch"); Input.action_release("block")
+	check(game.fin != null, "finisher with punch pressed just before block")
+	await until(func(): return game.fin == null, 600)
+	await until(func(): return game.ph == "fight", 600)
 	await frames(5)
 	_shot("w_fin_prompt")
 	# ---- every fighter's finisher (player side: Punch + Block keys; enemy side: the bot finishes the player)

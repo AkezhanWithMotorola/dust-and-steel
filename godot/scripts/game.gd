@@ -94,6 +94,7 @@ var props: Array = []      # arena objects (hazards and pickables)
 var spikes: Array = []     # Frost's ice spikes
 var strikes: Array = []    # Thunder's lightning
 var pilot = null           # Thunder's ejected pilot
+var boxes: Array = []      # Confetti's wind-up teeth boxes
 var boss_mode = false      # a chosen boss fight from the Bosses menu
 var boss_id = 10
 var flash_t = 0.0          # storm lightning flash
@@ -117,6 +118,10 @@ var move_was = 0
 var now = 0.0
 var T = {}                # blended time-of-day palette
 # multiplayer (net.gd): the host runs the match, the guest draws the host's snapshots
+var hud: Node2D            # health bars, timer, balance
+var cine = 0.0             # 0..1, smoothed: how much a cutscene has taken over the screen
+var dim = 0.0              # smoothed darkening behind the ultra combo
+var last_fall = -1         # the last knockout fall style, so the next one differs
 var mp_playing = false     # a multiplayer match is running
 var sfx_out: Array = []    # host: sounds of this frame, for the guest
 var hap_out: Array = []    # host: arena-wide vibrations of this frame, for the guest
@@ -214,6 +219,11 @@ func _build_layers() -> void:
 	overlay = Node2D.new()
 	add_child(overlay)
 	overlay.draw.connect(_draw_overlay)
+	# bars and timer on their own node, so a cutscene fades them out instead of cutting them
+	hud = Node2D.new()
+	hud.show_behind_parent = true
+	overlay.add_child(hud)
+	hud.draw.connect(func(): Render.hud_bars(self, Pen.new(hud)))
 
 # ======================= helpers =======================
 func sfx(k: String, src = null, db := 0.0) -> void:
@@ -512,6 +522,18 @@ func do_hit(f, o) -> void:
 	if o.hp <= 0:
 		knock_out(f, o)
 
+## A different fall each time: on the back, face down, spinning, knees first or bouncing.
+## Knees first needs the ground under the feet, so a fighter thrown through the air never gets it.
+func _pick_fall(o, thrown: bool) -> void:
+	var styles = [0, 1, 2, 4] if (thrown or o.y < -5) else [0, 1, 2, 3, 4]
+	var s: int = styles[randi() % styles.size()]
+	if s == last_fall:   # never the same fall twice in a row
+		s = styles[(styles.find(s) + 1 + randi() % (styles.size() - 1)) % styles.size()]
+	last_fall = s
+	o.ko_style = s
+	o.spin_t = 0.0
+	if s == 4: o.koV = 3.4   # hits the ground hard enough to bounce twice
+
 func knock_out(f, o) -> void:
 	if o.st == "ko" or o.st == "flee":
 		return
@@ -527,6 +549,7 @@ func knock_out(f, o) -> void:
 	f.extra = null
 	set_st(o, "ko")
 	o.koA = 0.0; o.koV = 2.5; o.ko_land = false
+	_pick_fall(o, f.i == 0)
 	slow = .9; shake = 14
 	sfx("ko", o)
 	do_blur(o.x, GY - 100, 1.4)
@@ -545,6 +568,9 @@ func knock_out(f, o) -> void:
 		o.vx = f.face * 340
 		o.vy = -420
 		o.face = -f.face
+		if o.ko_style == 3:   # knees buckle: the blow does not lift it, it sinks where it stands
+			o.vx = f.face * 70
+			o.vy = 0.0
 
 func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.overboard:
@@ -624,12 +650,25 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	var gr: bool = f.y >= 0
 	var spd: float = (1.6 if f.boots > 0 else 1.0) * f.ch.spd * (.45 if f.slow_t > 0 else 1.0)
 	if f.st == "ko":
-		f.koV += (3.0 if f.y < 0 else 16.0) * dt
+		var buckle: bool = f.ko_style == 3 and not f.ko_land and f.t < .45 and f.y >= 0
+		if buckle:
+			# knees first: stays upright a moment while the legs give way
+			f.koV = 0.0
+			f.vx *= exp(-10 * dt)
+		else:
+			if f.ko_style == 3 and f.koV == 0.0 and not f.ko_land: f.koV = 1.2
+			f.koV += (3.0 if f.y < 0 else (9.0 if f.ko_style == 3 else 16.0)) * dt
+		if f.ko_style == 2 and not f.ko_land and f.t < .7:
+			# spins on the spot before going down
+			f.spin_t += dt
+			if f.spin_t > .09:
+				f.spin_t = 0.0
+				f.face = -f.face
 		f.koA += f.koV * dt
 		if f.koA >= 1.5:
 			f.koA = 1.5
 			if f.koV > 1.2:
-				f.koV = -f.koV * .32
+				f.koV = -f.koV * (.6 if f.ko_style == 4 else .32)
 				if not f.ko_land:
 					f.ko_land = true
 					f.t = 0.0
@@ -657,6 +696,23 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 					puff(f.x, 6)
 			2:   # strolls away, hands behind the head
 				f.vx = f.flee_dir * 190.0
+			3:   # ship: sprints to the side, leaps over the rail and parachutes away over the sea
+				var edge: float = (Sea.DECK_R - 40.0) if f.flee_dir > 0 else (Sea.DECK_L + 40.0)
+				if not f.flee_jump:
+					f.vx = f.flee_dir * (240.0 + min(1.0, f.t) * 120.0)
+					if (f.x - edge) * f.flee_dir >= 0 and f.y >= 0:
+						f.flee_jump = true
+						f.vy = -720.0
+						sfx("whoosh", f)
+						puff(f.x, 8)
+				else:
+					f.vx = f.flee_dir * 135.0 + sin(f.t * 2.4) * 30.0
+					if f.vy > 40.0 or f.chute > 0:
+						if f.chute == 0.0:
+							sfx("whoosh", f, 3.0)
+							callout(f, Lang.t("chute"), f.ch.acc)
+						f.chute = min(1.0, f.chute + dt * 2.5)
+						f.vy = lerpf(f.vy, -25.0 if f.chute >= 1.0 else 40.0, 1.0 - exp(-4.0 * dt))   # the sea wind lifts it away
 		if f.y >= 0 and absf(f.vx) > 0 and randf() < dt * 6:
 			puff(f.x - f.flee_dir * 20, 1)
 		if f.x < -140 or f.x > W + 140:
@@ -715,6 +771,9 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	elif f.st == "parry":
 		f.vx = 0.0
 		if f.t > .35: set_st(f, "idle")
+	elif f.atk != "" and I.get("fin", false) and gr and f.combo == 0 and f.atk in ["p", "k", "w"] and can_finish(f, o):
+		# Punch pressed a hair before Block (the usual way on a touch screen): the jab turns into the finisher
+		start_finish(f, o)
 	elif f.atk != "":
 		var A: Dictionary = f.A
 		if f.cmb == "whirl":
@@ -780,7 +839,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 				if f.thr != null: start_throw(f)
 				elif f.wp != null: start_atk(f, "w")
 				else: start_atk(f, "p", 0)
-	if f.st != "float" and not (f.st == "vanish" and f.hidden):
+	if f.st != "float" and not (f.st == "vanish" and f.hidden) and f.chute <= 0:
 		f.vy += 1900 * dt
 	f.y += f.vy * dt
 	if f.y >= 0:
@@ -807,7 +866,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			f.x = clampf(f.x, 50, 910)
 	_hazard_check(f, o)
 	if f.st == "ko" and f.koA > .2:
-		f.x = max(f.x, 215.0) if f.face > 0 else min(f.x, 745.0)
+		f.x = max(f.x, 215.0) if f.face * f.ko_dir() > 0 else min(f.x, 745.0)
 	var tg: Dictionary = f.target(grab != null and grab.ph == "crush")
 	var k: float = min(1.0, dt * (40.0 if f.atk != "" else (14.0 if f.st == "ko" else 22.0)))
 	for key in D.POSE_KEYS:
@@ -1066,10 +1125,27 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		ai.blk -= dt
 		I.b = true
 		return I
-	if f.atk == "p" and f.hit_done and randf() < Dd.agg * .5:
-		I.pp = true
+	# combos: only press on when the strike actually landed (a whiffed string is a free punish).
+	# On a hit, alternate punch/kick: a mixed combo hits hardest and staggers longest.
+	# Against a guard, three punches in a row break it.
+	if (f.atk == "p" or f.atk == "k") and f.hit_done and f.combo < 2 and f.wp == null and randf() < dt * (6.0 + Dd.agg * 10.0):
+		var last: String = f.seq[-1] if f.seq.size() > 0 else ""
+		if o.st == "hurt":
+			if last == "p": I.kp = true
+			else: I.pp = true
+		elif o.st == "block" and last == "p":
+			I.pp = true
 	# ---- reactive layer (fast reflexes, scaled by difficulty) ----
 	var reach: float = 112.0 if f.wp != null else 92.0
+	# ultra into an opening: stunned, recovering from a whiff or in the air (a blocked ultra is wasted)
+	var opening: bool = o.st == "hurt" or (o.atk != "" and o.t > o.A.a1) or o.y < -30
+	if f.ul >= 100 and not ult_used and d < 300 and opening and f.atk == "" and o.st != "block" and randf() < dt * Dd.agg * 8:
+		I.ul = true
+		return I
+	# a turtling player gets grabbed
+	if o.st == "block" and o.t > .6 and d < 88 and f.grab_cd <= 0 and f.atk == "" and randf() < dt * Dd.agg * 5:
+		I.b = true; I.gb = true
+		return I
 	var whiff: bool = o.atk != "" and not o.hit_done and o.t > o.A.a1 and d < reach + 20
 	if whiff and f.atk == "" and randf() < Dd.punish * dt * 12:
 		if d < reach: I.pp = true
@@ -1109,8 +1185,11 @@ func ai_input(f, o, dt: float) -> Dictionary:
 			if q.landed and (q.type == "boots" or f.inv.size() < 4):
 				if not f.boss and (dr == null or absf(q.x - f.x) < absf(dr.x - f.x)): dr = q
 		var pr: Dictionary = brain.predict(Brain.dist_bucket(d)) if d < 320 else {}
-		if f.ul >= 100 and d < 320 and R < .55:
+		if f.ul >= 100 and d < 320 and R < (.55 if opening else .12) and o.st != "block":
 			I.ul = true
+		elif f.hp < f.hpmax * .3 and o.ul >= 100 and not ult_used and d < 200 and R < .5:
+			ai.mv = aw   # low on health and the player's ultra is ready: keep out of reach
+			ai.cd = .35
 		elif not pr.is_empty() and randf() < Dd.lrn * clampf(pr.conf * 1.5, 0, 1):
 			var allowed = func(r: String) -> bool:
 				if r == "block": return not no_blk
@@ -1209,7 +1288,7 @@ func start_round() -> void:
 	map = match_map; boss_fight = false
 	props = _make_props(map)
 	sea.reset()
-	spikes = []; strikes = []; pilot = null
+	spikes = []; strikes = []; pilot = null; boxes = []
 	for pr in proj: Sfx.stop(pr.snd)
 	proj = []
 	if not boss_seen and not boss_plan.is_empty() and round_n > boss_plan.round:
@@ -1241,7 +1320,7 @@ func start_match() -> void:
 		start_round()
 		brain.new_match()
 		boss_seen = false
-		boss_plan = {round=1 + randi() % 2, at=10.0 + randf() * 30.0, id=D.BOSS_IDS[randi() % 4]} if randf() < .7 else {}
+		boss_plan = {round=1 + randi() % 2, at=10.0 + randf() * 30.0, id=D.BOSS_RANDOM[randi() % D.BOSS_RANDOM.size()]} if randf() < .7 else {}
 		if match_map == "beach": boss_plan = {}   # the beach has its own surprise: the ship
 		loading = {t=0.0, ph="in", n=randi() % 20, done=0.0}
 		ui.hide_all())
@@ -1336,6 +1415,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
 		toggle_pause()
 
+## How long the loading screen holds at least: Confetti's entrance plays out in full.
+func _hold_min(L: Dictionary) -> float:
+	if L.get("boss", false) and D.char_of(boss_id).key == "confetti":
+		return 4.7
+	return 1.2
+
 func step(dt: float) -> void:
 	if loading != null:
 		var L: Dictionary = loading
@@ -1352,7 +1437,7 @@ func step(dt: float) -> void:
 		elif L.ph == "hold":
 			# leaves only when every sound is synthesised and every sprite drawn once;
 			# the "ready" chime is the audible proof that loading has finished
-			if L.t >= 1.2 and load_progress() >= 1.0 and (not mp_playing or Net.guest_loaded):
+			if L.t >= _hold_min(L) and load_progress() >= 1.0 and (not mp_playing or Net.guest_loaded):
 				L.ph = "out"; L.t = 0.0; L.done = 1.0
 				Sfx.play("ready")
 		elif L.t >= .6:
@@ -1402,6 +1487,7 @@ func step(dt: float) -> void:
 	block_was = pi.b
 	if raw.pp: a.last_p = clk
 	if raw.bs: a.last_b = clk
+	if mp_playing: _watch(dt)
 	if raw2.pp: b.last_p = clk
 	if raw2.bs: b.last_b = clk
 	clk += dt
@@ -1561,6 +1647,11 @@ func step(dt: float) -> void:
 			p.vx *= .95; p.vy *= .95
 		elif p.k == "crow":
 			p.vy = lerpf(p.vy, -140.0, dt * 2.0)
+		elif p.k == "conf":
+			p.vx *= exp(-2.5 * dt)
+			p.vy = lerpf(p.vy, 90.0, min(1.0, dt * 2.5))
+			p.x += sin(p.t * 6.0 + p.ph) * 40.0 * dt
+			p.r += dt * 9.0
 		else:
 			p.vy += (1200.0 if p.k == "chunk" else 900.0) * dt
 		if p.k == "chunk" and p.y > GY:
@@ -1600,6 +1691,9 @@ func _process(delta: float) -> void:
 		elif fin != null: zt = 1.4
 		zoom += (zt - zoom) * min(1.0, rdt * 6)
 		lb += ((50.0 if c != null else 0.0) - lb) * min(1.0, rdt * 8)
+		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
+		cine += ((1.0 if in_cine else 0.0) - cine) * min(1.0, rdt * 7)
+		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * min(1.0, rdt * 7)
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else (F[0].x + F[1].x) / 2)
 		var hw = W / (2 * zoom)
 		var hh = H / (2 * zoom)
@@ -1616,6 +1710,8 @@ func _process(delta: float) -> void:
 	fworld.queue_redraw()
 	fx.queue_redraw()
 	overlay.queue_redraw()
+	hud.modulate.a = 1.0 - cine
+	hud.queue_redraw()
 	if ui: ui.tick()
 
 func _apply_camera() -> void:
@@ -1875,7 +1971,7 @@ func boss_enter() -> void:
 	drops = []
 	quake = {}
 	props = _make_props(map)
-	spikes = []; strikes = []; pilot = null
+	spikes = []; strikes = []; pilot = null; boxes = []
 	for pr in proj: Sfx.stop(pr.snd)
 	proj = []
 	parts = []; puddles = []
@@ -2077,7 +2173,7 @@ func revive_button(yes: bool) -> void:
 ## After the player loses the match, the winner shows off and walks out of the arena.
 func start_leave(f, o) -> void:
 	f.atk = ""
-	f.leave_v = randi() % 3
+	f.leave_v = 3 if map == "ship" else randi() % 3   # on a ship there is nowhere to walk to: over the side
 	f.flee_dir = 1.0 if f.x >= o.x else -1.0
 	f.flee_jump = false
 	f.flee_done = false
@@ -2197,8 +2293,8 @@ func _draw_warm() -> void:
 		Art.drop(pn, {type=it.t, x=-3000.0, y=100.0, vy=0.0, rot=0.0, landed=true, life=10.0}, 0.0)
 
 # ======================= arenas: objects, hazards =======================
-const BOSS_STATES := ["cast", "vanish", "kunai", "rush", "stun", "call", "morph"]
-const DEATH_STATES := ["shatter", "crows", "eject", "molt"]
+const BOSS_STATES := ["cast", "vanish", "kunai", "rush", "stun", "call", "morph", "wind", "blast"]
+const DEATH_STATES := ["shatter", "crows", "eject", "molt", "deflate"]
 
 func _make_props(m: String) -> Array:
 	var out = []
@@ -2350,6 +2446,7 @@ func _update_arena(dt: float) -> void:
 			if absf(v.x - s.x) < D.STRIKE.r and not v.hidden:
 				_deal(F[s.owner], v, D.STRIKE.dm, signf(v.x - s.x + .01), .7, 200, -300)
 	strikes = strikes.filter(func(q): return q.t < D.STRIKE.warn + D.STRIKE.bolt + .3)
+	_box_step(dt)
 	if lizard != null:
 		lizard.t += dt
 		lizard.x += lizard.dir * 520 * dt
@@ -2462,6 +2559,23 @@ func _boss_special(f, o, d: float) -> bool:
 				for i in xs.size():
 					strikes.append({x=clampf(xs[i], 60, 900), t=-i * .25, fired=false, owner=f.i})
 				return true
+		"confetti":
+			if f.sp_cd <= 0 and d > 130 and boxes.filter(func(b): return b.owner == f.i).size() < 2:
+				f.sp_cd = 5.0 + randf() * 2.5
+				f.sp = {}
+				set_st(f, "wind")
+				f.face = 1.0 if o.x > f.x else -1.0
+				f.vx = 0.0
+				callout(f, Lang.t("sp_box"), f.ch.acc)
+				return true
+			if f.sp2_cd <= 0 and d > 170:
+				f.sp2_cd = 4.0 + randf() * 2.5
+				f.sp = {n=0}
+				set_st(f, "blast")
+				f.face = 1.0 if o.x > f.x else -1.0
+				f.vx = 0.0
+				callout(f, Lang.t("sp_blast"), Color("#7affd8"))
+				return true
 	return false
 
 func _boss_state(f, o, dt: float) -> void:
@@ -2571,6 +2685,61 @@ func _boss_state(f, o, dt: float) -> void:
 				f.flee_done = true
 		"molt":
 			_molt_step(f, o, dt)
+		"wind":
+			# cranks the key on a teeth box, then lobs it at the player
+			f.vx = 0.0
+			if f.t < .8 and int(f.t * 10) != int((f.t - dt) * 10) and int(f.t * 10) % 2 == 0:
+				sfx("crank", f, -4.0)
+			if f.t >= .8 and not f.sp.get("done", false):
+				f.sp["done"] = true
+				f.face = 1.0 if o.x > f.x else -1.0
+				var tf = .8
+				var bx = f.x + f.face * 40
+				boxes.append({x=bx, y=-150.0, vx=clampf((o.x - bx) * .6 / tf, -420, 420), vy=-420.0, t=0.0, ph="fly", dir=f.face, owner=f.i, life=D.TEETH.life, cd=0.0, bite=0.0})
+				sfx("throw", f)
+				sfx("laugh", f, -8.0)
+			if f.t > 1.05:
+				set_st(f, "idle")
+		"blast":
+			# toy blaster: three laser shots, the last one aimed low
+			f.vx = 0.0
+			f.face = 1.0 if o.x > f.x else -1.0
+			for k in 3:
+				if f.t >= .35 + k * .2 and f.sp.n == k:
+					f.sp.n = k + 1
+					_launch(f, o, "laser", [-.05, .05, .14][k])
+					sfx("laser", f, -2.0)
+					sparks(f.hand_pos.x + f.face * 30, f.hand_pos.y, Color("#7affd8"), 5, f.face)
+			if f.t > 1.05:
+				set_st(f, "idle")
+		"deflate":
+			# goes off like a balloon: wheezes, zips around the arena, then pops in a cloud of confetti
+			if f.t < .7:
+				f.vx = 0.0
+				if randf() < dt * 20:
+					_confetti(f.x, GY + f.y - 120, 1, 120.0)
+			elif not f.hidden:
+				var u = f.t - .7
+				f.vx = cos(u * 7.0) * 520.0
+				f.vy = 0.0
+				f.y = lerpf(f.y, -260.0 - sin(u * 5.0) * 60.0, min(1.0, dt * 3.0))
+				f.x = clampf(f.x, 80, 880)
+				f.face = signf(f.vx + .01)
+				if not f.sp.get("zip", false):
+					f.sp["zip"] = true
+					sfx("whoosh", f); sfx("laugh", f)
+					callout(f, Lang.t("cry_confetti"), f.ch.acc)
+				if randf() < dt * 40:
+					parts.append({x=f.x - f.face * 30, y=GY + f.y - 90, vx=-f.vx * .2, vy=40.0, l=.5, t=0.0, c=Color(1, 1, 1, .45), cl=6.0, k="cloud"})
+				if u > 1.6:
+					f.hidden = true
+					f.vx = 0.0
+					shake = 16; white = .3
+					sfx("boom", f); sfx("snap", f)
+					_confetti(f.x, GY + f.y - 110, 90, 520.0)
+					sparks(f.x, GY + f.y - 110, Color("#fff27a"), 30, 1.0, 6.3)
+			if f.t > 3.4:
+				f.flee_done = true
 		"morph":
 			f.vx = 0.0
 			if randf() < dt * 20:
@@ -2593,6 +2762,61 @@ func _boss_state(f, o, dt: float) -> void:
 			if f.t > 3.2:
 				f.flee_done = true
 
+const CONFETTI_C := [Color("#ff4a6a"), Color("#ffd23a"), Color("#4ad8ff"), Color("#7aff6a"), Color("#c46aff"), Color("#ffffff")]
+
+func _confetti(x: float, y: float, n: int, v: float) -> void:
+	for k in n:
+		var a = randf() * TAU
+		var sp = v * (.3 + randf() * .7)
+		parts.append({x=x, y=y, vx=cos(a) * sp, vy=sin(a) * sp - v * .4, l=1.4 + randf() * 1.2, t=0.0, c=CONFETTI_C[randi() % CONFETTI_C.size()], k="conf", r=randf() * TAU, ph=randf() * 6.0})
+
+## Confetti's teeth boxes: fly, land, hop towards the target and bite once. A strike, or time, pops them.
+func _box_step(dt: float) -> void:
+	for b in boxes:
+		b.t += dt
+		var v = F[1 - b.owner]
+		match b.ph:
+			"fly":
+				b.vy += 1500.0 * dt
+				b.x += b.vx * dt
+				b.y += b.vy * dt
+				if b.y >= 0 and b.vy > 0:
+					b.y = 0.0; b.vy = 0.0
+					b.ph = "walk"; b.t = 0.0
+					puff(b.x, 3)
+					sfx("thud", Vector2(b.x, GY), -12.0)
+			"walk":
+				b.life -= dt
+				b.cd = max(0.0, b.cd - dt)
+				b.bite = max(0.0, b.bite - dt)
+				if absf(v.x - b.x) > 8:
+					b.dir = signf(v.x - b.x)
+				b.x = clampf(b.x + b.dir * D.TEETH.v * dt, 30, W - 30)
+				if int(b.t * 12) != int((b.t - dt) * 12) and int(b.t * 12) % 3 == 0:
+					sfx("chomp", Vector2(b.x, GY), -16.0)
+				var can_hit = not v.hidden and v.st != "ko" and v.st != "rise" and not (v.st in DEATH_STATES)
+				if can_hit and b.cd <= 0 and absf(v.x - b.x) < D.TEETH.r and v.y > -50:
+					b.cd = 1.0
+					b.bite = .25
+					sfx("chomp", Vector2(b.x, GY))
+					_deal(F[b.owner], v, D.TEETH.dm, b.dir, .45, 240, -220)
+					b.life = min(b.life, .5)
+				# any strike that reaches the box smashes it
+				if v.atk != "" and not v.A.is_empty() and v.t >= v.A.a0 and v.t <= v.A.a1 + .05 and absf(v.x + v.face * 60 - b.x) < 55 and v.y > -80:
+					b.life = 0.0
+					v.en = min(100.0, v.en + 8)
+					pop(b.x, GY - 60, Lang.t("sp_box_smash"), Color("#fff27a"))
+				if b.life <= 0:
+					_box_pop(b)
+	boxes = boxes.filter(func(b): return b.ph != "dead")
+
+func _box_pop(b: Dictionary) -> void:
+	if b.ph == "dead": return
+	b.ph = "dead"
+	sfx("pop", Vector2(b.x, GY))
+	_confetti(b.x, GY + b.y - 20, 26, 320.0)
+	chunks(b.x, GY + b.y - 10, Color("#ff6aa8"), 3)
+
 func _smoke(x: float, y: float, n: int) -> void:
 	for k in n:
 		parts.append({x=x + (randf() - .5) * 60, y=y + (randf() - .5) * 120, vx=(randf() - .5) * 120, vy=-20 - randf() * 60, l=.8 + randf() * .4, t=0.0, c=Color(.22, .18, .28, .75), cl=10 + randf() * 12, k="cloud"})
@@ -2611,11 +2835,13 @@ func start_boss_death(o, f) -> void:
 	f.extra = null
 	o.sp = {}
 	o.vx = 0.0
-	set_st(o, {"frost": "shatter", "shade": "crows", "thunder": "eject", "chameleon": "molt"}[o.bkey])
+	set_st(o, {"frost": "shatter", "shade": "crows", "thunder": "eject", "chameleon": "molt", "confetti": "deflate"}[o.bkey])
 	slow = .7; shake = 14; white = .25
 	do_blur(o.x, GY - 120, 1.4)
 	sfx("ko", o)
 	spikes = []; strikes = []
+	for b in boxes: _box_pop(b)
+	boxes = []
 
 
 # ======================= finishers =======================
@@ -2903,6 +3129,7 @@ func _fin_kill(a, d) -> void:
 	d.leak = 0.0
 	set_st(d, "ko")
 	d.koA = 0.0; d.koV = 2.5; d.ko_land = false
+	_pick_fall(d, false)
 	set_st(a, "idle")
 	a.x = clampf(a.x, 50, 910)
 	slow = .9; shake = max(shake, 12.0)
@@ -3090,6 +3317,7 @@ func guest_step(_dt: float) -> void:
 		for n in s.hap:
 			Haptics.play(n)
 		_guest_feel()
+		_watch(1.0 / 60.0)
 	if loading != null:
 		_load_assets()
 		if not _cl_loaded and load_progress() >= 1.0:
@@ -3142,6 +3370,31 @@ func my_avail() -> Dictionary:
 		return avail
 	return avail_of(F[me()], F[1 - me()])
 
+## Multiplayer: the bot watches both people from the fighters' state (same on the host and on player 2's
+## device), so it learns their habits and which answers work, without either of them noticing.
+var _wst = [{}, {}]
+func _watch(dt: float) -> void:
+	var on: bool = ph == "fight" and cut == null and grab == null and fin == null
+	var hp = {"0": F[0].hp, "1": F[1].hp}
+	brain.watch_tick(dt, hp, {"0": "1", "1": "0"})
+	for i in 2:
+		var f = F[i]
+		var o = F[1 - i]
+		var p: Dictionary = _wst[i]
+		var mv: int = int(signf(f.vx)) if f.st == "walk" else 0
+		var ev = ""
+		if on and not p.is_empty() and not (f.st in ["hurt", "ko"]):
+			if f.atk != "" and p.atk == "":
+				ev = {"k": "k", "s": "s"}.get(f.atk, "p")
+			elif f.st == "grab" and p.st != "grab": ev = "g"
+			elif f.st == "block" and p.st != "block": ev = "b"
+			elif f.y < -5 and p.gr and f.vy < 0: ev = "j"
+			elif mv != 0 and mv != p.mv:
+				ev = "a" if (mv > 0) == (o.x > f.x) else "r"
+		if ev != "":
+			brain.watch(str(i), str(1 - i), ev, Brain.dist_bucket(absf(o.x - f.x)), f.hp, o.hp)
+		_wst[i] = {atk=f.atk, st=f.st, gr=f.y >= 0, mv=mv}
+
 ## End of a multiplayer match: the result from this player's side, then back to the lobby for a rematch.
 func mp_over(w: Array) -> void:
 	if Net.is_host():
@@ -3154,6 +3407,7 @@ func mp_over(w: Array) -> void:
 	var won: bool = w[i] >= 2
 	Haptics.play("win_match" if won else "lose_match")
 	var res = Lang.t("mp_won" if won else "mp_lost", {s="%d:%d" % [w[i], w[1 - i]]})
+	brain.save()
 	reset_fighters()
 	Net.new_lobby(res)
 	ui.show_mp()

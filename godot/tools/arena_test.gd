@@ -1,5 +1,5 @@
 extends SceneTree
-## Arena test: four maps, pick-up throws, grab into a hazard, each boss's specials and its own death.
+## Arena test: four maps, pick-up throws, grab into a hazard, each boss's specials (Confetti too) and its own death.
 ## Run: godot --fixed-fps 60 --path . -s tools/arena_test.gd
 
 var game
@@ -42,7 +42,7 @@ func _fresh(a, b) -> void:
 	a.y = 0.0; b.y = 0.0; a.vx = 0.0; b.vx = 0.0; a.vy = 0.0; b.vy = 0.0
 	a.shield_t = 0.0; b.shield_t = 0.0
 	b.hidden = false; b.armor_t = 0.0; b.sp_cd = 99.0; b.sp2_cd = 99.0; b.slow_t = 0.0; a.slow_t = 0.0
-	game.spikes = []; game.strikes = []; game.proj = []
+	game.spikes = []; game.strikes = []; game.proj = []; game.boxes = []
 	game.set_st(a, "idle"); game.set_st(b, "idle")
 	game.grab = null; game.cut = null
 	a.grab_cd = 0.0
@@ -99,7 +99,7 @@ func _run() -> void:
 		game.quit_to_menu()
 		await frames(5)
 	# ---------- bosses
-	for bid in [101, 102, 103, 100]:
+	for bid in [101, 102, 103, 105, 100]:
 		game.sel = [1, 5]
 		game.start_boss(bid)
 		await until(func(): return game.ph == "fight" and game.loading == null)
@@ -177,6 +177,34 @@ func _run() -> void:
 				_shot("q_thunder_lightning")
 				await until(func(): return game.strikes.is_empty(), 120)
 				check(a.hp < hp0, "lightning hits a standing player (" + str(int(hp0)) + " -> " + str(int(a.hp)) + ")")
+			"confetti":
+				var hp0 = a.hp
+				game.ai.cd = 0.0
+				await until(func(): return b.st == "wind", 120)
+				await until(func(): return game.boxes.any(func(q): return q.ph == "walk"), 160)
+				_shot("p_confetti_box")
+				check(not game.boxes.is_empty(), "confetti throws a wind-up teeth box")
+				await until(func(): return game.boxes.is_empty(), 400)
+				check(a.hp < hp0, "teeth box bites (" + str(int(hp0)) + " -> " + str(int(a.hp)) + ")")
+				# smash a box with a punch
+				_fresh(a, b); a.x = 250.0; b.x = 700.0; b.sp_cd = 0.0; b.sp2_cd = 99.0
+				game.ai.cd = 0.0
+				await until(func(): return game.boxes.any(func(q): return q.ph == "walk"), 200)
+				_calm(); b.sp_cd = 99.0
+				var bx0 = game.boxes[0]
+				a.x = bx0.x - 75; a.face = 1.0; a.atk = ""; game.set_st(a, "idle")
+				game.start_atk(a, "p", 0)
+				await until(func(): return game.boxes.is_empty(), 30)
+				check(game.boxes.is_empty(), "a punch smashes the teeth box")
+				# toy blaster
+				_fresh(a, b); a.x = 300.0; b.x = 640.0; b.sp_cd = 99.0; b.sp2_cd = 0.0
+				hp0 = a.hp
+				game.ai.cd = 0.0
+				await until(func(): return b.st == "blast", 120)
+				await until(func(): return game.proj.any(func(q): return q.type == "laser"), 60)
+				_shot("q_confetti_laser")
+				await until(func(): return b.st != "blast" and game.proj.is_empty(), 160)
+				check(a.hp < hp0, "toy blaster lasers hit (" + str(int(hp0)) + " -> " + str(int(a.hp)) + ")")
 			"boss":
 				pass
 		# death
@@ -187,7 +215,7 @@ func _run() -> void:
 			_calm(); b.armor_t = 0.0; b.leap_cd = 99.0
 			a.x = b.x - 60; a.face = 1.0; a.atk = ""; game.set_st(a, "idle")
 			game.start_atk(a, "p", 0)
-			if await until(func(): return b.st in ["shatter", "crows", "eject", "flee"], 50):
+			if await until(func(): return b.st in ["shatter", "crows", "eject", "flee", "deflate"], 50):
 				break
 		var dst = b.st
 		await frames(70)

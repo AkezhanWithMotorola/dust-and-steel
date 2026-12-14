@@ -95,6 +95,9 @@ func _host() -> void:
 	if not await until(func(): return not game.mp_playing, 120):
 		return fail("match did not end")
 	say("over: " + net.result + " stage=" + net.stage)
+	say("bot watched %d moves, learned %d answers" % [game.brain.watched, game.brain.lessons])
+	if game.brain.watched < 3:
+		return fail("the bot did not watch the multiplayer match")
 	if not await until(func(): return not net.connected, 5000):
 		return fail("guest did not leave")
 	say("guest left, err=" + net.err + " ph=" + game.ph)
@@ -167,6 +170,7 @@ func _guest() -> void:
 	if not moved:
 		return fail("player 1's movement never arrived")
 	say("over: " + net.result + " stage=" + net.stage)
+	say("bot watched %d moves, learned %d answers" % [game.brain.watched, game.brain.lessons])
 	await frames(30)
 	net.leave()
 	await frames(10)

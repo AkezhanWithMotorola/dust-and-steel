@@ -5,7 +5,10 @@ extends RefCounted
 ## 2) Response policy: Q-table Q[predicted action][response] -> expected (damage dealt - taken).
 ##    Starts from res://ai/brain.json (pre-trained offline by tools/train_bot.py against
 ##    six player styles) and keeps learning online from real fights.
-## Both are saved to user://bot_memory.json.
+## 3) Watching multiplayer: while two people fight each other, the bot quietly takes notes on both:
+##    their habits feed the player model (each person with their own history), and every time one
+##    answers the other's move, the damage that answer earned trains the response policy.
+## Everything is saved to user://bot_memory.json.
 
 const ACTS := ["p", "k", "b", "j", "s", "a", "r", "g"]
 const RESP := ["block", "back", "punch", "kick", "antiair", "special", "grab", "bait", "rush"]
@@ -19,6 +22,10 @@ var hit = 0
 var tot = 0
 var games = 0
 var trained_rounds = 0
+var hists = {}     # watched players' own action histories (multiplayer)
+var watched = 0    # moves seen in multiplayer matches
+var lessons = 0    # answers learned from multiplayer
+var _obs = {}      # per watched side: {a, t, hp_self, hp_other, resp}
 
 func _init() -> void:
 	var pre = Save.load_json(PRETRAINED)
@@ -38,6 +45,8 @@ func _init() -> void:
 		hit = int(m.get("hit", 0))
 		tot = int(m.get("tot", 0))
 		games = int(m.get("games", 0))
+		watched = int(m.get("watched", 0))
+		lessons = int(m.get("lessons", 0))
 		var mq: Dictionary = m.get("q", {})
 		for a in mq:
 			for r in mq[a]:
@@ -45,7 +54,7 @@ func _init() -> void:
 					q[a][r] = float(mq[a][r])
 
 func save() -> void:
-	Save.save_json(Save.MEM_PATH, {v=2, ng=ng, hist=hist, hit=hit, tot=tot, games=games, q=q})
+	Save.save_json(Save.MEM_PATH, {v=2, ng=ng, hist=hist, hit=hit, tot=tot, games=games, q=q, watched=watched, lessons=lessons})
 
 func reset() -> void:
 	ng = {}
@@ -53,6 +62,10 @@ func reset() -> void:
 	hit = 0
 	tot = 0
 	games = 0
+	watched = 0
+	lessons = 0
+	hists = {}
+	_obs = {}
 	var pre = Save.load_json(PRETRAINED)
 	q = pre.get("q", q)
 	save()
@@ -111,17 +124,63 @@ func predict(dist: String) -> Dictionary:
 			best = a
 	return {p=mix, best=best, conf=bv}
 
-func learn(ev: String, dist: String) -> void:
-	var pr = predict(dist)
-	if not pr.is_empty() and pr.conf > 0.3:
-		tot += 1
-		if pr.best == ev:
-			hit += 1
-	for key in [hist + "|" + dist, hist.substr(1) + "|" + dist, dist]:
+## who = "" is the player facing the bot; in multiplayer each person is watched under their own name.
+func learn(ev: String, dist: String, who := "") -> void:
+	var h: String = hist if who == "" else hists.get(who, "--")
+	if who == "":
+		var pr = predict(dist)
+		if not pr.is_empty() and pr.conf > 0.3:
+			tot += 1
+			if pr.best == ev:
+				hit += 1
+	for key in [h + "|" + dist, h.substr(1) + "|" + dist, dist]:
 		if not ng.has(key):
 			ng[key] = {}
-		ng[key][ev] = float(ng[key].get(ev, 0.0)) + 1.0
-	hist = hist.substr(1) + ev
+		ng[key][ev] = float(ng[key].get(ev, 0.0)) + (1.0 if who == "" else .5)
+	h = h.substr(1) + ev
+	if who == "": hist = h
+	else: hists[who] = h
+
+## Which response from RESP a watched move is, when it answers the other player's move `a`.
+static func as_response(a: String, ev: String) -> String:
+	if a == "j" and (ev == "k" or ev == "p"): return "antiair"
+	match ev:
+		"p": return "punch"
+		"k": return "kick"
+		"b": return "block"
+		"r": return "back"
+		"a": return "rush"
+		"g": return "grab"
+		"s": return "special"
+	return ""
+
+## Multiplayer: side `who` made move `ev`. It may answer the other side's last move; it also opens a
+## window in which the other side's answer is judged. hp = [own hp, other's hp] of `who`.
+func watch(who: String, other: String, ev: String, dist: String, hp_self: float, hp_other: float) -> void:
+	watched += 1
+	learn(ev, dist, who)
+	var o = _obs.get(other)
+	if o != null and o.resp == "" and o.t > 0:
+		o.resp = as_response(o.a, ev)
+		o["by_hp"] = hp_self
+		o["vs_hp"] = hp_other
+	_obs[who] = {a=ev, t=.9, resp=""}
+
+## Closes answer windows: the answer's worth is damage dealt minus damage taken by whoever answered.
+## hp: {who: current hp}.
+func watch_tick(dt: float, hp: Dictionary, other_of: Dictionary) -> void:
+	for who in _obs.keys():
+		var o = _obs[who]
+		o.t -= dt
+		if o.t > 0:
+			continue
+		if o.resp != "" and q.has(o.a):
+			var by: String = other_of[who]   # the side that answered
+			var dealt: float = float(o.vs_hp) - float(hp[who])
+			var taken: float = float(o.by_hp) - float(hp[by])
+			reward({o.a: 1.0}, o.resp, clampf((dealt - taken) / 10.0, -2.0, 2.0), .06)
+			lessons += 1
+		_obs.erase(who)
 
 ## Best response to a predicted distribution. eps = exploration rate.
 func choose(pr: Dictionary, eps: float, allowed: Callable) -> String:

@@ -14,7 +14,7 @@ const GAME_VARS := ["ph", "pT", "round_n", "wins", "timer", "msg", "msg_t", "msg
 	"boss_fight", "proj", "quake", "shock", "tod_mode"]
 ## Bots: everything that moves on its own besides the two players.
 const SEA_BOTS := ["gulls", "eggs", "chicks", "fish"]
-const GAME_BOTS := ["lizard", "pilot"]
+const GAME_BOTS := ["lizard", "pilot", "boxes"]
 const FIGHTER_SKIP := ["i", "ch", "ch0"]
 const BUTTONS := ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab"]
 

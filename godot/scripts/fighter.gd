@@ -30,6 +30,9 @@ var anim = 0.0
 var koA = 0.0
 var koV = 0.0
 var ko_land = false
+var spin_t = 0.0
+var chute = 0.0           # ship exit: parachute opening, 0..1
+var ko_style = 0          # how it falls when knocked out: 0 back, 1 face down, 2 spin, 3 knees buckle, 4 bounce
 var hurt_v = "high"
 var wp = null          # inventory item dict {type, hits}
 var gl = null          # gloves item dict {type, t}
@@ -116,6 +119,27 @@ func _init(side: int, char_id: int) -> void:
 		cur = 0
 	equip()
 
+## 1 when the body topples backwards, -1 when it goes down face first.
+func ko_dir() -> float:
+	return -1.0 if ko_style == 1 or ko_style == 3 else 1.0
+
+func _ko_pose() -> Dictionary:
+	var tw = sin(t * 40.0) * .15 if (ko_land and t > 1.2 and t < 1.5) else 0.0
+	if ko_style == 1 or ko_style == 3:
+		if ko_style == 3 and not ko_land and koA < .05:
+			# knees buckle first: sinks to the knees, arms hanging, head down
+			return {lean=.55, fUa=.3, fFa=.15, bUa=-.1, bFa=0.0, bTh=.7, bSh=-1.5, fTh=1.0, fSh=-1.4}
+		if not ko_land:   # pitching forward, hands out to break the fall
+			return {lean=.35, fUa=1.7, fFa=1.4, bUa=1.4, bFa=1.2, bTh=-.45, bSh=-.9, fTh=.25, fSh=-.3}
+		return {lean=.05, fUa=2.7 + tw, fFa=2.9, bUa=.15, bFa=.05, bTh=-.05, bSh=-.2 + tw, fTh=.1, fSh=-.1}
+	if ko_style == 2 and not ko_land:   # spinning, arms flung wide
+		return {lean=-.3, fUa=1.7, fFa=1.9, bUa=-1.6, bFa=-1.4, bTh=-.3, bSh=-.2, fTh=.6, fSh=.2}
+	if not ko_land:
+		return {lean=-.7, fUa=2.7, fFa=3.1, bUa=2.2, bFa=2.6, bTh=.6, bSh=.1, fTh=1.0, fSh=.5}
+	if ko_style == 4:   # sprawled after the bounce, one leg up
+		return {lean=-.05, fUa=2.2 + tw, fFa=2.6, bUa=-1.2, bFa=-1.5, bTh=-.05, bSh=-.15, fTh=1.1 + tw, fSh=.9}
+	return {lean=-.05, fUa=2.5 + tw, fFa=2.9, bUa=-1.5, bFa=-1.8, bTh=-.05, bSh=-.15 + tw, fTh=.35, fSh=-.05}
+
 static func pose0() -> Dictionary:
 	return {lean=.12, bUa=.55, bFa=2.45, fUa=.85, fFa=2.3, bTh=-.2, bSh=-.5, fTh=.45, fSh=.1}
 
@@ -134,10 +158,7 @@ func target(grab_crush: bool) -> Dictionary:
 	var b = {lean=.12 + sin(anim * 1.3) * .03, bUa=.55 + s, bFa=2.45 + s, fUa=.85 + s, fFa=2.3 + s, bTh=-.2 + bob, bSh=-.5 - bob, fTh=.45 + bob, fSh=.1 - bob}
 	var air = y < -2
 	if st == "ko":
-		if not ko_land:
-			return {lean=-.7, fUa=2.7, fFa=3.1, bUa=2.2, bFa=2.6, bTh=.6, bSh=.1, fTh=1.0, fSh=.5}
-		var tw = sin(t * 40.0) * .15 if (t > 1.2 and t < 1.5) else 0.0
-		return {lean=-.05, fUa=2.5 + tw, fFa=2.9, bUa=-1.5, bFa=-1.8, bTh=-.05, bSh=-.15 + tw, fTh=.35, fSh=-.05}
+		return _ko_pose()
 	if (st == "fin" or st == "fin_d") and pose_ovr != null:
 		return pose_ovr
 	if st == "fin_d":   # dazed, swaying
@@ -168,6 +189,20 @@ func target(grab_crush: bool) -> Dictionary:
 		var r = {lean=.75 + rv, fUa=-.9, fFa=-.3, bUa=-1.1, bFa=-.5}
 		r.merge(legs, true)
 		return r
+	if st == "wind":     # Confetti: hunched over the box, front hand cranking the key, then a lob
+		if t < .8:
+			var cr = t * 22.0
+			return {lean=.35, fUa=1.3 + sin(cr) * .45, fFa=2.2 + cos(cr) * .6, bUa=1.0, bFa=1.9, bTh=-.1, bSh=-.5, fTh=.6, fSh=0.0}
+		return {lean=-.1, fUa=2.6, fFa=2.6, bUa=.3, bFa=1.6, bTh=-.4, bSh=-.6, fTh=.5, fSh=.2}
+	if st == "blast":    # Confetti: toy blaster held out at arm's length, a kick back on each shot
+		var rc = .12 * max(0.0, 1.0 - fmod(t - .35, .2) / .08) if t > .35 and t < .9 else 0.0
+		return {lean=-.05 - rc, fUa=1.6 + rc, fFa=1.6 + rc * 1.5, bUa=1.2, bFa=1.9, bTh=-.35, bSh=-.6, fTh=.55, fSh=.15}
+	if st == "deflate":  # Confetti: shrivels and wheezes, then flails while zipping around
+		if t < .7:
+			var dj = sin(anim * 40.0) * .06
+			return {lean=.3 + dj, fUa=.4, fFa=.6, bUa=.3, bFa=.5, bTh=.3, bSh=-.9, fTh=.7, fSh=-.6}
+		var fl = sin(anim * 30.0)
+		return {lean=-.5, fUa=2.5 + fl * .5, fFa=3.0, bUa=-1.0 - fl * .5, bFa=-.5, bTh=.6 + fl * .3, bSh=.2, fTh=-.2 - fl * .3, fSh=-.4}
 	if st == "stun":     # dizzy wobble
 		var w = sin(anim * 7.0)
 		return {lean=-.2 + w * .15, fUa=.3 + w * .2, fFa=.6, bUa=.1 - w * .2, bFa=.5, bTh=-.1, bSh=-.3, fTh=.3, fSh=.05}
@@ -253,6 +288,15 @@ func target(grab_crush: bool) -> Dictionary:
 				b.merge({lean=.5, fUa=.9 + sin(rp) * .8, fFa=2.4, bUa=.6 - sin(rp) * .8, bFa=2.3}, true)
 			2:   # hands behind the head
 				b.merge({lean=-.12, fUa=2.6, fFa=4.3, bUa=2.5, bFa=4.4}, true)
+			3:   # ship: sprint, leap over the rail, then hang from the parachute lines
+				if chute > 0:
+					var sw = sin(anim * 2.4) * .12
+					b.merge({lean=-.05 + sw * .3, fUa=2.75, fFa=3.05, bUa=2.85, bFa=3.15, bTh=.15 + sw, bSh=.05 + sw, fTh=.3 - sw, fSh=.2 - sw}, true)
+				elif y < -2:
+					b.merge({lean=.3, fUa=2.4, fFa=2.8, bUa=2.2, bFa=2.6, bTh=-.6, bSh=-1.2, fTh=.9, fSh=-.2}, true)
+				else:
+					var rp = anim * 15.0
+					b.merge({lean=.5, fUa=.9 + sin(rp) * .8, fFa=2.4, bUa=.6 - sin(rp) * .8, bFa=2.3}, true)
 		return b
 	if land_t > 0 and atk == "" and st != "walk":
 		b = mix(b, {lean=.32, bTh=.6, bSh=-.6, fTh=1.0, fSh=-.3, fUa=.6, fFa=1.8, bUa=.3, bFa=2.0}, land_t / .16)

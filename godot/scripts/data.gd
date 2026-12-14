@@ -66,7 +66,9 @@ static var BOSS: Dictionary = {key="boss", g="n", side=2, fl=Color("#ff8a1a"), o
 	arena="hell", tint=Color("#7a1e2c"), death="flee"}
 
 ## Three more bosses, each with its own arena, mechanics and death.
-const BOSS_IDS := [100, 101, 102, 103, 104]
+const BOSS_IDS := [100, 101, 102, 103, 104, 105]
+## Bosses that can burst into a regular match (Hamilion only lives in the Bosses menu).
+const BOSS_RANDOM := [100, 101, 102, 103, 105]
 static var BOSS2: Array = [
 	# Frost: ice golem. Ice spikes along the ground (jump), frontal ice armour, shatters when beaten.
 	{key="frost", g="m", side=2, fl=Color("#e8fdff"), org=false, head="golem", tail="",
@@ -88,6 +90,12 @@ static var BOSS2: Array = [
 		main=Color("#5fae5a"), mainD=Color("#3b7a3e"), leg=Color("#4a8a48"), legD=Color("#2c5a30"), skin=Color("#9ad86a"),
 		acc=Color("#ffd23a"), bar=[Color("#d8ff8a"), Color("#3fa85a")], hp=230.0, dm=1.8, spd=1.15, jmp=1.1, wp="", scale=1.3,
 		arena="canyon", tint=Color("#3f8a5a"), death="molt"},
+	# Confetti: a circus clown. Winds up and throws chattering-teeth boxes, shoots a toy blaster that fires lasers,
+	# goes off like a balloon when beaten.
+	{key="confetti", g="m", side=2, fl=Color("#fff27a"), org=true, head="clown", tail="",
+		main=Color("#e8443a"), mainD=Color("#a8282a"), leg=Color("#3a72d8"), legD=Color("#22489a"), skin=Color("#fbe6d4"),
+		acc=Color("#ffd23a"), bar=[Color("#ffe98a"), Color("#ff4a9a")], hp=210.0, dm=1.7, spd=1.2, jmp=1.15, wp="", scale=1.2,
+		arena="circus", tint=Color("#6a2a7a"), death="deflate"},
 ]
 const MIMIC_FORMS := ["boss", "frost", "shade", "thunder"]
 const MIMIC_ID := {"boss": 100, "frost": 101, "shade": 102, "thunder": 103}
@@ -107,7 +115,7 @@ static func roster(side: int) -> Array:
 static func char_of(id: int) -> Dictionary:
 	if id == BOSS_ID:
 		return BOSS
-	if id > BOSS_ID and id <= BOSS_ID + 4:
+	if id > BOSS_ID and id <= BOSS_ID + BOSS2.size():
 		return BOSS2[id - BOSS_ID - 1]
 	return CHARS[id]
 
@@ -124,7 +132,10 @@ const THROW := {
 	"knives": {n=3, dm=9.0, v=950.0, g=250.0},
 	"shuriken": {n=3, dm=7.0, v=800.0, g=120.0},
 	"bomb": {n=2, dm=24.0, v=0.0, g=1300.0, r=125.0},
+	"laser": {n=1, dm=6.0, v=1250.0, g=0.0, stun=.25},
 }
+## Confetti's wind-up teeth box: hops towards the target and bites; any strike smashes it.
+const TEETH := {v=150.0, dm=9.0, life=5.5, r=42.0}
 const THROW_A := {d=.38, a0=.17, a1=.2, r=0.0, dm=0.0, kb=0.0}
 const BOSS_DROPS := ["knives", "shuriken", "bomb", "shuriken", "knives", "bomb"]
 
@@ -159,6 +170,11 @@ static var MAPS: Dictionary = {
 		cloud=Color(1, 1, 1, .8), dust=Color(1, .95, .8, .4), bird=0.0, star=0.0,
 		amb=Color(1.05, 1.02, .96), rim=Color(1.0, .95, .8), rim_k=.6, shade=Color(.36, .42, .55), fire=0.0,
 		ldir=Vector2(-.4, -1.0), glow=Vector2(800, -200), glow_k=0.0, glow_c=Color(1, .95, .7)},
+	"circus": {sky=[Color("#1a0c2a"), Color("#3a1650"), Color("#6a2a6a"), Color("#a8486a")], far=Color("#2a1440"), mid=Color("#1c0e2c"),
+		strata=Color("#4a2a5a"), gr=[Color("#c8a070"), Color("#a07a50"), Color("#6a4a30")], cac=Color("#2a1a3a"), cacL=Color("#3a2a4a"), rock=Color("#3a2a4a"),
+		cloud=Color(.35, .2, .45, .6), dust=Color(1, .9, .6, .35), bird=0.0, star=1.0,
+		amb=Color(1.0, .9, .95), rim=Color(1.0, .75, .4), rim_k=.85, shade=Color(.22, .1, .3), fire=0.0,
+		ldir=Vector2(0, -1.0), glow=Vector2(480, 120), glow_k=.6, glow_c=Color(1, .85, .5)},
 	"ship": {sky=[Color("#2f6fb8"), Color("#5a9ad6"), Color("#9ccbea"), Color("#d6ecf6")], far=Color("#5a8aa8"), mid=Color("#3a6a88"),
 		strata=Color("#a07850"), gr=[Color("#b08458"), Color("#8a6440"), Color("#5c4028")], cac=Color("#3a5a3a"), cacL=Color("#4a7a4a"), rock=Color("#6a5a4a"),
 		cloud=Color(1, 1, 1, .75), dust=Color(.9, .95, 1, .3), bird=0.0, star=0.0,
@@ -176,6 +192,7 @@ static var PROPS: Dictionary = {
 	"beach": [{type="palm", x=110.0}, {type="palm", x=850.0}, {type="coconut", x=320.0}, {type="coconut", x=650.0}],
 	"ship": [{type="barrel", x=250.0}, {type="crates", x=480.0}],
 	"hell": [],
+	"circus": [],
 }
 const HAZARD := {
 	"cactus": {dm=9.0, c=Color("#5f9a44"), breaks=false},

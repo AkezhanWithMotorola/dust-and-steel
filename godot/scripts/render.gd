@@ -56,20 +56,21 @@ static func background(g, pn: Pen) -> void:
 	var T: Dictionary = g.T
 	var dt: float = 0.0 if g.paused else min(.033, ci.get_process_delta_time())
 	var now: float = g.now
-	if g.map in ["snow", "bamboo", "port", "beach", "ship"]:
-		if g.map in ["snow", "bamboo", "port"]:
+	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus"]:
+		if g.map in ["snow", "bamboo", "port", "circus"]:
 			_alt_sky(g, pn)
 			_orbs(g, pn)
 		match g.map:
 			"snow": _snow(g, pn, dt, now)
 			"bamboo": _bamboo(g, pn, dt, now)
 			"port": _port(g, pn, dt, now)
+			"circus": _circus(g, pn, dt, now)
 			"beach": SeaDraw.beach(g, pn, dt, now)
 			"ship": SeaDraw.ship(g, pn, dt, now)
 		SeaDraw.mood(g, pn, now)
 		_arena(g, pn, now)
-		if g.cut != null and g.cut.stage == "combo":
-			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, .53))
+		if g.dim > .005:
+			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
 		_ground_life(g, pn, dt, now)
 		if not g.quake.is_empty():
 			_cracks(g, pn, now)
@@ -80,8 +81,8 @@ static func background(g, pn: Pen) -> void:
 		return
 	if g.map == "hell":
 		_hell(g, pn, dt, now)
-		if g.cut != null and g.cut.stage == "combo":
-			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, .53))
+		if g.dim > .005:
+			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
 		_ground_life(g, pn, dt, now)
 		_leap_fx(g, pn, now)
 		for d in g.drops:
@@ -110,8 +111,8 @@ static func background(g, pn: Pen) -> void:
 	SeaDraw.mood(g, pn, now)
 	_tumble(pn, dt)
 	_arena(g, pn, now)
-	if g.cut != null and g.cut.stage == "combo":
-		pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, .53))
+	if g.dim > .005:
+		pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
 	_ground_life(g, pn, dt, now)
 	if not g.quake.is_empty():
 		_cracks(g, pn, now)
@@ -314,6 +315,11 @@ static func effects(g, pn: Pen) -> void:
 				pn.rect(-p.w / 2 - 1, -4, p.w + 2, 8, Color(.16, .07, .05, a))
 				pn.rect(-p.w / 2, -3, p.w, 6, Color(p.c, a))
 				pn.pop()
+			"conf":
+				var cw = absf(cos(p.r)) * 6.0 + 1.0
+				pn.push(Transform2D(p.ph + p.t * 2.0, Vector2(p.x, p.y)))
+				pn.rect(-cw / 2, -3, cw, 6, Color(p.c, a))
+				pn.pop()
 			"crow":
 				var fl2 = sin(p.t * 22.0 + p.ph) * 9.0
 				var cp = Vector2(p.x, p.y)
@@ -443,17 +449,22 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 		pn.outline(PackedVector2Array([Vector2(-6, -6), Vector2(6, -6), Vector2(6, 6), Vector2(-6, 6)]), Color("#ffcf6b"), 2)
 		pn.pop()
 
+## Health bars, timer and balance: drawn on their own node, which fades out while a cutscene plays.
+static func hud_bars(g, pn: Pen) -> void:
+	var ci = pn.ci
+	if g.ph in ["menu", "sel", "over"] or g.loading != null or g.cine > .99:
+		return
+	_bar(g, pn, 40, 360, g.F[0], 1)
+	_bar(g, pn, 560, 360, g.F[1], -1)
+	pn.rrect(W / 2 - 40, 14, 80, 52, 12, Color(.1, .06, .11, .87))
+	pn.outline(Pen.rrect_pts(W / 2 - 40, 14, 80, 52, 12), Color(1, .81, .42, .53), 2)
+	text(ci, Vector2(W / 2, 40), str(int(ceil(g.timer))), 32, Color("#ff8f7a") if (g.timer < 10 and g.ph == "fight") else Color("#fff3e4"))
+	if not g.mp_playing:
+		_coin(pn, Vector2(48, 112), 8)
+		text(ci, Vector2(60, 112), Lang.t("balance", {n=g.bunty}), 13, Color("#ffd24a"), -1, 5, Color(.12, .05, .03))
+
 static func _hud(g, pn: Pen) -> void:
 	var ci = pn.ci
-	if g.lb < 5:
-		_bar(g, pn, 40, 360, g.F[0], 1)
-		_bar(g, pn, 560, 360, g.F[1], -1)
-		pn.rrect(W / 2 - 40, 14, 80, 52, 12, Color(.1, .06, .11, .87))
-		pn.outline(Pen.rrect_pts(W / 2 - 40, 14, 80, 52, 12), Color(1, .81, .42, .53), 2)
-		text(ci, Vector2(W / 2, 40), str(int(ceil(g.timer))), 32, Color("#ff8f7a") if (g.timer < 10 and g.ph == "fight") else Color("#fff3e4"))
-		if not g.mp_playing:
-			_coin(pn, Vector2(48, 112), 8)
-			text(ci, Vector2(60, 112), Lang.t("balance", {n=g.bunty}), 13, Color("#ffd24a"), -1, 5, Color(.12, .05, .03))
 	if g.ph == "revive":
 		_revive_panel(g, pn)
 	if g.msg != "" and g.msg_t < 2.6:
@@ -489,175 +500,134 @@ static func _calls(g, pn: Pen) -> void:
 		text(ci, Vector2(16 if left else -16, 1), c.txt, 26, Color(c.col, a), -1 if left else 1)
 		ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
-# =============================== loading: tips with ink drawings ===============================
-const POSE := {
-	"idle": {lean=.1, bUa=.6, bFa=2.4, fUa=.9, fFa=2.3, bTh=-.2, bSh=-.5, fTh=.45, fSh=.1},
-	"punch": {lean=.34, bUa=.5, bFa=2.5, fUa=1.55, fFa=1.58, bTh=-.25, bSh=-.55, fTh=.5, fSh=.12},
-	"kick": {lean=-.3, bUa=-.6, bFa=.4, fUa=.15, fFa=2.6, bTh=-.05, bSh=-.1, fTh=1.6, fSh=1.62},
-	"block": {lean=-.08, bUa=.3, bFa=2.85, fUa=.15, fFa=2.95, bTh=-.35, bSh=-.6, fTh=.5, fSh=.15},
-	"hurt": {lean=-.55, bUa=-1.1, bFa=-.7, fUa=-.9, fFa=-.4, bTh=-.4, bSh=-.45, fTh=.3, fSh=.25},
-	"hold": {lean=.08, bUa=.5, bFa=2.4, fUa=.75, fFa=1.95, bTh=-.2, bSh=-.5, fTh=.45, fSh=.1},
-	"guardUp": {lean=-.2, bUa=2.4, bFa=2.9, fUa=2.5, fFa=3.0, bTh=-.3, bSh=-.5, fTh=.5, fSh=.1},
-	"run": {lean=.3, bUa=1.2, bFa=2.2, fUa=-.5, fFa=1.4, bTh=.75, bSh=-.1, fTh=-.5, fSh=-.95},
-}
-const TIP_ART := ["combo", "kick", "counter", "breaker", "spec", "parry", "ultblock", "ring", "ultbreak", "ultbar", "rage", "rageblk", "stick", "sword", "boots", "gloves", "bag", "leak", "learn", "turtle"]
-
-static func _ink_fig(pn: Pen, x: float, organic: bool, p: Dictionary, fc: float) -> void:
-	var L = 34.0
-	pn.push(Transform2D(0, Vector2(fc, 1), 0, Vector2(x, 0)))
-	var pt = func(o: Vector2, a: float, l: float) -> Vector2: return o + Vector2(sin(a) * l, cos(a) * l)
-	var hip = Vector2(0, -L * 1.25)
-	var sh = hip + Vector2(sin(p.lean) * L * 1.45, -cos(p.lean) * L * 1.45)
-	var hd = hip + Vector2(sin(p.lean) * L * 2.25, -cos(p.lean) * L * 2.25)
-	var limb = func(o: Vector2, a: float, b: float, w1: float, w2: float) -> Vector2:
-		var k: Vector2 = pt.call(o, a, L)
-		var f: Vector2 = pt.call(k, b, L)
-		pn.line(o, k, INK, w1)
-		pn.line(k, f, INK, w2)
-		return f
-	limb.call(hip, p.bTh, p.bSh, 5, 4)
-	limb.call(hip, p.fTh, p.fSh, 5, 4)
-	limb.call(sh, p.bUa, p.bFa, 4, 3.4)
-	pn.line(hip, sh, INK, 9)
-	if organic:
-		pn.circ(hd, 10, INK)
-		pn.circ(hd, 7.5, PAPER)
-		for d in [-6.0, 3.4]:
-			pn.tri(hd + Vector2(d, -5), hd + Vector2(d + 1, -15), hd + Vector2(d + 5, -5.5), INK)
-		pn.tri(hd + Vector2(15, 1.5), hd + Vector2(5, -2), hd + Vector2(5, 5), INK)
-		pn.circ(hd + Vector2(3.6, -1.5), 1.7, INK)
-	else:
-		pn.rect(hd.x - 10.5, hd.y - 10.5, 21, 21, INK)
-		pn.rect(hd.x - 7.5, hd.y - 7.5, 15, 15, PAPER)
-		pn.rect(hd.x - 6, hd.y - 3, 12, 4, INK)
-		pn.line(hd + Vector2(-3, -9), hd + Vector2(-8, -18), INK, 2.4)
-	limb.call(sh, p.fUa, p.fFa, 4, 3.4)
-	pn.pop()
-
-static func _burst(pn: Pen, x: float, y: float, r: float, n: int) -> void:
-	for i in n:
-		var a = i * TAU / n
-		pn.line(Vector2(x + cos(a) * r * .45, y + sin(a) * r * .45), Vector2(x + cos(a) * r, y + sin(a) * r), INK, 2.4)
-
-static func _label(pn: Pen, x: float, y: float, t: String) -> void:
-	var w = ThemeDB.fallback_font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 16
-	pn.rect(x - w / 2, y - 11, w, 22, INK)
-	var gp: Vector2 = pn.M * Vector2(x, y)
-	var s: float = absf(pn.M.get_scale().x)
-	pn.ci.draw_set_transform(gp, 0, Vector2(s, s))
-	text(pn.ci, Vector2.ZERO, t, 15, Color(PAPER, pn.alpha), 0, 0, Color.BLACK, ThemeDB.fallback_font)
-	pn.ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
-
-static func _arrow(pn: Pen, x: float, y: float, dx: float) -> void:
-	pn.line(Vector2(x, y), Vector2(x + dx, y), INK, 3)
-	pn.tri(Vector2(x + dx, y), Vector2(x + dx - sign(dx) * 10, y - 6), Vector2(x + dx - sign(dx) * 10, y + 6), INK)
-
-static func _prop(pn: Pen, kind: String, x: float, y: float, s: float) -> void:
-	pn.push(Transform2D(0, Vector2(s, s), 0, Vector2(x, y)))
-	var lw = 2.6
-	match kind:
-		"boot":
-			pn.outline(PackedVector2Array([Vector2(-8, -20), Vector2(4, -20), Vector2(4, -2), Vector2(16, 0), Vector2(16, 8), Vector2(-8, 8)]), INK, lw)
-			pn.tri(Vector2(-8, -16), Vector2(-20, -22), Vector2(-16, -12), INK)
-		"glove":
-			pn.ring(Vector2.ZERO, 13, INK, lw)
-			pn.ring(Vector2(-10, 7), 5, INK, lw)
-			pn.outline(PackedVector2Array([Vector2(-9, 12), Vector2(9, 12), Vector2(9, 19), Vector2(-9, 19)]), INK, lw)
-		"sword":
-			pn.line(Vector2(-16, 0), Vector2(-4, 0), INK, lw)
-			pn.outline(PackedVector2Array([Vector2(-4, -12), Vector2(1, -12), Vector2(1, 12), Vector2(-4, 12)]), INK, lw)
-			pn.outline(PackedVector2Array([Vector2(2, -5), Vector2(34, -5), Vector2(42, 0), Vector2(34, 5), Vector2(2, 5)]), INK, lw)
-		"club":
-			pn.line(Vector2(-20, 0), Vector2(10, 0), INK, lw)
-			var e = Pen.ellipse_pts(Vector2(22, 0), 16, 10)
-			pn.outline(e, INK, lw)
-		"stick":
-			pn.line(Vector2(-24, 6), Vector2(0, 0), INK, lw)
-			pn.line(Vector2(6, -2), Vector2(28, -8), INK, lw)
-			for q in [Vector2(2, -6), Vector2(6, 4), Vector2(10, -8)]:
-				pn.line(q, q + Vector2(4, -5), INK, 2)
-		"bag":
-			pn.outline(PackedVector2Array([Vector2(-28, -14), Vector2(28, -14), Vector2(28, 16), Vector2(-28, 16)]), INK, lw)
-			for i in range(-1, 2):
-				var bx = -24.0 + (i + 1) * 18
-				pn.outline(PackedVector2Array([Vector2(bx, -9), Vector2(bx + 15, -9), Vector2(bx + 15, 11), Vector2(bx, 11)]), INK, lw)
-			pn.rect(-24, -9, 15, 20, INK)
-		"brain":
-			pn.ring(Vector2.ZERO, 16, INK, lw)
-			for b in [[-8, -6, -2, -10], [0, -8, 7, -3], [-9, 4, -1, 6], [2, 2, 9, 7]]:
-				pn.polyline(Pen.qcurve(Vector2(b[0], b[1]), Vector2((b[0] + b[2]) / 2.0, b[1] - 7), Vector2(b[2], b[3]), 6), INK, 2)
-		"drop":
-			var pts = Pen.qcurve(Vector2(0, -14), Vector2(11, 2), Vector2(0, 10), 8)
-			pts.append_array(Pen.qcurve(Vector2(0, 10), Vector2(-11, 2), Vector2(0, -14), 8))
-			pn.polyline(pts, INK, lw)
-		"bar":
-			pn.outline(PackedVector2Array([Vector2(-46, -9), Vector2(46, -9), Vector2(46, 9), Vector2(-46, 9)]), INK, lw)
-			pn.rect(-43, -6, 62, 12, INK)
-	pn.pop()
-
-static var _tip_cache = {}
-
-## The two fighters picked for this match, drawn in colour and posed for the tip.
-static func _tip_fighter(pn: Pen, side: int, id: int, dx: float, pose: Dictionary, fc: float) -> void:
-	var key = str(side) + ":" + str(id)
-	if not _tip_cache.has(key):
-		_tip_cache[key] = preload("res://scripts/fighter.gd").new(side, id)
-	var f = _tip_cache[key]
-	f.x = 0.0
-	f.y = 0.0
-	f.face = fc
-	f.wp = null
-	f.gl = null
-	f.anim = Time.get_ticks_msec() / 1000.0
-	var p: Dictionary = f.pose0()
-	p.merge(pose, true)
-	var br = sin(f.anim * 3.0) * .04
-	p.fUa += br; p.bUa += br
-	f.pose = p
-	var k = .52
-	pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(dx, -D.GY * k)))
-	Art.fighter(pn, f, false)
-	pn.pop()
-
-static func _tip_art(pn: Pen, n: int, sel: Array = [0, 5]) -> void:
-	var id: String = TIP_ART[n]
-	var lbl: String = Lang.arr("tip_lbl")[n]
-	var F0 = -96.0
-	var F1 = 96.0
-	var fox = func(dx: float, p: String) -> void: _tip_fighter(pn, 0, sel[0], dx, POSE[p], 1)
-	var gd = func(dx: float, p: String) -> void: _tip_fighter(pn, 1, sel[1], dx, POSE[p], -1)
-	match id:
-		"combo": fox.call(F0, "punch"); gd.call(F1, "hurt"); _burst(pn, 10, -72, 26, 10); _label(pn, 0, -166, lbl)
-		"kick": fox.call(F0, "kick"); gd.call(F1, "hurt"); _burst(pn, 16, -96, 24, 8); _label(pn, 0, -174, lbl)
-		"counter": fox.call(F0, "punch"); gd.call(F1, "punch"); _burst(pn, 0, -78, 30, 12); _label(pn, 0, -170, lbl)
-		"breaker": fox.call(F0, "guardUp"); gd.call(F1, "hurt"); _burst(pn, -20, -80, 34, 14); _label(pn, 0, -174, lbl)
-		"spec": fox.call(-74, "hold"); _prop(pn, "bar", 54, -76, 1); _label(pn, 54, -156, lbl)
-		"parry": fox.call(F0, "punch"); gd.call(F1, "punch"); _burst(pn, 0, -76, 22, 9); _label(pn, 0, -168, lbl)
-		"ultblock": fox.call(F0, "block"); gd.call(F1, "punch"); _arrow(pn, -30, -74, -40); _label(pn, 30, -168, lbl)
-		"ring":
-			fox.call(F0, "punch"); gd.call(F1, "punch")
-			for i in 12:
-				pn.ring(Vector2(F0, -70), 30, INK, 3, i * TAU / 12, i * TAU / 12 + TAU / 24)
-			pn.ring(Vector2(F0, -70), 46, INK, 4)
-			_label(pn, 0, -174, lbl)
-		"ultbreak": fox.call(F0, "guardUp"); gd.call(F1, "hurt"); pn.ring(Vector2(F0, -70), 40, INK, 4); _label(pn, 0, -174, lbl)
-		"ultbar": fox.call(F0, "hold"); gd.call(F1, "hold"); _prop(pn, "bar", 0, -128, .8); _label(pn, 0, -206, lbl)
-		"rage": fox.call(F0, "punch"); gd.call(F1, "hurt"); _burst(pn, 10, -74, 22, 8); _burst(pn, 32, -90, 16, 7); _burst(pn, -10, -58, 16, 7); _label(pn, 0, -174, lbl)
-		"rageblk": fox.call(F0, "block"); gd.call(F1, "punch"); _burst(pn, 10, -78, 26, 10); _label(pn, 0, -174, lbl)
-		"stick": fox.call(-66, "hold"); _prop(pn, "stick", 14, -84, 1.2); _arrow(pn, 64, -84, 40); _label(pn, 0, -178, lbl)
-		"sword": fox.call(-108, "hold"); _prop(pn, "sword", -16, -86, 1); _prop(pn, "club", 84, -86, 1); _label(pn, 0, -178, lbl)
-		"boots": fox.call(-62, "run"); _prop(pn, "boot", 36, -44, 1.25); _arrow(pn, 74, -84, 44); _label(pn, 0, -178, lbl)
-		"gloves": fox.call(F0, "punch"); _prop(pn, "glove", 20, -76, 1.3); gd.call(F1, "hurt"); _label(pn, 0, -174, lbl)
-		"bag": fox.call(-70, "hold"); _prop(pn, "bag", 52, -84, 1.15); _label(pn, 52, -166, lbl)
-		"leak":
-			gd.call(36, "hurt")
-			for q in [Vector2(-30, -106), Vector2(-6, -72), Vector2(-44, -58)]:
-				_prop(pn, "drop", q.x, q.y, .95)
-			_label(pn, -4, -188, lbl)
-		"learn": gd.call(44, "hold"); _prop(pn, "brain", -16, -126, 1.2); _arrow(pn, -48, -126, -40); _label(pn, -6, -206, lbl)
-		_: fox.call(F0, "punch"); gd.call(F1, "block"); _arrow(pn, 0, -74, 40); _label(pn, 0, -168, lbl)
-
 static var _boss_f = null
+static var _spar = null
+
+## Loading-screen sparring: the two picked fighters, driven by a tiny AI, trade punches, kicks, blocks and jumps.
+static func _spar_step(g, pn: Pen, a: float) -> void:
+	var FT = preload("res://scripts/fighter.gd")
+	var ids = [int(g.sel[0]), int(g.sel[1])]
+	if _spar == null or _spar.ids != ids:
+		var fa = FT.new(0, ids[0]); var fb = FT.new(1, ids[1])
+		fa.x = -130.0; fb.x = 130.0
+		for f in [fa, fb]:
+			f.inv = []; f.cur = -1; f.equip()
+			f.st = "idle"; f.t = 0.0; f.y = 0.0
+		_spar = {ids=ids, F=[fa, fb], cd=[.6, 1.1], fx=[], blk=[0.0, 0.0]}
+	var dt: float = min(.033, pn.ci.get_process_delta_time())
+	var SF: Array = _spar.F
+	for i in 2:
+		var f = SF[i]
+		var o = SF[1 - i]
+		f.anim += dt
+		f.t += dt
+		f.flash = max(0.0, f.flash - dt)
+		var d = absf(o.x - f.x)
+		if f.st != "hurt":
+			f.face = 1.0 if o.x > f.x else -1.0
+		match f.st:
+			"atk":
+				f.vx *= exp(-10 * dt)
+				if not f.hit_done and f.t >= f.A.a0 and f.t <= f.A.a1 and d < f.A.r + 10 and absf(o.y - f.y) < 70:
+					f.hit_done = true
+					var hp = Vector2((f.x + o.x) / 2, -110.0 + (30.0 if f.atk == "k" else 0.0))
+					if o.st == "block":
+						_spar.fx.append({p=hp, t=0.0, c=Color("#8ffff0"), b=true})
+						o.vx = f.face * 90
+						Sfx.play("blk", null, -16.0)
+					else:
+						o.st = "hurt"; o.t = 0.0; o.atk = ""
+						o.hurt_v = "low" if f.atk == "k" and randf() < .5 else "high"
+						o.vx = f.face * (f.A.kb * .9)
+						o.flash = .1
+						_spar.fx.append({p=hp, t=0.0, c=Color("#ffe14a"), b=false})
+						Sfx.play(f.atk, null, -14.0)
+				if f.t >= f.A.d:
+					# chain into a follow-up now and then, like a real combo
+					if f.hit_done and f.combo < 2 and randf() < .55:
+						_spar_atk(f, "k" if randf() < .4 else "p", f.combo + 1)
+					else:
+						f.st = "idle"; f.atk = ""; f.t = 0.0
+			"hurt":
+				f.vx *= exp(-6 * dt)
+				if f.t > .32: f.st = "idle"; f.t = 0.0
+			"block":
+				f.vx *= exp(-8 * dt)
+				_spar.blk[i] -= dt
+				if _spar.blk[i] <= 0: f.st = "idle"; f.t = 0.0
+			_:
+				_spar.cd[i] -= dt
+				var want = 120.0 + (i * 12.0)
+				# block a swing that is about to land
+				if o.st == "atk" and o.t < o.A.a0 and d < o.A.r + 20 and randf() < .45 and f.y >= 0:
+					f.st = "block"; f.t = 0.0; _spar.blk[i] = .35 + randf() * .25; f.vx = 0.0
+				elif _spar.cd[i] <= 0 and f.y >= 0:
+					_spar.cd[i] = .45 + randf() * .9
+					var r = randf()
+					if d > want + 40:
+						f.vx = f.face * 230.0
+					elif r < .55:
+						_spar_atk(f, "k" if randf() < .35 else "p", 0)
+					elif d < 90:
+						f.vx = -f.face * 220.0
+					elif r < .7:
+						f.vy = -640.0; f.vx = f.face * 40.0
+					elif r < .85:
+						f.vx = -f.face * 180.0
+					else:
+						f.st = "block"; f.t = 0.0; _spar.blk[i] = .4
+				elif d > want + 40 and f.y >= 0:
+					f.vx = lerpf(f.vx, f.face * 200.0, min(1.0, dt * 6))
+				elif f.y >= 0:
+					f.vx *= exp(-5 * dt)
+				f.st = "walk" if absf(f.vx) > 40 and f.st == "idle" or (f.st == "walk" and absf(f.vx) > 40) else ("idle" if f.st == "walk" else f.st)
+		# simple physics on a small stage
+		f.vy += 1900.0 * dt
+		f.x = clampf(f.x + f.vx * dt, -250.0, 250.0)
+		f.y = min(0.0, f.y + f.vy * dt)
+		if f.y >= 0: f.vy = 0.0
+		var tg: Dictionary = f.target(false)
+		var k = min(1.0, dt * 18.0)
+		for key in D.POSE_KEYS:
+			f.pose[key] += (tg[key] - f.pose[key]) * k
+	# keep them apart
+	if absf(SF[0].x - SF[1].x) < 80 and SF[0].y > -60 and SF[1].y > -60:
+		var mid = (SF[0].x + SF[1].x) / 2
+		var s0 = -1.0 if SF[0].x <= SF[1].x else 1.0
+		SF[0].x = mid + s0 * 40; SF[1].x = mid - s0 * 40
+	# draw: stage shadow, the two fighters, hit sparks
+	var sc = .58
+	var floor_y = 372.0
+	var cx = W / 2
+	pn.ellipse(Vector2(cx, floor_y + 4), 220, 16, Color(0, 0, 0, .07 * a))
+	for f in SF:
+		var sh = 1.0 - clampf(-f.y / 300.0, 0, .6)
+		pn.ellipse(Vector2(cx + f.x * sc, floor_y + 2), 34 * sh, 6 * sh, Color(0, 0, 0, .16 * a))
+	for f in SF:
+		pn.push(Transform2D(0, Vector2(sc, sc), 0, Vector2(cx, floor_y - D.GY * sc)))
+		Art.fighter(pn, f, false)
+		pn.pop()
+	for q in _spar.fx:
+		q.t += dt
+		var k2 = q.t / .25
+		var p = Vector2(cx + q.p.x * sc, floor_y + q.p.y * sc)
+		for j in 8:
+			var ang = j * TAU / 8 + q.p.x
+			pn.line(p + Vector2(cos(ang), sin(ang)) * (6 + k2 * 22), p + Vector2(cos(ang), sin(ang)) * (12 + k2 * 34), Color(q.c, (1 - k2) * a), 3)
+		if not q.b:
+			pn.circ(p, 10 * (1 - k2) + 2, Color(1, 1, 1, (1 - k2) * a))
+	_spar.fx = _spar.fx.filter(func(q): return q.t < .25)
+
+static func _spar_atk(f, k: String, c: int) -> void:
+	f.atk = k
+	f.A = D.ATK[k]
+	f.t = 0.0
+	f.hit_done = false
+	f.combo = c
+	f.cmb = ""
+	f.av = randi() % 3
+	f.st = "atk"
+	f.vx = f.face * (70.0 if k == "p" else 30.0)
 
 static func _loading(g, pn: Pen) -> void:
 	var Ld: Dictionary = g.loading
@@ -692,9 +662,7 @@ static func _loading(g, pn: Pen) -> void:
 		return
 	pn.alpha = a
 	text(ci, Vector2(W / 2, 98), Lang.t("tip_n", {n=Ld.n + 1}), 15, Color(.42, .39, .34, a), 0, 0)
-	pn.push(Transform2D(0, Vector2(1.2, 1.2), 0, Vector2(W / 2, 344)))
-	_tip_art(pn, Ld.n, g.sel)
-	pn.pop()
+	_spar_step(g, pn, a)
 	var tip: String = Lang.arr("tips")[Ld.n].format(g.names())
 	var font = ThemeDB.fallback_font
 	var words = tip.split(" ")
@@ -876,6 +844,11 @@ static func _loading_boss(g, pn: Pen) -> void:
 		_boss_f.x = 0.0
 		_boss_f.face = -1.0
 	_boss_f.anim = now
+	if bch.key == "confetti":
+		_confetti_intro(g, pn, Ld, GL, a)
+		text(ci, Vector2(W / 2, 118), Lang.t("n_" + bch.key) + " · " + Lang.t("d_" + bch.key), 16, Color(GL, a), 0, 0)
+		_boss_tip(g, pn, Ld, bch, BG, GL, a)
+		return
 	_boss_f.pose = _boss_f.target(false)
 	var pulse = .8 + .2 * sin(now * 3)
 	for i in 7:
@@ -887,6 +860,11 @@ static func _loading_boss(g, pn: Pen) -> void:
 	Art.fighter(pn, _boss_f, false)
 	pn.pop()
 	text(ci, Vector2(W / 2, 118), Lang.t("n_" + bch.key) + " · " + Lang.t("d_" + bch.key), 16, Color(GL, a), 0, 0)
+	_boss_tip(g, pn, Ld, bch, BG, GL, a)
+
+## Boss loading screen footer: the how-to-beat-it tip and the progress bar.
+static func _boss_tip(g, pn: Pen, Ld: Dictionary, bch: Dictionary, BG: Color, GL: Color, a: float) -> void:
+	var ci = pn.ci
 	var font = ThemeDB.fallback_font
 	var words = Lang.t("btip_" + bch.key).split(" ")
 	var line = ""
@@ -907,6 +885,137 @@ static func _loading_boss(g, pn: Pen) -> void:
 	la["a"] = Lang.t("arena_" + bch.arena)
 	text(ci, Vector2(W / 2, H - 64), Lang.t("boss_load", la), 13, Color(GL.lightened(.3), a * .8), 0, 0, Color.BLACK, font)
 	pn.alpha = 1.0
+
+## Confetti's entrance, played on the loading screen: a gift box shakes, the lid blows off in a burst of confetti,
+## the clown springs out, winds up a teeth box that runs off chattering, then shows off the toy blaster.
+static func _confetti_intro(g, pn: Pen, Ld: Dictionary, GL: Color, a: float) -> void:
+	var ct: float = Ld.t if Ld.ph == "in" else (Ld.t + .95 if Ld.ph == "hold" else 9.0)
+	var now: float = g.now
+	var bf = _boss_f
+	var sc = .55
+	var floor_y = 368.0
+	var cx = W / 2 - 60.0
+	var to_scr = func(p: Vector2) -> Vector2: return Vector2(cx + p.x * sc, floor_y + p.y * sc)
+	# stage: spotlight cone and a round rug
+	var spot = clampf(ct / .6, 0, 1)
+	pn.poly(PackedVector2Array([Vector2(cx - 20, 40), Vector2(cx + 20, 40), Vector2(cx + 150, floor_y), Vector2(cx - 150, floor_y)]), Color(1, .95, .7, .07 * spot))
+	pn.ellipse(Vector2(cx, floor_y + 4), 170, 22, Color(1, .95, .7, .12 * spot))
+	pn.ellipse(Vector2(cx, floor_y + 4), 140, 16, Color("#b8283a"))
+	pn.ellipse(Vector2(cx, floor_y + 2), 128, 12, Color("#ffd23a").darkened(.2))
+	var pop_t = 1.5
+	# the gift box (before the pop) / the open box with a spring (after)
+	var shake_k = clampf(ct / pop_t, 0, 1)
+	var jig = sin(now * (20.0 + 30.0 * shake_k)) * 4.0 * shake_k * shake_k
+	var box_w = 100.0
+	var box_h = 84.0
+	var bx = cx - box_w / 2 + jig
+	var by = floor_y - box_h
+	if ct < 2.6:
+		var fade = 1.0 if ct < 2.3 else 1.0 - (ct - 2.3) / .3
+		pn.rect(bx, by, box_w, box_h, Color(Color("#ff6aa8"), fade))
+		pn.rect(bx + box_w / 2 - 9, by, 18, box_h, Color(Color("#ffd23a"), fade))
+		pn.rect(bx, by + 12, box_w, 6, Color(Color("#ffffff"), .25 * fade))
+		if ct < pop_t:
+			# lid with a bow
+			var lift = -absf(sin(now * 22.0)) * 6.0 * shake_k
+			pn.rect(bx - 8, by - 20 + lift, box_w + 16, 22, Color("#ff4a8a"))
+			pn.rect(bx + box_w / 2 - 9, by - 20 + lift, 18, 22, Color("#ffd23a"))
+			pn.ellipse(Vector2(bx + box_w / 2 - 16, by - 30 + lift), 16, 10, Color("#ffd23a"), -.4)
+			pn.ellipse(Vector2(bx + box_w / 2 + 16, by - 30 + lift), 16, 10, Color("#ffd23a"), .4)
+			if shake_k > .4:
+				text(pn.ci, Vector2(bx + box_w + 20, by - 40 - sin(now * 6) * 4), "?", 30, Color(GL, a * (shake_k - .4) / .6), 0, 4, Color(.1, 0, .1))
+		else:
+			# the lid flies off spinning
+			var lt = ct - pop_t
+			var lp = Vector2(bx + box_w / 2 + lt * 260, by - 30 - lt * 520 + lt * lt * 700)
+			pn.push(Transform2D(lt * 9.0, lp))
+			pn.rect(-(box_w + 16) / 2, -11, box_w + 16, 22, Color("#ff4a8a"))
+			pn.rect(-9, -11, 18, 22, Color("#ffd23a"))
+			pn.pop()
+	# the clown: springs out of the box, hops down, winds a teeth box, then fires the blaster
+	if ct >= pop_t:
+		var u = ct - pop_t
+		var spring_h = 0.0
+		if u < .9:
+			spring_h = (1.0 - exp(-u * 6.0) * cos(u * 22.0)) * 40.0
+			bf.st = "hurt" if u < .15 else "idle"
+			bf.hurt_v = "high"
+			bf.x = 0.0
+			bf.y = 0.0
+			var top = Vector2(cx, by)
+			var pts = PackedVector2Array()
+			for i in 13:
+				pts.append(top + Vector2((8.0 if i % 2 == 0 else -8.0) if i > 0 and i < 12 else 0.0, -spring_h * i / 12.0))
+			pn.polyline(pts, Color("#c8c8d0"), 4)
+			_draw_bf(pn, bf, Vector2(cx, by - spring_h), sc)
+		else:
+			var v = u - .9
+			if v < .45:
+				# hop down in front of the box
+				var k = v / .45
+				var hp = Vector2(cx, by - 40.0).lerp(Vector2(cx + 110.0, floor_y), k) + Vector2(0, -sin(k * PI) * 90.0)
+				bf.st = "idle"; bf.y = -40.0; bf.vy = -300.0 if k < .5 else 300.0
+				_draw_bf(pn, bf, hp, sc)
+			else:
+				var w = v - .45
+				bf.y = 0.0; bf.vy = 0.0
+				var px = Vector2(cx + 110.0, floor_y)
+				if w < 1.0:
+					bf.st = "wind"; bf.t = w * .8 / .8 if w < .8 else .85
+					bf.face = -1.0
+				elif w < 2.3:
+					bf.st = "blast"; bf.t = .2 + fmod(w - 1.0, .6) if w < 2.2 else .2
+					bf.face = -1.0
+				else:
+					bf.st = "idle"; bf.t = 0.0
+					bf.face = -1.0
+				_draw_bf(pn, bf, px, sc)
+				# the wound-up box runs off to the left, chattering
+				if w >= .8:
+					var bt = w - .8
+					var bpx = px.x - 70 - bt * 120.0
+					if bpx > 60:
+						Art.teeth_box(pn, Vector2(bpx, floor_y - absf(sin(bt * 14.0)) * 5.0), -1.0, bt, bt * 16.0, .9)
+				# laser shots streaking left across the stage
+				if w >= 1.0 and w < 2.6:
+					for k2 in 4:
+						var lt2 = fmod(w - 1.0 - k2 * .15, .6)
+						if w - 1.0 - k2 * .15 < 0 or w - 1.0 - k2 * .15 > 1.4: continue
+						var hx = px.x - 70 - lt2 * 1400.0
+						var hy = floor_y - 96 + k2 % 2 * 8
+						if hx > 50:
+							pn.line(Vector2(hx + 60, hy), Vector2(hx, hy), Color(.3, 1, .8, .35 * a), 12)
+							pn.line(Vector2(hx + 60, hy), Vector2(hx, hy), Color(.6, 1, .9, a), 4)
+		# the burst of confetti from the box
+		for i in 70:
+			var h1 = fmod(sin(i * 12.9898) * 43758.5453, 1.0)
+			var h2 = fmod(sin(i * 78.233) * 12345.678, 1.0)
+			var ang = -PI / 2 + (absf(h1) - .5) * 2.2
+			var sp = 260.0 + absf(h2) * 420.0
+			var cp = Vector2(cx + cos(ang) * sp * u * .6 + sin(u * 5.0 + i) * 14.0, by + sin(ang) * sp * min(u, .7) + max(0.0, u - .3) * 120.0)
+			if cp.y > floor_y or u > 4.0: continue
+			var col = [Color("#ff4a6a"), Color("#ffd23a"), Color("#4ad8ff"), Color("#7aff6a"), Color("#c46aff"), Color("#ffffff")][i % 6]
+			pn.push(Transform2D(u * 6.0 + i, cp))
+			var cw = absf(cos(u * 9.0 + i)) * 6.0 + 1.0
+			pn.rect(-cw / 2, -3, cw, 6, Color(col, a * clampf(4.0 - u, 0, 1)))
+			pn.pop()
+		if u < .25:
+			pn.circ(Vector2(cx, by), 40 + u * 400, Color(1, 1, .8, (1.0 - u / .25) * .5))
+	# the name slams in once the blaster is out
+	var nt = ct - (pop_t + 2.35)
+	if nt > 0:
+		var bump = 1.0 + max(0.0, .5 - nt) * 1.4
+		text(pn.ci, Vector2(W / 2 + 250, 230), Lang.t("n_confetti").to_upper(), int(40 * bump), Color("#fff27a", a * clampf(nt / .15, 0, 1)), 0, 8, Color("#a8282a"))
+
+static func _draw_bf(pn: Pen, bf, feet: Vector2, sc: float) -> void:
+	var y0 = bf.y
+	bf.y = 0.0 if bf.st != "idle" or y0 >= -2 else y0
+	bf.pose = bf.target(false)
+	bf.y = 0.0
+	pn.push(Transform2D(0, Vector2(sc, sc), 0, feet - Vector2(0, D.GY * sc)))
+	Art.fighter(pn, bf, false)
+	pn.pop()
+	bf.y = y0
 
 
 static func _coin(pn: Pen, c: Vector2, r: float) -> void:
@@ -1035,6 +1144,73 @@ static func _snow(g, pn: Pen, dt: float, now: float) -> void:
 		if f.y > H + 5: f.y = -5; f.x = randf() * W
 		if f.x < -5: f.x = W + 5
 		pn.circ(Vector2(f.x, f.y), f.s, Color(1, 1, 1, .8))
+
+## Confetti's big top: striped tent walls, string lights, sweeping spotlights, a crowd in the stands, a sawdust ring.
+static func _circus(g, pn: Pen, dt: float, now: float) -> void:
+	var T: Dictionary = g.T
+	# tent canvas: alternating stripes converging to the centre pole
+	for i in 14:
+		var x0 = -80.0 + i * 80
+		var c = Color("#b8283a") if i % 2 == 0 else Color("#f0e2c8")
+		pn.poly(PackedVector2Array([Vector2(480, -40), Vector2(x0, 330), Vector2(x0 + 80, 330)]), Color(c.lerp(T.sky[1], .55), 1))
+	# scalloped valance under the roof
+	for i in 17:
+		var x = -20.0 + i * 60
+		pn.ellipse(Vector2(x + 30, 330), 30, 16, Color("#ffd23a").darkened(.35), 0, 0, PI)
+		pn.ellipse(Vector2(x + 30, 328), 26, 12, Color("#ff4a6a").darkened(.3), 0, 0, PI)
+	# string lights in sagging arcs
+	for row in 2:
+		var y0 = 120.0 + row * 90
+		for i in 24:
+			var x = 20.0 + i * 40
+			var sag = sin((x / W) * PI) * 40.0 + y0
+			var on = int(now * 3.0 + i + row) % 3 != 0
+			var lc = [Color("#ff4a6a"), Color("#ffd23a"), Color("#4ad8ff"), Color("#7aff6a")][(i + row) % 4]
+			pn.circ(Vector2(x, sag), 9 if on else 5, Color(lc, .25 if on else .1))
+			pn.circ(Vector2(x, sag), 3.5, lc if on else lc.darkened(.5))
+	# tent poles
+	for px in [150.0, 810.0]:
+		pn.rect(px - 7, 60, 14, 380, Color("#5a3a2a"))
+		pn.rect(px - 7, 60, 4, 380, Color(1, 1, 1, .12))
+	# stands with a bobbing crowd
+	pn.rect(-60, 340, W + 120, 90, T.mid)
+	for r in 3:
+		pn.rect(-60, 350 + r * 26, W + 120, 4, T.strata)
+		for i in 34:
+			var x = -10.0 + i * 30 + (r % 2) * 15
+			var bob = absf(sin(now * (3.0 + (i % 5)) + i * 1.7 + r)) * (5.0 if g.ph == "fight" else 2.0)
+			var hc = T.far.lightened(.05 + (i % 4) * .04)
+			pn.circ(Vector2(x, 340 + r * 26 - bob), 8, hc)
+			pn.rect(x - 9, 346 + r * 26 - bob, 18, 14, hc)
+	# sweeping spotlights
+	for k in 2:
+		var ang = sin(now * (.6 + k * .25) + k * 2.0) * .45
+		var top = Vector2(300.0 + k * 360, -10)
+		var hit = top + Vector2(sin(ang), cos(ang)) * 470.0
+		pn.poly(PackedVector2Array([top + Vector2(-8, 0), top + Vector2(8, 0), hit + Vector2(70, 0), hit + Vector2(-70, 0)]), Color(1, .95, .7, .07))
+		pn.ellipse(Vector2(hit.x, 440), 80, 14, Color(1, .95, .7, .12))
+	# sawdust ring
+	_ground(g, pn)
+	pn.ellipse(Vector2(480, 470), 470, 46, Color(.9, .75, .5, .25))
+	pn.rect(-60, 420, W + 120, 8, Color("#b8283a"))
+	pn.rect(-60, 420, W + 120, 3, Color("#ffd23a"))
+	for i in 40:
+		var sx = float((i * 157) % 1000) - 20
+		var sy = 440.0 + float((i * 71) % 90)
+		pn.rect(sx, sy, 3, 2, Color(1, .9, .6, .35))
+	# loose balloons drifting up
+	if not SC.has("balloons"):
+		SC["balloons"] = []
+		for i in 7:
+			SC.balloons.append({x=randf() * W, y=randf() * 400, v=14 + randf() * 14, c=i % 4, p=randf() * 6})
+	for b in SC.balloons:
+		b.y -= b.v * dt
+		if b.y < -60: b.y = 460; b.x = randf() * W
+		var bc = [Color("#ff4a6a"), Color("#ffd23a"), Color("#4ad8ff"), Color("#7aff6a")][b.c]
+		var bx = b.x + sin(now * .9 + b.p) * 12
+		pn.line(Vector2(bx, b.y + 16), Vector2(bx + sin(now * 2 + b.p) * 5, b.y + 46), Color(1, 1, 1, .4), 1)
+		pn.ellipse(Vector2(bx, b.y), 12, 16, Color(bc, .85))
+		pn.ellipse(Vector2(bx - 4, b.y - 6), 3, 5, Color(1, 1, 1, .5))
 
 ## Bamboo temple at dusk: blood moon, pagoda, swaying bamboo, falling leaves, lanterns.
 static func _bamboo(g, pn: Pen, dt: float, now: float) -> void:
@@ -1290,6 +1466,17 @@ static func _boss_fx(g, pn: Pen, now: float) -> void:
 				pn.polyline(pts, Color(1, 1, 1), 3)
 			"ring":
 				pn.ring(q.a, 30 + (1 - a) * 160, Color(q.c, a), q.w * a + 1)
+	for b in g.boxes:
+		var hop = 0.0 if b.ph != "walk" else -absf(sin(b.t * 14.0)) * 7.0
+		var bp = Vector2(b.x, GY + b.y + hop)
+		if b.ph == "walk":
+			pn.ellipse(Vector2(b.x, GY + 3), 22, 5, Color(0, 0, 0, .25))
+		var warn = b.ph == "walk" and b.life < 1.0
+		pn.push(Transform2D(sin(b.t * 30.0) * .08 if b.ph == "walk" else b.t * 9.0 * b.dir, bp + Vector2(0, -12)))
+		Art.teeth_box(pn, Vector2(0, 12), b.dir, b.t, b.t * 16.0, 1.15, b.bite / .25)
+		pn.pop()
+		if warn and fmod(b.life, .2) < .1:
+			pn.circ(bp + Vector2(0, -20), 26, Color(1, 1, .6, .25))
 	if g.lizard != null:
 		var lz = g.lizard
 		var p0 = Vector2(lz.x, GY - 10)

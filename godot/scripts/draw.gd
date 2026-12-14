@@ -90,7 +90,7 @@ static func under(pn: Pen, f) -> void:
 		return
 	var fc: float = f.face
 	var k = 1.0 + f.y / 600.0
-	pn.ellipse(Vector2(f.x - (fc * f.koA * 40.0 if f.koA > 0 else 0.0), D.GY + 4), (40 + f.koA * 30) * k, 9 * k, Color(.08, .03, .04, .33))
+	pn.ellipse(Vector2(f.x - (fc * f.ko_dir() * f.koA * 40.0 if f.koA > 0 else 0.0), D.GY + 4), (40 + f.koA * 30) * k, 9 * k, Color(.08, .03, .04, .33))
 
 static func glow(pn: Pen, f) -> void:
 	var g: Array = f.glows
@@ -130,7 +130,7 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		pn.push(Transform2D(0, Vector2(bs, bs), 0, foot) * Transform2D(0, -foot))
 	if f.koA > 0:
 		pushed = true
-		pn.push(Transform2D(0, foot) * Transform2D(-fc * f.koA, Vector2.ZERO) * Transform2D(0, -foot - Vector2(0, min(1.0, f.koA / 1.5) * 8.0)))
+		pn.push(Transform2D(0, foot) * Transform2D(-fc * f.ko_dir() * f.koA, Vector2.ZERO) * Transform2D(0, -foot - Vector2(0, min(1.0, f.koA / 1.5) * 8.0)))
 	var hip = Vector2(f.x, D.GY + f.y - hipH)
 	var sl = sin(P.lean)
 	var cl = cos(P.lean)
@@ -277,6 +277,11 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 
 	leg.call(P.fTh, P.fSh, pl.leg, pl.main)
 	var hand: Vector2 = arm.call(P.fUa, P.fFa, pl.main, pl.skin if pl.org else pl.main, f.wp.type if f.wp != null else "")
+	if f.bkey == "confetti" and not ghost:
+		if f.st == "blast":
+			toy_blaster(pn, hand, fc, f.t)
+		elif f.st == "wind" and f.t < .8:
+			teeth_box(pn, hand + Vector2(fc * 18, 4), fc, f.t * 3.0, f.t * 22.0, .8)
 	if f.thr != null and not ghost and not (f.atk == "t" and f.released):
 		throwable(pn, f.thr.type, hand + Vector2(fc * 4, -4), f.anim * (8.0 if f.thr.type == "shuriken" else 0.0) + (0.0 if fc > 0 else PI))
 	if not ghost:
@@ -284,10 +289,81 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		f.head_pos = pn.M * head
 		f.sh_pos = pn.M * sh
 		f.glows = glows
+	if f.chute > 0 and not ghost:
+		_chute(pn, f, head, sh, hand, fc, pl)
 	if pushed:
 		pn.pop()
 	if bscale:
 		pn.pop()
+
+## Confetti's toy blaster: an orange-and-green ray gun with a glowing bulb tip.
+static func toy_blaster(pn: Pen, hand: Vector2, fc: float, t: float) -> void:
+	pn.push(Transform2D(0, Vector2(fc, 1), 0, hand))
+	pn.rrect(-4, -2, 10, 16, 3, Color("#3aa84a"))
+	pn.rrect(-6, -10, 30, 12, 5, Color("#ff8a2a"))
+	for i in 3:
+		pn.rect(4 + i * 6, -10, 3, 12, Color("#ffd23a"))
+	pn.rect(22, -7, 8, 6, Color("#3aa84a"))
+	var glow = .5 + .5 * sin(t * 40.0)
+	pn.circ(Vector2(32, -4), 5, Color(.5, 1, .85, .6 + .4 * glow))
+	pn.circ(Vector2(32, -4), 9, Color(.5, 1, .85, .25 * glow))
+	pn.pop()
+
+## A wind-up chattering-teeth box: pink box, big denture lid that snaps, a turning key and two little feet.
+## k: walk phase, kr: key angle, s: scale.
+static func teeth_box(pn: Pen, p: Vector2, fc: float, k: float, kr: float, s := 1.0, bite := 0.0) -> void:
+	pn.push(Transform2D(0, Vector2(fc * s, s), 0, p))
+	var open = (.5 + .5 * sin(k * 18.0)) * .35 + bite * 1.6
+	for d in [-1.0, 1.0]:
+		var st = sin(k * 14.0 + d) * 4.0
+		pn.rrect(-14 + d * 10 + st * d, -4, 12, 6, 3, Color("#ffd23a"))
+	pn.rrect(-22, -24, 44, 22, 5, Color("#ff6aa8"))
+	pn.rect(-22, -16, 44, 4, Color("#ffd23a"))
+	# lower gum and teeth
+	pn.rrect(-4, -22, 26, 8, 3, Color("#e8404a"))
+	for i in 4:
+		pn.rect(-2 + i * 6, -26, 5, 6, Color.WHITE)
+	# upper jaw on a hinge at the back
+	pn.push(Transform2D(-open, Vector2(-8, -24)))
+	pn.rrect(0, -10, 32, 10, 4, Color("#e8404a"))
+	for i in 4:
+		pn.rect(6 + i * 6, -2, 5, 6, Color.WHITE)
+	pn.pop()
+	# wind-up key on the back
+	pn.rect(-30, -16, 8, 3, Color("#a0a0a8"))
+	pn.push(Transform2D(kr, Vector2(-32, -15)))
+	pn.ellipse(Vector2(0, -7), 4, 6, Color("#c8c8d0"))
+	pn.ellipse(Vector2(0, 7), 4, 6, Color("#c8c8d0"))
+	pn.pop()
+	pn.pop()
+
+## Parachute over a fighter leaving the ship: a striped canopy in its colours, lines down to the hands.
+static func _chute(pn: Pen, f, head: Vector2, sh: Vector2, hand: Vector2, fc: float, pl: Dictionary) -> void:
+	var k: float = f.chute
+	var sway: float = sin(f.anim * 2.4) * .14
+	var c = head + Vector2(-fc * 6.0, -64.0 - 46.0 * k)
+	var rx: float = 22.0 + 66.0 * k
+	var ry: float = 10.0 + 34.0 * k
+	var n = 6
+	var cols = [pl.main, pl.acc]
+	for i in n:
+		var a0 = PI + i * PI / n
+		var a1 = PI + (i + 1) * PI / n
+		var pts = Pen.ellipse_pts(c, rx, ry, sway, a0, a1, 8)
+		pts.insert(0, c + Vector2(0, ry * .25).rotated(sway))
+		pn.poly(pts, cols[i % 2])
+	# scalloped hem and a vent at the top
+	for i in n:
+		var a = PI + (i + .5) * PI / n
+		var p = c + Vector2(cos(a) * rx, sin(a) * ry * .1 + ry * .12).rotated(sway)
+		pn.ellipse(p, rx / n, ry * .18, cols[(i + 1) % 2], sway, 0.0, PI)
+	pn.ellipse(c + Vector2(0, -ry).rotated(sway), 5.0 * k + 1.0, 3.0 * k + 1.0, pl.mainD)
+	# lines from the hem to the hands and shoulders
+	var lc = Color(1, 1, 1, .75)
+	for i in 4:
+		var a = PI + (i + .5) * PI / 4
+		var p = c + Vector2(cos(a) * rx * .95, ry * .2).rotated(sway)
+		pn.line(p, hand if i % 2 == 0 else sh, lc, 1.4)
 
 static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: bool, fl: bool, hurt1: bool, hurt2: bool, glows: Array) -> void:
 	var HD: String = pl.head
@@ -410,6 +486,37 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 					var tl = sin(fmod(f.anim, 2.6) / .25 * PI) * 30
 					pn.line(HF.call(24, 6), HF.call(24 + tl, 8), Color("#ff6a8a"), 3)
 					pn.circ(HF.call(24 + tl, 8), 4, Color("#ff6a8a"))
+		"clown":
+			# white face, rainbow hair tufts, a red nose, a painted grin and a striped party cone
+			if not ghost:
+				for d in [-1.0, 1.0]:
+					for i in 3:
+						var hc = [Color("#ff4a6a"), Color("#4ad8ff"), Color("#7aff6a")][i]
+						pn.circ(H.call(d * (15 + i * 3), -4 + i * 6 - sin(f.anim * 4 + i) * 1.5), 7.0 - i, hc)
+			pn.circ(head, 16, Color.WHITE if fl else pl.skin)
+			if not ghost:
+				var hat = [H.call(-11, -12), H.call(-fc * 4, -46), H.call(11, -12)]
+				pn.tri(hat[0], hat[1], hat[2], pl.main)
+				for i in 3:
+					var u0 = .25 + i * .22
+					var a0 = hat[0].lerp(hat[1], u0)
+					var b0 = hat[2].lerp(hat[1], u0)
+					pn.line(a0, b0, pl.acc, 3)
+				pn.circ(hat[1], 5, Color("#fff27a"))
+				var mad = f.st == "blast" or f.st == "wind" or f.rage()
+				for d in [-1.0, 1.0]:
+					var ep = HF.call(4 + d * 6, -5)
+					pn.line(ep + Vector2(0, -6), ep + Vector2(0, 5), Color("#3a72d8"), 2)
+					pn.line(ep + Vector2(-4, 0), ep + Vector2(4, 0), Color("#3a72d8"), 2)
+					pn.circ(ep, 1.4 if ko else 2.6, INKC)
+					if mad and not ko:
+						pn.line(ep + Vector2(-4, -6 - d * fc * 2), ep + Vector2(4, -6 + d * fc * 2), INKC, 2)
+				var grin = Pen.qcurve(HF.call(-4, 7), HF.call(6, 16), HF.call(15, 6), 8)
+				pn.polyline(grin, Color("#d8323a"), 4)
+				pn.circ(HF.call(15, 0), 5, Color("#ff2a3a"))
+				pn.circ(HF.call(14, -2), 1.5, Color(1, 1, 1, .7))
+				if hurt1:
+					crack.call([H.call(-10, -8), H.call(-4, -2), H.call(-9, 4)], Color("#8a7f6f"), 2)
 		"golem":
 			var gp = PackedVector2Array([H.call(-20, 14), H.call(-22, -8), H.call(-12, -20), H.call(12, -20), H.call(22, -8), H.call(20, 14)])
 			pn.poly(gp, main_c)
@@ -625,6 +732,15 @@ static func throwable(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 			pn.circ(pos + Vector2(5, -23), 3.0 + randf() * 2.0, Color(1, .75, .2, .9))
 
 static func projectile(pn: Pen, pr: Dictionary) -> void:
+	if pr.type == "laser":
+		var dv = Vector2(pr.vx, pr.vy).normalized()
+		var p0 = Vector2(pr.x, pr.y)
+		var tail = p0 - dv * min(70.0, 20.0 + pr.t * 600.0)
+		pn.line(tail, p0, Color(.3, 1, .8, .35), 12)
+		pn.line(tail, p0, Color(.55, 1, .9), 5)
+		pn.line(tail.lerp(p0, .3), p0, Color.WHITE, 2)
+		pn.circ(p0, 6, Color(.7, 1, .95, .8))
+		return
 	if pr.type == "crossbow":
 		pn.push(Transform2D(pr.rot, Vector2(pr.x, pr.y)))
 		pn.line(Vector2(-22, 0), Vector2(10, 0), Color("#6b4a2a"), 3)

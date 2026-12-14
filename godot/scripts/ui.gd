@@ -329,10 +329,11 @@ func _build_bosses() -> void:
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 8)
 	v.add_child(h)
+	var cw = min(168.0, floor((880.0 - 8.0 * (D.BOSS_IDS.size() - 1)) / D.BOSS_IDS.size()))
 	for id in D.BOSS_IDS:
 		var ch: Dictionary = D.char_of(id)
 		var b = Button.new()
-		b.custom_minimum_size = Vector2(168, 300)
+		b.custom_minimum_size = Vector2(cw, 318)
 		b.add_theme_stylebox_override("normal", _sb(ch.tint.darkened(.8), ch.acc.darkened(.3), 14))
 		b.add_theme_stylebox_override("hover", _sb(ch.tint.darkened(.65), ch.acc, 14, 3))
 		b.pressed.connect(func():
@@ -345,7 +346,7 @@ func _build_bosses() -> void:
 		bv.add_theme_constant_override("separation", 2)
 		b.add_child(bv)
 		var pic = Control.new()
-		pic.custom_minimum_size = Vector2(168, 128)
+		pic.custom_minimum_size = Vector2(cw, 128)
 		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pic.draw.connect(func():
 			var f = Fighter.new(1, id)
@@ -354,8 +355,8 @@ func _build_bosses() -> void:
 			f.anim = 1.1
 			var k = .4
 			var pn = Pen.new(pic)
-			pn.circ(Vector2(84, 80), 50, Color(ch.acc, .16))
-			pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(84, 124 - D.GY * k)))
+			pn.circ(Vector2(cw / 2, 80), 50, Color(ch.acc, .16))
+			pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(cw / 2, 124 - D.GY * k)))
 			Art.fighter(pn, f, false)
 			pn.pop())
 		bv.add_child(pic)
@@ -368,7 +369,7 @@ func _build_bosses() -> void:
 		var ar = _label(bv, "arena_" + ch.arena, 11, Color("#ffcf6b"))
 		ar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var m = _label(bv, "m_" + ch.key, 11, Color("#c9a9c9"))
-		m.custom_minimum_size = Vector2(160, 0)
+		m.custom_minimum_size = Vector2(cw - 8, 0)
 		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var row = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -553,6 +554,8 @@ func _refresh() -> void:
 		mem_l.text = Lang.t("mem_some", a)
 	else:
 		mem_l.text = Lang.t("mem_none", a)
+	if game.brain.watched > 0:
+		mem_l.text += "   ·   " + Lang.t("mem_mp", {n=game.brain.watched})
 	mem_l.text += "   ·   " + Lang.t("balance", {n=game.bunty})
 	if game.buy != "" and game.bunty < D.WP_PRICE[game.buy]:
 		game.buy = ""
@@ -624,8 +627,13 @@ func _on_fight() -> void:
 
 func tick() -> void:
 	var playing: bool = game.ph in ["intro", "fight", "end"] and game.loading == null
-	pause_btn.visible = playing and not game.paused
-	pad.visible = touch and playing and not game.paused
+	# a cutscene fades the buttons out (and back in) instead of snapping them off
+	var cine_ph: bool = game.ph in ["boss_in", "voyage"] and game.loading == null
+	var show_a: float = 1.0 - game.cine
+	pause_btn.visible = (playing or cine_ph) and not game.paused and show_a > .02
+	pad.visible = touch and (playing or cine_ph) and not game.paused and show_a > .02
+	pause_btn.modulate.a = show_a
+	pad.modulate.a = show_a
 	var rv: bool = game.ph == "revive" and game.pT > .3 and not game.paused
 	if rv and not rev_box.visible:
 		rev_yes.text = Lang.t("revive_yes", {b=Lang.bunty(D.REVIVE_PRICE)})
