@@ -91,6 +91,14 @@ It closes only when all assets are ready, and plays a chime at that moment.
 `./build.sh android` builds a release APK signed with the "Dust-GD" key from `../signing/`.
 Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 
+### Automatic releases (GitHub Actions)
+`.github/workflows/android-release.yml` builds the signed APK on GitHub and publishes it as a release with the APK attached.
+1. Once: add three repository secrets (Settings → Secrets and variables → Actions):
+   - `ANDROID_KEYSTORE_BASE64`: the keystore as base64, e.g. `base64 -i ../signing/dust-gd.keystore | pbcopy` on macOS;
+   - `ANDROID_KEY_ALIAS`: `dust-gd`;
+   - `ANDROID_KEY_PASSWORD`: the password from `../signing/password.txt`.
+2. Each release: raise `version/code` in `export_presets.cfg`, commit, then push a tag: `git tag v1.5.2 && git push origin v1.5.2`. The version name is taken from the tag. You can also start it by hand from the Actions tab ("Run workflow").
+
 ## Arenas, arena objects and four bosses
 - **Arenas:** Canyon, Snow Pass, Bamboo Temple and Storm Port, each with its own light. Pick one on the select screen or leave it on Random.
 - **Arena objects:**
