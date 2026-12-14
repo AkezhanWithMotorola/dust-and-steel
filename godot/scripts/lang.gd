@@ -203,6 +203,18 @@ const S := {
 	"n_raven": "Raven", "d_raven": "Quick, jumps twice",
 	"fin_gunner": "Full Auto!", "fin_sentry": "Lockdown!", "fin_panda": "Bamboo Crush!", "fin_raven": "Murder of Crows!",
 	"sp_turret": ["Turret up!", "Deploying!"], "tur_empty": "Out of ammo!", "tur_mag": "+ Magazine", "tur_smash": "Turret smashed!",
+	"n_chrys": "Chrysanthemum", "d_chrys": "Free. Vines, golems, thorns", "fin_chrys": "Deadly Bloom!",
+	"sp_vine": "Rooted!", "sp_golems": "Rise, golems!", "sp_breaker": "Thorn breaker!",
+	"net_map_got": "Arena «{m}» downloaded from player 1", "net_map_bad": "Player 1 sent an arena file that failed the check",
+	"net_map_sent": "Arena «{m}» sent to player 2", "net_old_peer": "The other device runs an older version: new arenas and fighters are off. Update the game there.",
+	"net_no_fighters": "The other device lacks: {f}. Update the game there to pick them.", "net_needs_update": "The other device needs an update for this",
+	"bot_live": "AI bot training on player 1's device: {w} moves seen, {l} lessons",
+	"bot_up_sent": "Your bot's training data sent to player 1 for checking…", "bot_ack_ok": "Player 1 checked your bot's data: {c} answers, {n} habits accepted",
+	"bot_ack_bad": "Player 1 rejected your bot's data", "bot_own_ok": "Your bot's data checked: {c} answers, {n} habits",
+	"bot_own_bad": "Your bot's memory failed the check", "bot_up_ok": "Player 2's bot data checked and merged: {c} answers, {n} habits ({d} dropped)",
+	"bot_up_bad": "Player 2's bot data rejected ({why})", "bot_model_sent": "Trained model sent to player 2: {l} lessons from {w} moves",
+	"bot_model_got": "Trained bot model received and applied: {c} answers, {l} lessons", "bot_model_bad": "The trained model failed the check ({why}): kept your own",
+	"sp_bull": "Bull charge!", "pick_medkit": "Medicine: +HP", "i_medkit": "Medicine", "maximum": "MAXIMUM", "c_maximum": "MAXIMUM!",
 	"tur_wait": "Turret recharging", "ammo": "Ammo {n}/{m}", "tur_full": "Full ammo", "c_regen": "Resting…",
 	"char_buy": "Buy · {b}", "char_locked": "Locked · {b}", "char_bought": "{n} unlocked!", "char_need": "Not enough Bunty",
 	"n_shark": "Riptide", "d_shark": "Shark of the shore", "m_shark": "Dives into the sand and comes up under you as a fin, rolls a wave over the beach: jump both.",
@@ -416,6 +428,18 @@ const S := {
 	"n_raven": "Ворона", "d_raven": "Быстрая, двойной прыжок",
 	"fin_gunner": "Шквальный огонь!", "fin_sentry": "Зачистка!", "fin_panda": "Бамбуковый удар!", "fin_raven": "Стая ворон!",
 	"sp_turret": ["Турель на месте!", "Разворачиваю!"], "tur_empty": "Патроны кончились!", "tur_mag": "+ Магазин", "tur_smash": "Турель разбита!",
+	"n_chrys": "Хризантема", "d_chrys": "Бесплатно. Лозы, големы, шипы", "fin_chrys": "Смертельное цветение!",
+	"sp_vine": "Пустила корни!", "sp_golems": "Восстаньте, големы!", "sp_breaker": "Шипастый брейкер!",
+	"net_map_got": "Арена «{m}» загружена с телефона игрока 1", "net_map_bad": "Игрок 1 прислал файл арены, он не прошёл проверку",
+	"net_map_sent": "Арена «{m}» отправлена игроку 2", "net_old_peer": "На другом телефоне старая версия: новые арены и бойцы отключены. Обнови там игру.",
+	"net_no_fighters": "На другом телефоне нет: {f}. Обнови там игру, чтобы выбрать.", "net_needs_update": "Для этого другой телефон нужно обновить",
+	"bot_live": "ИИ-бот учится на телефоне игрока 1: приёмов: {w}, уроков: {l}",
+	"bot_up_sent": "Данные обучения твоего бота отправлены игроку 1 на проверку…", "bot_ack_ok": "Игрок 1 проверил данные твоего бота: принято ответов: {c}, привычек: {n}",
+	"bot_ack_bad": "Игрок 1 отклонил данные твоего бота", "bot_own_ok": "Данные твоего бота проверены — ответов: {c}, привычек: {n}",
+	"bot_own_bad": "Память твоего бота не прошла проверку", "bot_up_ok": "Данные бота игрока 2 проверены и объединены — ответов: {c}, привычек: {n}, отброшено: {d}",
+	"bot_up_bad": "Данные бота игрока 2 отклонены ({why})", "bot_model_sent": "Обученная модель отправлена игроку 2 — уроков: {l}, приёмов: {w}",
+	"bot_model_got": "Обученная модель бота получена и применена — ответов: {c}, уроков: {l}", "bot_model_bad": "Обученная модель не прошла проверку ({why}): оставлена своя",
+	"sp_bull": "Бычий таран!", "pick_medkit": "Лекарство: +здоровье", "i_medkit": "Лекарство", "maximum": "МАКСИМУМ", "c_maximum": "МАКСИМУМ!",
 	"tur_wait": "Турель перезаряжается", "ammo": "Патроны {n}/{m}", "tur_full": "Полный боезапас", "c_regen": "Отдыхает…",
 	"char_buy": "Купить · {b}", "char_locked": "Закрыт · {b}", "char_bought": "{n} теперь твой боец!", "char_need": "Не хватает бунтов",
 	"n_shark": "Отлив", "d_shark": "Акула побережья", "m_shark": "Ныряет в песок и выныривает под тобой плавником, гонит волну по пляжу: перепрыгивай и то и другое.",
@@ -446,6 +470,7 @@ const RU_CASES := {
 	"boiler": ["Котла", "Котёл", "Котёл"], "boss": ["Пекла", "Пекло", "Пекло"], "frost": ["Мороза", "Мороза", "Мороз"], "shade": ["Тени", "Тень", "Тень"], "thunder": ["Грома", "Грома", "Гром"], "chameleon": ["Хамилиона", "Хамилиона", "Хамилион"], "tiger": ["Тигра", "Тигра", "Тигр"], "mantis": ["Богомола", "Богомола", "Богомол"], "volt": ["Вольта", "Вольта", "Вольт"], "knight": ["Рыцаря", "Рыцаря", "Рыцарь"], "blade": ["Клинка", "Клинок", "Клинок"],
 	"gunner": ["Стрелка", "Стрелка", "Стрелок"], "sentry": ["Часового", "Часового", "Часовой"], "panda": ["Панды", "Панду", "Панда"],
 	"raven": ["Вороны", "Ворону", "Ворона"], "shark": ["Отлива", "Отлива", "Отлив"], "captain": ["Капитана Шквала", "Капитана Шквала", "Капитан Шквал"],
+	"chrys": ["Хризантемы", "Хризантему", "Хризантема"],
 }
 
 func _ready() -> void:
@@ -471,9 +496,14 @@ func bunty(n: int) -> String:
 	elif m10 >= 2 and m10 <= 4 and (m100 < 12 or m100 > 14): w = "бунта"
 	return str(n) + " " + w
 
+## Strings that arrive at run time: names of XML arenas (maps.gd), {lang: text}.
+var extra := {}
+
 func t(key: String, args: Dictionary = {}) -> String:
 	var table: Dictionary = S[lang]
 	var v = table.get(key, S["en"].get(key, key))
+	if extra.has(key):
+		v = extra[key].get(lang, extra[key].get("en", key))
 	if v is Array:
 		v = v[randi() % v.size()]
 	var s: String = str(v)

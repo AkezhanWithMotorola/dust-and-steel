@@ -8,6 +8,10 @@ extends SceneTree
 ## Optionally pass the same arena id (e.g. steppe) to both to check a specific map.
 ## The host opens port 83 (or the fallback), the guest finds the room by broadcast or connects to 127.0.0.1,
 ## both pick fighters and vote, then the guest walks at the host and punches; each side prints what it sees.
+## Add "old" to both: player 2 plays a device without the Oasis arena (an XML file) and without the newest fighter:
+## the host sends the arena file, the newest fighter cannot be picked, and the match is played on the Oasis.
+## Every run checks the bot sharing: player 2 uploads its bot's data, the host checks and merges it, trains on the
+## match and sends the trained model back.
 ## Add "coop" to both: both players against a voted boss (twice its HP), with nicknames from the profile.
 
 var game
@@ -19,7 +23,7 @@ func _initialize() -> void:
 	role = "guest" if "guest" in OS.get_cmdline_user_args() else "host"
 	game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
-	for m in game.D.MAP_IDS:
+	for m in game.Maps.ids():
 		if m in OS.get_cmdline_user_args(): arena = m
 	net = root.get_node("Net")
 	_run()
@@ -63,6 +67,16 @@ func _host() -> void:
 	if not await until(func(): return net.connected, 1800):
 		return fail("guest never came")
 	say("guest connected")
+	if "old" in OS.get_cmdline_user_args():
+		if not await until(func(): return "oasis" in net.peer_maps, 600):
+			return fail("the Oasis arena file never reached the guest")
+		say("arena file sent: %s  peer chars %d, can pick newest: %s" % [net.sync_note, net.peer_chars, net.can_pick(game.D.CHARS.size() - 1)])
+		if net.can_pick(game.D.CHARS.size() - 1):
+			return fail("a fighter the guest lacks can be picked")
+		arena = "oasis"
+	if not await until(func(): return "объедин" in net.bot_note, 600):
+		return fail("player 2's bot data never arrived: " + net.bot_note)
+	say("bot data: " + net.bot_note)
 	net.pick(3)
 	if not await until(func(): return net.stage == "vote", 900):
 		return fail("guest never picked")
@@ -111,6 +125,7 @@ func _host() -> void:
 	say("bot watched %d moves, learned %d answers" % [game.brain.watched, game.brain.lessons])
 	if game.brain.watched < 3:
 		return fail("the bot did not watch the multiplayer match")
+	say("bot: " + net.bot_note)
 	if not await until(func(): return not net.connected, 5000):
 		return fail("guest did not leave")
 	say("guest left, err=" + net.err + " ph=" + game.ph)
@@ -118,6 +133,12 @@ func _host() -> void:
 	quit(0)
 
 func _guest() -> void:
+	if "old" in OS.get_cmdline_user_args():
+		net.fake_old = true
+		game.Maps.forget_user()
+		game.Maps.defs.erase("oasis")
+		arena = "oasis"
+		say("pretending to be an old device: arenas %s" % [net.my_maps()])
 	net.browse()
 	var found = false
 	if not "ip" in OS.get_cmdline_user_args():
@@ -131,6 +152,13 @@ func _guest() -> void:
 	if not await until(func(): return net.connected, 900):
 		return fail("could not connect")
 	say("connected on port %d" % net.port)
+	if not await until(func(): return "принято" in net.bot_note, 600):
+		return fail("player 1 never checked my bot's data: " + net.bot_note)
+	say("bot data: " + net.bot_note)
+	if "old" in OS.get_cmdline_user_args():
+		if not await until(func(): return game.Maps.is_xml("oasis"), 600):
+			return fail("no arena file from the host")
+		say("arena file: %s, saved %s" % [net.sync_note, FileAccess.file_exists("user://maps/oasis.xml")])
 	await frames(20)
 	net.pick(7)
 	if not await until(func(): return net.stage == "vote", 900):
@@ -184,6 +212,9 @@ func _guest() -> void:
 	if not moved:
 		return fail("player 1's movement never arrived")
 	say("over: " + net.result + " stage=" + net.stage)
+	if not await until(func(): return "применена" in net.bot_note, 300):
+		return fail("the trained model never arrived: " + net.bot_note)
+	say("bot: " + net.bot_note)
 	say("bot watched %d moves, learned %d answers" % [game.brain.watched, game.brain.lessons])
 	await frames(30)
 	net.leave()

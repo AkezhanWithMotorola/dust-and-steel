@@ -4,6 +4,7 @@ extends RefCounted
 const D := preload("res://scripts/data.gd")
 const Pen := preload("res://scripts/pen.gd")
 const Sea := preload("res://scripts/sea.gd")
+const Art := preload("res://scripts/draw.gd")
 const W := D.W
 const H := D.H
 const GY := D.GY
@@ -300,6 +301,7 @@ static func fx(g, pn: Pen, now: float) -> void:
 			pn.poly(poly, Color(.24, .55, .78, .92))
 			pn.line(Vector2(side[0], GY + Sea.WATER_Y), Vector2(side[1], GY + Sea.WATER_Y), Color(1, 1, 1, .35), 2, false)
 		pn.poly(PackedVector2Array([Vector2(Sea.DECK_L - 40, GY + Sea.WATER_Y + 4), Vector2(Sea.DECK_R + 60, GY + Sea.WATER_Y + 4), Vector2(Sea.DECK_R + 60, H + 320), Vector2(Sea.DECK_L - 40, H + 320)]), Color(.24, .55, .78, .55))
+		sunk(g, pn)
 		for s in sea.splashes:
 			var k = s.t / s.l
 			pn.ring(Vector2(s.x, GY + Sea.WATER_Y), 20 + k * 60 * s.n, Color(1, 1, 1, .7 * (1 - k)), 3)
@@ -418,3 +420,24 @@ static func loading(g, pn: Pen, text_fn: Callable) -> void:
 	text_fn.call(ci, Vector2(W / 2, H - 52 + top), lt, 13, Color(.65, .82, .95, a), 0, 0, Color.BLACK, font)
 	pn.alpha = 1.0
 	pn.pop()
+
+## Bodies going under: drawn over the water, tinted sea-blue and fading with depth (Sea._sink moves them).
+static func sunk(g, pn: Pen) -> void:
+	for q in g.sea.falling:
+		if not q.get("under", false) or q.get("done", false):
+			continue
+		var f = q.f
+		var a: float = Sea.sunk_alpha(q)
+		if a <= .01:
+			continue
+		var c := Vector2(f.x, GY + f.y - 70)
+		var sx: float = f.x; var sy: float = f.y
+		f.x = 0.0; f.y = 0.0; f.hidden = false
+		pn.push(Transform2D(q.rot, c) * Transform2D(0, Vector2(0, -(GY - 70))))
+		pn.alpha = a
+		pn.tint = Color(.16, .42, .62, .55)
+		Art.fighter(pn, f, false)
+		pn.tint = Color(0, 0, 0, 0)
+		pn.alpha = 1.0
+		pn.pop()
+		f.x = sx; f.y = sy; f.hidden = true

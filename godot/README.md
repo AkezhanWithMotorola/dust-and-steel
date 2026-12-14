@@ -267,6 +267,19 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Profile**: the multiplayer menu has a nickname field (saved, up to 16 letters). Nicknames are exchanged when the players connect and shown in the lobby and over the HUD bars.
 - Tests: `tools/extra_test.gd` (shop, turret, magazines, Panda, Raven, sea bosses, co-op played locally); `tools/net_test.gd -- host coop` / `-- guest coop` plays co-op over the network.
 
+## Chrysanthemum, MAXIMUM, medicine, bull charge, sinking, XML arenas, bot sharing (1.13.0)
+- **Chrysanthemum** (Хризантема, free, player side): a plant fighter. Her **grab** roots the enemy: vines grow up around it and hold it in place for 2.6 s (bosses 1.3 s), mashing buttons tears them sooner, and each rooting gives her +25 energy. **Special** grows **two plant golems** of bark and moss: they walk to the nearest enemy and hit hard (12 damage, big knockback), three hits smash one, they crumble after 12 s. Pinned against a wall or the rail she does a **thorn breaker** that throws everyone near her away (both players in co-op), every 8 s. Finisher: Deadly Bloom.
+- **Captain in a corner**: instead of twitching against the rail he paws the deck, snorts and **charges like a bull** across the deck, hitting each player once and sending them sliding.
+- **Sliding**: a boss's throw, knockout or bull charge sends the body **skidding** along the ground with a dust trail instead of stopping dead.
+- **MAXIMUM** button (key M): once per boss fight, the boss loses half of the HP it has left. Works for the guest in co-op too.
+- **Medicine**: a green flask that drops like other items; drinking it restores 32 HP smoothly over 4 s (green crosses rise from the fighter).
+- **Sinking**: a body that goes over the ship's side, alive or knocked out (also after the round is decided), sinks in one of **five** ways: like a stone, floating then going under, corkscrewing, feet first, or drifting away; seen through the water, fading, with bubbles. With a revive, the player is pulled back aboard.
+- **Parachutes** (magazines, the leaving winner): five canopy styles in the fighter's accent colour (stripes, star, checker, polka dots, square wing).
+- **Arenas as XML** (`scripts/maps.gd`, `maps/*.xml`): an arena can be described by data only (palette, sun, clouds, parallax hills, ground, light, up to 6 arena objects) and is drawn by `Landscapes.generic`. **Oasis** ships as the first one. The files are checked strictly (size, id, colours, numbers clamped, known objects only).
+- **Version handshake** (`net.gd`): hello/welcome carry the game version, the arenas and the number of fighters each device has. The host sends every XML arena the guest lacks (saved under `user://maps`, playable at once). Fighters and built-in arenas are program code, so those cannot be sent: what the other device lacks is greyed out in the lobby with a note to update it. A peer without the handshake (1.12 or older) is treated as having 1.12's fighters and arenas.
+- **Bot sharing**: on connect player 2 uploads its bot's training data (response policy and habits from solo fights); player 1's device checks it (known actions and answers only, finite clamped values, size caps) together with its own, and merges it. During the match the bot trains on the host (the HUD shows moves seen and lessons for both players). At the end the host sends the trained model to player 2, whose device checks it again and applies it to its next fights.
+- Tests: `tools/new_test.gd` (Chrysanthemum, golems, breaker, finisher, medicine, MAXIMUM, bull charge, slide, five sinkings, parachutes); `tools/net_test.gd -- host old` / `-- guest ip old` plays a device without the Oasis arena and without the newest fighter.
+
 ## Checking duel flow
 
 Use a test profile. The game stores settings and match history as it plays.

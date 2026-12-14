@@ -161,3 +161,35 @@ static func floor_detail(p: Pen, arena: String, t: float) -> void:
 		for i in 19:
 			var pos := Vector2(i * 229 % 950, 430 + i * 67 % 110)
 			p.ellipse(pos, 4 + i % 10, 1.5, Color(.5, 1, 1, .15 + .1 * sin(t * 3 + i)))
+
+
+## An arena described by an XML file (maps.gd): the sun, drifting clouds, parallax hills, grass, floor specks.
+static func generic(p: Pen, d: Dictionary, t: float, mood: float, cam: float) -> void:
+	var dx := (480 - cam)
+	if not d.sun.is_empty():
+		var sp := Vector2(d.sun.x + dx * .02, d.sun.y)
+		for i in 5: p.circ(sp, d.sun.r * 2.2 - i * d.sun.r * .25, Color(d.sun.c, .07))
+		p.circ(sp, d.sun.r, d.sun.c)
+	for i in d.clouds:
+		var x: float = fposmod(i * 263.0 + t * (6 + i % 5), 1240) - 140
+		var y: float = 70 + (i * 53) % 150
+		p.ellipse(Vector2(x, y), 40 + (i * 29) % 60, 7 + i % 4, Color(1, 1, 1, .45))
+		p.ellipse(Vector2(x - 26, y - 6), 30, 6, Color(1, 1, 1, .35))
+	var hl: Array = d.hills
+	for k in hl.size():
+		var h: Dictionary = hl[k]
+		_hill(p, h.y, h.amp, h.seed + dx * h.par * .01, h.c)
+		if k == hl.size() - 2:
+			# grass tufts on the second-to-last ridge sway in the wind
+			for i in 40:
+				var gx: float = -60.0 + i * 27 + dx * h.par
+				var gy: float = h.y - (sin(gx * .009 + h.seed) + .36 * sin(gx * .015 - h.seed)) * h.amp + 6
+				p.line(Vector2(gx, gy), Vector2(gx + 3 * sin(t * 2.2 + i), gy - 12), h.c.lightened(.25), 2)
+	if mood < 0: p.rect(-60, -60, 1080, 500, Color(0, 0, 0, -.05 * mood))
+	elif mood > 0: p.rect(-60, -60, 1080, 500, Color(1, .9, .6, .03 * mood))
+
+static func generic_floor(p: Pen, d: Dictionary) -> void:
+	var c: Color = (d.pal.gr[0] as Color).lightened(.2)
+	for i in 40:
+		var pos := Vector2(i * 197 % 970, 428 + i * 47 % 110)
+		p.ellipse(pos, 3 + i % 8, 1.4, Color(c, .35))

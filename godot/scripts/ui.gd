@@ -6,6 +6,7 @@ const Fighter := preload("res://scripts/fighter.gd")
 const Pen := preload("res://scripts/pen.gd")
 const Art := preload("res://scripts/draw.gd")
 const Render := preload("res://scripts/render.gd")
+const Maps := preload("res://scripts/maps.gd")
 
 var game
 var touch = false
@@ -21,6 +22,7 @@ var mp_box: VBoxContainer
 var mp_view = "menu"         # menu, join (the rest follows Net's state)
 var mp_ip = ""
 var pause_btn: Button
+var max_btn: Button
 var pad: Node2D
 var rev_box: HBoxContainer
 var rev_yes: Button
@@ -319,7 +321,7 @@ func _build_select() -> void:
 	var ml = _label(mrow, "map", 13, Color("#c9a9c9"))
 	ml.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var items = [["random", "map_random"]]
-	for m in D.MAP_IDS: items.append([m, "map_" + m])
+	for m in Maps.ids(): items.append([m, "map_" + m])
 	_seg(mrow, items, game.map_mode, func(m):
 		game.map_mode = m
 		Save.set_value("map", m))
@@ -449,7 +451,12 @@ func _roster_button(parent: Control, grp: ButtonGroup, side: int, id: int, bw :=
 	pic.draw.connect(_draw_portrait.bind(pic, side, id))
 	v.add_child(pic)
 	portraits.append(pic)
-	var n = _label(v, "n_" + D.CHARS[id].key, 15 if bw >= 100 else 13, Color("#ffcf6b"))
+	# a long name (Хризантема) gets a smaller font instead of breaking mid-word on a narrow card
+	var nfs: int = 15 if bw >= 100 else 13
+	if Lang.t("n_" + D.CHARS[id].key).length() * nfs * .62 > bw - 6:
+		nfs = int(floor((bw - 6) / (Lang.t("n_" + D.CHARS[id].key).length() * .62)))
+	var n = _label(v, "n_" + D.CHARS[id].key, max(9, nfs), Color("#ffcf6b"))
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
 	n.add_theme_font_override("font", Render.bold())
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var st = Control.new()
@@ -520,6 +527,20 @@ func _build_pause() -> void:
 	pause_btn.add_theme_stylebox_override("normal", _sb(Color(.1, .05, .13, .67), Color(1, 1, 1, .27), 22))
 	pause_btn.pressed.connect(func(): game.toggle_pause())
 	root.add_child(pause_btn)
+	# MAXIMUM: in a boss fight, once, cuts the boss's HP in half (key M)
+	max_btn = Button.new()
+	max_btn.position = Vector2(D.W / 2 - 70, 100)
+	max_btn.size = Vector2(140, 40)
+	max_btn.focus_mode = Control.FOCUS_NONE
+	max_btn.add_theme_font_override("font", Render.bold())
+	max_btn.add_theme_font_size_override("font_size", 18)
+	max_btn.add_theme_color_override("font_color", Color("#fff3c4"))
+	max_btn.add_theme_stylebox_override("normal", _sb(Color("#b0201a"), Color("#ffd24a"), 12, 3))
+	max_btn.add_theme_stylebox_override("hover", _sb(Color("#d8301f"), Color("#fff3a0"), 12, 3))
+	max_btn.add_theme_stylebox_override("pressed", _sb(Color("#7a1410"), Color("#ffd24a"), 12, 3))
+	max_btn.visible = false
+	max_btn.pressed.connect(func(): game.want_max = true)
+	root.add_child(max_btn)
 
 func _build_pad() -> void:
 	pad = Node2D.new()
@@ -717,6 +738,10 @@ func tick() -> void:
 	var show_a: float = (1.0 - game.cine) * intro
 	pause_btn.visible = (playing or cine_ph) and uncovered and show_a > .02
 	pause_btn.modulate.a = show_a
+	max_btn.visible = game.can_maximum() and uncovered and show_a > .02
+	if max_btn.visible:
+		max_btn.text = Lang.t("maximum")
+		max_btn.modulate.a = show_a * (.85 + .15 * sin(game.now * 6.0))
 	# the pad stays up during an ultra: the parry and the breaker need its buttons
 	pad.visible = touch and (playing or cine_ph) and uncovered and game.pad_a > .02
 	pad.modulate.a = game.pad_a * intro
@@ -877,6 +902,10 @@ func _mp_lobby() -> void:
 	var other: int = 1 - me
 	if Net.result != "":
 		_txt(mp_box, Net.result, 20, Color("#ffcf6b"))
+	if Net.sync_note != "":
+		_txt(mp_box, Net.sync_note, 12, Color("#9fe8ff"))
+	if Net.bot_note != "":
+		_txt(mp_box, Net.bot_note, 12, Color("#b6ffb0"))
 	var nk = func(i: int) -> String: return Net.nicks[i] if Net.nicks[i] != "" else Lang.t("mp_player", {n=i + 1, f=""}).trim_suffix(": ").strip_edges()
 	_txt(mp_box, Lang.t("mp_you_are", {n=me + 1}) + "   ·   " + Lang.t("mp_vs", {a=nk.call(0), b=nk.call(1)}), 14, Color("#ffe9a8"))
 	var coop: bool = Net.mode == "coop"
@@ -949,13 +978,15 @@ func _mp_lobby() -> void:
 		_txt(mp_box, Lang.t("mp_fighters", {a=_pname(Net.picks[0]), b=_pname(Net.picks[1])}), 14, Color("#8ffff0"))
 		_txt(mp_box, Lang.t("mp_vote"), 16)
 		var r = _row(mp_box, 6)
-		for m in D.MAP_IDS:
+		for m in Maps.ids():
 			var b = Button.new()
 			b.toggle_mode = true
 			b.button_pressed = Net.votes[me] == m
 			b.custom_minimum_size = Vector2(80, 44)
 			b.add_theme_font_size_override("font_size", 13)
 			b.text = Lang.t("map_" + m)
+			b.disabled = not Net.can_vote(m)
+			if b.disabled: b.tooltip_text = Lang.t("net_needs_update")
 			if Net.votes[other] == m:
 				b.text += " ★"
 			b.pressed.connect(func():
@@ -981,7 +1012,7 @@ func _mp_fighter_button(parent: Control, id: int, on: bool, bw := 112.0) -> void
 	var b = Button.new()
 	b.toggle_mode = true
 	b.button_pressed = on
-	b.disabled = not game.owns(id)
+	b.disabled = not game.owns(id) or not Net.can_pick(id)
 	b.custom_minimum_size = Vector2(bw, 96)
 	b.add_theme_stylebox_override("normal", _sb(Color("#23122c"), Color("#6b3a73"), 12))
 	b.add_theme_stylebox_override("pressed", _sb(Color("#ff7b2240"), Color("#ffcf6b"), 12, 3))

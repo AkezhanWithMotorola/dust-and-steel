@@ -111,6 +111,14 @@ var regen_t := 0.0          # Panda: time since the last hit taken
 var regen_hp := 0.0
 var air_j := false          # Raven: second jump used
 var nick := ""              # multiplayer nickname shown over the HUD bar
+var corner_t := 0.0         # Captain: time spent pinned in a corner (starts the bull charge)
+var bull_cd := 0.0          # Captain: bull charge cooldown
+var heal := 0.0             # medicine: HP still to be restored, a little every frame
+var sink_v := 0             # which of the 5 ways a dead body goes under the water
+var slide_t := 0.0          # thrown by a boss: skidding along the ground
+var roots_t := 0.0          # held in Chrysanthemum's twigs: can't move or strike
+var golem_cd := 0.0         # Chrysanthemum: until the next pair of golems
+var brk_cd := 0.0           # Chrysanthemum: until the next thorn breaker
 
 func _init(side: int, char_id: int) -> void:
 	i = side
@@ -248,6 +256,12 @@ func target(grab_crush: bool) -> Dictionary:
 		if t < .33:
 			return {lean=-.3, fUa=-2.0, fFa=-1.2, bUa=2.2, bFa=2.6, bTh=.7, bSh=-.5, fTh=1.2, fSh=.1}
 		return {lean=.4, fUa=1.6, fFa=1.5, bUa=-.8, bFa=-.2, bTh=.3, bSh=-.4, fTh=.9, fSh=.3}
+	if st == "bull":     # Captain: head down like a bull, pawing the deck, then a charge
+		if t < .45:
+			var paw = sin(anim * 22.0)
+			return {lean=.85, fUa=-.6, fFa=.5, bUa=-.8, bFa=.4, bTh=-.3 + paw * .35, bSh=-.6 - absf(paw) * .4, fTh=.9, fSh=-.2}
+		var bp = anim * 30.0
+		return {lean=1.0, fUa=-.9, fFa=-.2, bUa=-1.1, bFa=-.3, bTh=sin(bp) * .7, bSh=sin(bp) * .6 - .55, fTh=-sin(bp) * .7 + .25, fSh=-sin(bp) * .6 - .45}
 	if st == "rush":     # Thunder: hunched charge, arms swept back
 		var rv = sin(anim * 50.0) * .03 if t < .7 else 0.0
 		var rp = anim * 26.0

@@ -6,6 +6,7 @@ const Pen := preload("res://scripts/pen.gd")
 const Art := preload("res://scripts/draw.gd")
 const Landscapes := preload("res://scripts/landscapes.gd")
 const SeaDraw := preload("res://scripts/sea_draw.gd")
+const Maps := preload("res://scripts/maps.gd")
 const W := D.W
 const H := D.H
 const GY := D.GY
@@ -57,7 +58,7 @@ static func background(g, pn: Pen) -> void:
 	var T: Dictionary = g.T
 	var dt: float = 0.0 if g.paused else min(.033, ci.get_process_delta_time())
 	var now: float = g.now
-	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus", "steppe", "grotto"]:
+	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus", "steppe", "grotto"] or Maps.is_xml(g.map):
 		if g.map not in ["beach", "ship"]:
 			_alt_sky(g, pn)
 			_orbs(g, pn)
@@ -74,6 +75,12 @@ static func background(g, pn: Pen) -> void:
 			"circus": _circus(g, pn, dt, now)
 			"beach": SeaDraw.beach(g, pn, dt, now)
 			"ship": SeaDraw.ship(g, pn, dt, now)
+			_:
+				# an arena that came as an XML file
+				var xd: Dictionary = Maps.defs[g.map]
+				Landscapes.generic(pn, xd, now, g.mood_v.get(g.map, g.mood_of(g.map)), g.cam_x)
+				_ground(g, pn)
+				Landscapes.generic_floor(pn, xd)
 		SeaDraw.mood(g, pn, now)
 		pn.alpha = g.obj_a
 		_arena(g, pn, now, 0)
@@ -146,6 +153,9 @@ static func lit_props(g, pn: Pen) -> void:
 	for q in g.turrets:
 		if q.ph == "set" and q.owner < g.F.size():
 			Art.turret(pn, q, g.F[q.owner].ch, now)
+	for q in g.golems:
+		if q.owner < g.F.size():
+			Art.golem(pn, q, g.F[q.owner].ch, now)
 
 ## Riptide's fin and waves, the Captain's cannon fire, anchor chain and rope, and the other bosses' entrances.
 static func _sea_boss_fx(g, pn: Pen, now: float) -> void:
@@ -434,6 +444,8 @@ static func _ground_life(g, pn: Pen, dt: float, now: float) -> void:
 static func effects(g, pn: Pen) -> void:
 	for f in g.F:
 		Art.glow(pn, f)
+	for f in g.F:
+		Art.vines(pn, f, g.now)
 	for p in g.parts:
 		var a: float = max(0.0, 1 - p.t / p.l)
 		match p.k:
@@ -459,6 +471,11 @@ static func effects(g, pn: Pen) -> void:
 				pn.poly(fl3, Color(.98, .96, .9, a))
 				pn.line(Vector2(-13, 0), Vector2(13, 0), Color(.42, .26, .12, a), 2)
 				pn.pop()
+			"bubble":
+				pn.ring(Vector2(p.x, p.y), 3.0 + p.t * 4.0, Color(p.c, a), 1.5)
+			"plus":
+				pn.rect(p.x - 5, p.y - 1.5, 10, 3, Color(p.c, a))
+				pn.rect(p.x - 1.5, p.y - 5, 3, 10, Color(p.c, a))
 			"conf":
 				var cw = absf(cos(p.r)) * 6.0 + 1.0
 				pn.push(Transform2D(p.ph + p.t * 2.0, Vector2(p.x, p.y)))
@@ -664,6 +681,11 @@ static func _down_tag(g, pn: Pen, p: Vector2, t: float) -> void:
 
 static func _hud(g, pn: Pen) -> void:
 	var ci = pn.ci
+	if g.mp_playing and not g.bot_live.is_empty() and g.ph in ["fight", "end", "intro"]:
+		# the bot trains on the host during the match; both players see how far it got
+		var bl: Dictionary = g.bot_live
+		var pulse: float = .65 + .25 * sin(g.now * 3.0)
+		text(ci, Vector2(14, H - 16), Lang.t("bot_live", {w=int(bl.get("w", 0)), l=int(bl.get("l", 0))}), 12, Color(.7, 1, .7, pulse), -1, 4, Color(.05, .1, .05, .7))
 	if g.ph == "revive":
 		_revive_panel(g, pn)
 	if g.msg != "" and g.msg_t < 2.6:

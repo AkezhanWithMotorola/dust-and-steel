@@ -33,6 +33,9 @@ static var CHARS: Array = [
 	{key="panda", g="m", side=0, org=true, head="panda", tail="", main=Color("#f4f1ea"), mainD=Color("#c8c2b6"), leg=Color("#2a2a2e"), legD=Color("#18181c"), skin=Color("#2a2a2e"), acc=Color("#6ad86a"), bar=[Color("#e8ffe0"), Color("#4aa84a")], hp=128.0, dm=1.12, spd=0.84, jmp=0.88, wp="", regen=true, price=250},
 	# Raven: light and quick, jumps a second time in the air.
 	{key="raven", g="f", side=0, org=true, head="raven", tail="raven", main=Color("#2c2a3e"), mainD=Color("#1a1828"), leg=Color("#3a3450"), legD=Color("#221e32"), skin=Color("#4a4462"), acc=Color("#a87aff"), bar=[Color("#dcc8ff"), Color("#7a4ad8")], hp=86.0, dm=0.98, spd=1.28, jmp=1.18, wp="", djump=true, price=350},
+	# --- 1.13 (id 18): Chrysanthemum, a free plant fighter. Grab = vines root the enemy in place,
+	# Special = two strong plant golems, and a thorn breaker that pushes everyone away when she is pinned.
+	{key="chrys", g="f", side=0, org=true, head="chrys", tail="", main=Color("#4f9a3a"), mainD=Color("#2f6a24"), leg=Color("#3a6a2a"), legD=Color("#244a1a"), skin=Color("#8fd06a"), acc=Color("#ff6ab0"), bar=[Color("#ffd0e8"), Color("#ff6ab0")], hp=104.0, dm=0.95, spd=0.96, jmp=1.0, wp="", vine=true, golems=true, thorns=true},
 ]
 
 const ATK := {
@@ -48,7 +51,15 @@ const WP := {
 	"dagger": {d=.2, a0=.05, a1=.11, r=92.0, dm=7.0, kb=110.0, len=40.0, uses=0},
 }
 const ITEM_DUR := 12.0
-const DROPS := ["stick", "sword", "club", "dagger", "stick", "boots", "gloves", "dagger", "crossbow"]
+const DROPS := ["stick", "sword", "club", "dagger", "stick", "boots", "gloves", "dagger", "crossbow", "medkit"]
+## Medicine: drunk on pickup, restores `hp` over `t` seconds (smoothly, a little every frame), never above max HP.
+const MEDKIT := {hp=32.0, t=4.0}
+## MAXIMUM button: once per boss fight, the boss loses half of the HP it has left.
+const MAXIMUM := {k=.5}
+## Chrysanthemum: vines hold the grabbed enemy for `root` s (bosses `root_boss`); golems; thorn breaker.
+const VINE := {root=2.6, root_boss=1.3, dm=4.0, cd=9.0}
+const GOLEM := {hp=3, life=12.0, spd=150.0, dm=12.0, kbx=420.0, kby=-260.0, cd=1.1, cost=100.0, every=14.0}
+const BREAKER := {r=190.0, kbx=540.0, kby=-280.0, dm=5.0, cd=8.0}
 const POSE_KEYS := ["lean", "bUa", "bFa", "fUa", "fFa", "bTh", "bSh", "fTh", "fSh"]
 
 ## Time-of-day palettes. The night palette was rebuilt: moonlit blue-grey instead of the old
@@ -123,7 +134,7 @@ const MIMIC_ID := {"boss": 100, "frost": 101, "shade": 102, "thunder": 103}
 const FIN_HP := .25
 const FIN_ROUND := 2
 const FIN_T := 2.0
-const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven"]
+const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven", "chrys"]
 
 static func roster(side: int) -> Array:
 	var out = []
@@ -164,7 +175,7 @@ const TURRET := {ammo=24, mag=12, burst=3, gap=.1, cd=.95, dm=2.5, v=1250.0, hp=
 const CANNON := {warn=1.0, r=50.0, dm=13.0}
 const WAVE := {v=430.0, dm=12.0, h=70.0}
 const FIN := {v=520.0, dm=16.0, life=2.2}
-const BOSS_DROPS := ["knives", "shuriken", "bomb", "shuriken", "knives", "bomb"]
+const BOSS_DROPS := ["knives", "shuriken", "bomb", "shuriken", "knives", "bomb", "medkit"]
 
 ## Hell map palette (same keys as TODS so the rest of the code just works).
 static var HELL: Dictionary = {sky=[Color("#120204"), Color("#2c0608"), Color("#5e1208"), Color("#a52c0a")], far=Color("#1c0606"), mid=Color("#140404"),

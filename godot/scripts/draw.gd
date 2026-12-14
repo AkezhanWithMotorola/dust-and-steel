@@ -68,6 +68,17 @@ static func item(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 			pn.rrect(-12 + i * 5.5, -20, 4, 9, 1.5, Color("#e8b84a"))
 			pn.circ(Vector2(-10 + i * 5.5, -20), 2, Color("#c8783a"))
 		pn.rect(-6, 2, 12, 5, Color("#ffd24a"))
+	elif type == "medkit":
+		# a round flask of green medicine with a cork and a red cross label
+		pn.circ(Vector2(0, -6), 15, Color(.85, .95, 1, .55))
+		pn.circ(Vector2(0, -3), 12, Color("#46e07a"))
+		pn.ellipse(Vector2(0, -10), 10, 3, Color("#9cffb8"))
+		pn.rect(-5, -30, 10, 10, Color(.85, .95, 1, .7))
+		pn.rrect(-6, -36, 12, 7, 2, Color("#a0703a"))
+		pn.rrect(-7, -6, 14, 12, 2, Color(1, 1, 1, .95))
+		pn.rect(-1.8, -4.5, 3.6, 9, Color("#e02a3a"))
+		pn.rect(-4.5, -1.8, 9, 3.6, Color("#e02a3a"))
+		pn.circ(Vector2(-6, -12), 2.5, Color(1, 1, 1, .8))
 	elif type == "boots":
 		for ox in [-12.0, 12.0]:
 			pn.poly(PackedVector2Array([Vector2(ox - 8, -22), Vector2(ox + 4, -22), Vector2(ox + 4, -4), Vector2(ox + 16, -2), Vector2(ox + 16, 6), Vector2(ox - 8, 6)]), D.BOOT)
@@ -417,6 +428,87 @@ static func turret(pn: Pen, q: Dictionary, ch: Dictionary, now: float) -> void:
 	for k in (D.TURRET.hp - int(q.hp)):
 		pn.line(head + Vector2(-8 + k * 6, -10), head + Vector2(-4 + k * 6, 2), Color(0, 0, 0, .55), 2)
 
+## Chrysanthemum's plant golem: a hulk of bark and stone wrapped in moss, with a flower on its head.
+static func golem(pn: Pen, q: Dictionary, ch: Dictionary, now: float) -> void:
+	var fc: float = q.face
+	var grow: float = 1.0
+	var a: float = 1.0
+	if q.ph == "rise": grow = smoothstep(0.0, .7, q.t)
+	if q.ph == "crumble":
+		grow = 1.0 - smoothstep(0.0, .7, q.t) * .6
+		a = 1.0 - smoothstep(.2, .7, q.t)
+	var old_a: float = pn.alpha
+	pn.alpha = old_a * a
+	var base = Vector2(q.x, D.GY)
+	pn.push(Transform2D(0, Vector2(1, grow), 0, base) * Transform2D(0, -base))
+	var bark := Color("#5a3a22")
+	var barkD := Color("#3a2414")
+	var moss := Color("#4f9a3a")
+	var bob: float = sin(q.step) * 3.0 if q.ph == "walk" else 0.0
+	# legs: two stumps that step in turn
+	for s2 in [-1.0, 1.0]:
+		var lift: float = maxf(0.0, sin(q.step + (0.0 if s2 < 0 else PI))) * 8.0 if q.ph == "walk" else 0.0
+		pn.rrect(q.x + s2 * 16 - 10, D.GY - 46 - lift, 20, 46, 6, barkD)
+	# body
+	var body = base + Vector2(0, -96 + bob)
+	pn.ellipse(body, 38, 46, bark)
+	pn.ellipse(body + Vector2(-fc * 8, -14), 26, 18, moss)
+	for k in 4:
+		pn.line(body + Vector2(-20 + k * 12, 18), body + Vector2(-16 + k * 12, 36), barkD, 3)
+	# arms: the front one winds back, then swings down
+	var wk: float = 0.0
+	if q.ph == "wind":
+		wk = -smoothstep(0.0, .45, q.t) if q.t < .5 else lerpf(-1.0, 1.0, clampf((q.t - .5) / .12, 0, 1))
+	for s3 in [-1.0, 1.0]:
+		var front: bool = s3 == fc
+		var sh = body + Vector2(s3 * 30, -18)
+		var ang: float = .3 + (wk * 1.6 if front else 0.0)
+		var hand = sh + Vector2(s3 * sin(ang) * 22 + (fc * wk * 20 if front else 0.0), cos(ang) * 44)
+		pn.line(sh, hand, bark, 16)
+		pn.circ(hand, 13, barkD)
+		pn.circ(hand + Vector2(0, -4), 6, moss)
+	# head: a knot with glowing eyes and a pink bloom
+	var head = body + Vector2(fc * 6, -52)
+	pn.circ(head, 20, bark)
+	pn.ellipse(head + Vector2(-fc * 4, -14), 16, 7, moss)
+	var eye: Color = ch.acc if q.ph != "crumble" else Color("#553a3a")
+	for e in [-1.0, 1.0]:
+		pn.circ(head + Vector2(fc * (6 + e * 6), -2), 3.2, eye)
+	for i in 8:
+		var an: float = TAU * i / 8.0 + now * .5
+		pn.ellipse(head + Vector2(-fc * 10, -20) + Vector2(cos(an), sin(an)) * 7, 5, 2.4, ch.acc, an)
+	pn.circ(head + Vector2(-fc * 10, -20), 4, Color("#ffd24a"))
+	# cracks for each hit taken
+	for k2 in (D.GOLEM.hp - int(q.hp)):
+		pn.line(body + Vector2(-14 + k2 * 12, -30), body + Vector2(-8 + k2 * 12, -6), Color(0, 0, 0, .6), 3)
+	pn.pop()
+	pn.alpha = old_a
+
+## Vines wrapped around a rooted fighter: they grow up quickly, then wither as the roots let go.
+static func vines(pn: Pen, f, now: float) -> void:
+	if f.roots_t <= 0 or f.hidden:
+		return
+	var k: float = clampf(f.roots_t / .4, 0, 1)
+	var h: float = 150.0 * f.ch.get("scale", 1.0) * k
+	var base = Vector2(f.x, D.GY + f.y)
+	for v in 4:
+		var ph: float = v * 1.6
+		var pts = PackedVector2Array()
+		for i in 13:
+			var y: float = -h * i / 12.0
+			var x: float = sin(i * .9 + ph + now * 2.0) * (30.0 - i * .8)
+			pts.append(base + Vector2(x, y))
+		pn.polyline(pts, Color("#2f6a24") if v % 2 else Color("#3f8a2a"), 5)
+		for j in range(2, 12, 3):
+			var lp: Vector2 = pts[j]
+			pn.ellipse(lp + Vector2(6, -2), 7, 3, Color("#6ac04a"), .6 + v)
+		if v == 0:
+			pn.circ(pts[12], 5, f.ch.acc if f.ch.key == "chrys" else Color("#ff6ab0"))
+	# thorny ring at the feet
+	for t in 7:
+		var x2: float = -36 + t * 12
+		pn.tri(base + Vector2(x2 - 5, 0), base + Vector2(x2, -14 * k), base + Vector2(x2 + 5, 0), Color("#2f6a24"))
+
 ## Captain's anchor: a black iron anchor with a ring.
 static func anchor(pn: Pen, p: Vector2, rot: float) -> void:
 	pn.push(Transform2D(rot, p))
@@ -471,21 +563,74 @@ static func teeth_box(pn: Pen, p: Vector2, fc: float, k: float, kr: float, s := 
 	pn.pop()
 	pn.pop()
 
-## Parachute over a fighter leaving the ship: a striped canopy in its colours, lines down to the hands.
+## Parachute over a fighter leaving the ship, in the fighter's accent colour. Five cuts, one per fighter
+## (`chute` in its data, otherwise picked from its name): striped, starred, checkered, dotted, a square wing.
+const CHUTE_N := 5
+static func chute_style(pl: Dictionary) -> int:
+	return int(pl.get("chute", absi(hash(str(pl.key))) % CHUTE_N))
+
 static func _chute(pn: Pen, f, head: Vector2, sh: Vector2, hand: Vector2, fc: float, pl: Dictionary) -> void:
 	var k: float = f.chute
 	var sway: float = sin(f.anim * 2.4) * .14
 	var c = head + Vector2(-fc * 6.0, -64.0 - 46.0 * k)
 	var rx: float = 22.0 + 66.0 * k
 	var ry: float = 10.0 + 34.0 * k
-	var n = 6
-	var cols = [pl.main, pl.acc]
+	var acc: Color = pl.acc
+	var lite: Color = acc.lightened(.55)
+	var style := chute_style(pl)
+	var lc = Color(1, 1, 1, .75)
+	if style == 4:
+		# square wing (ram-air): a flat arched panel with cells and ribs
+		var pts = PackedVector2Array()
+		for i in 13:
+			var u: float = -1.0 + i / 6.0
+			pts.append(c + Vector2(u * rx * 1.05, -ry * .55 * (1.0 - u * u * .35)).rotated(sway))
+		for i in 13:
+			var u2: float = 1.0 - i / 6.0
+			pts.append(c + Vector2(u2 * rx * 1.05, -ry * .1 * (1.0 - u2 * u2 * .35)).rotated(sway))
+		pn.poly(pts, acc)
+		for i in 7:
+			var u3: float = -1.0 + i / 3.0
+			var top = c + Vector2(u3 * rx * 1.05, -ry * .55 * (1.0 - u3 * u3 * .35)).rotated(sway)
+			var bot = c + Vector2(u3 * rx * 1.05, -ry * .1 * (1.0 - u3 * u3 * .35)).rotated(sway)
+			pn.line(top, bot, pl.mainD, 2.0)
+		pn.line(c + Vector2(-rx, -ry * .32).rotated(sway), c + Vector2(rx, -ry * .32).rotated(sway), lite, 2.0)
+		for i in 4:
+			var p4 = c + Vector2((-1.0 + i * 2.0 / 3.0) * rx * .95, -ry * .08).rotated(sway)
+			pn.line(p4, hand if i % 2 == 0 else sh, lc, 1.3)
+		return
+	var n = 8 if style == 2 else 6
+	var cols = [pl.main, acc]
+	match style:
+		1, 3: cols = [acc, acc.darkened(.12)]
+		2: cols = [acc, Color(1, 1, 1)]
 	for i in n:
 		var a0 = PI + i * PI / n
 		var a1 = PI + (i + 1) * PI / n
 		var pts = Pen.ellipse_pts(c, rx, ry, sway, a0, a1, 8)
 		pts.insert(0, c + Vector2(0, ry * .25).rotated(sway))
 		pn.poly(pts, cols[i % 2])
+	match style:
+		1:   # a big star on the canopy
+			var sc = c + Vector2(0, -ry * .5).rotated(sway)
+			var st = PackedVector2Array()
+			for i in 10:
+				var r: float = (ry * .38 if i % 2 == 0 else ry * .16)
+				var an: float = -PI / 2 + i * PI / 5 + sway
+				st.append(sc + Vector2(cos(an), sin(an)) * r)
+			pn.poly(st, lite)
+		2:   # checkered: a second, inner row of panels the other way round
+			for i in n:
+				var b0 = PI + i * PI / n
+				var b1 = PI + (i + 1) * PI / n
+				var ip = Pen.ellipse_pts(c, rx * .55, ry * .55, sway, b0, b1, 6)
+				ip.insert(0, c + Vector2(0, ry * .25).rotated(sway))
+				pn.poly(ip, cols[(i + 1) % 2])
+		3:   # polka dots
+			for i in 7:
+				var an2: float = PI + (i + .5) * PI / 7
+				var rr: float = .55 + .25 * float(i % 2)
+				pn.circ(c + Vector2(cos(an2) * rx * rr, sin(an2) * ry * rr).rotated(sway), 2.0 + 4.0 * k, lite)
 	# scalloped hem and a vent at the top
 	for i in n:
 		var a = PI + (i + .5) * PI / n
@@ -493,7 +638,6 @@ static func _chute(pn: Pen, f, head: Vector2, sh: Vector2, hand: Vector2, fc: fl
 		pn.ellipse(p, rx / n, ry * .18, cols[(i + 1) % 2], sway, 0.0, PI)
 	pn.ellipse(c + Vector2(0, -ry).rotated(sway), 5.0 * k + 1.0, 3.0 * k + 1.0, pl.mainD)
 	# lines from the hem to the hands and shoulders
-	var lc = Color(1, 1, 1, .75)
 	for i in 4:
 		var a = PI + (i + .5) * PI / 4
 		var p = c + Vector2(cos(a) * rx * .95, ry * .2).rotated(sway)
@@ -682,6 +826,28 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 					pn.circ(H.call(-fc * 20, -26), 4, Color(.5, 1, .5, .6 + .3 * sin(f.anim * 6.0)))
 				if hurt1: crack.call([H.call(-10, -12), H.call(-4, -6), H.call(-9, 0)], Color("#8a7f6f"), 2)
 				if hurt2: pn.rect(head.x - 16, head.y - 15, 32, 5, Color("#e8dcc8"))
+		"chrys":
+			# a chrysanthemum: two rings of pink petals around a golden face, two leaves at the neck
+			if not ghost:
+				for lf in [-1.0, 1.0]:
+					pn.ellipse(H.call(lf * 15, 15), 10, 4, Color("#3f9a3a"), lf * .5)
+			var pc: Color = Color.WHITE if fl else pl.acc
+			var sway: float = sin(f.anim * 2.5) * .08
+			for ring_i in 2:
+				var n_p: int = 12 if ring_i == 0 else 9
+				var rr: float = 19.0 if ring_i == 0 else 13.0
+				var col: Color = pc.darkened(.18) if ring_i == 0 else pc
+				for i4 in n_p:
+					var a4: float = TAU * float(i4) / n_p + sway + ring_i * .3
+					if ko: a4 += .15 * sin(float(i4))
+					pn.ellipse(head + Vector2(cos(a4), sin(a4)) * rr, 7.0 - ring_i, 3.6, col, a4)
+			pn.circ(head, 10, Color("#ffd24a") if not fl else main_c)
+			if not ghost:
+				for d9 in [-1.0, 1.0]:
+					pn.ellipse(HF.call(2 + d9 * 4, -2), 1.6, 1.0 if ko else 2.4, INKC)
+				pn.line(HF.call(0, 5), HF.call(5, 5), Color("#8a4a2a"), 1.5)
+				if hurt1: pn.ellipse(H.call(-fc * 16, -8), 6, 2.6, Color("#7a5a3a"), 1.0)
+				if hurt2: pn.ellipse(H.call(fc * 14, 10), 6, 2.6, Color("#7a5a3a"), -.6)
 		"raven":
 			if not ghost:
 				for i2 in 3:

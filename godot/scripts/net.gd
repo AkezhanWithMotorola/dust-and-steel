@@ -16,6 +16,13 @@ const PORT := 83
 const PORT_FALLBACK := 8383
 const DISCO_PORT := 8384
 const MAGIC := "DUSTSTEEL1"
+const D := preload("res://scripts/data.gd")
+const Maps := preload("res://scripts/maps.gd")
+## Sent in hello / welcome. A peer that sends no version is 1.12 or older: it has the 18 fighters and seven arenas
+## of 1.12 and cannot take arena files.
+const GAME_VER := "1.13.0"
+const LEGACY_CHARS := 18
+const LEGACY_MAPS := ["canyon", "snow", "bamboo", "port", "beach", "steppe", "grotto"]
 const CONNECT_WAIT := 3.0
 
 var role := ""             # "", "host", "client"
@@ -32,6 +39,14 @@ var picks := [-1, -1]      # fighter id chosen by player 1 / player 2
 var votes := ["", ""]      # arena (duel) or boss id (co-op) voted by player 1 / player 2
 var nicks := ["", ""]      # player 1 / player 2 nicknames (profile)
 var result := ""           # last match result line, shown in the lobby
+# version handshake: what the other device has
+var peer_ver := ""         # "" = an old version without the handshake
+var peer_maps: Array = []  # arenas the other device can show
+var peer_chars := 0        # fighters the other device knows (ids below this)
+var sync_note := ""        # lobby line: arena files sent / received, or what the other device lacks
+var bot_note := ""         # lobby line: the bot model upload / download
+var maps_got: Array = []   # guest: arena files received from the host this session
+var fake_old := false      # tests: pretend to be a device without the Oasis arena and without the newest fighter
 # in-match traffic (latest only: old snapshots and inputs are worthless)
 var snap = null            # host -> guest
 var guest_in = null        # guest -> host
@@ -154,6 +169,7 @@ func leave() -> void:
 	guest_in = null
 	guest_loaded = false
 	nicks = ["", ""]
+	peer_ver = ""; peer_maps = []; peer_chars = 0; sync_note = ""; bot_note = ""
 	changed.emit()
 
 func _reset_lobby() -> void:
@@ -197,11 +213,15 @@ static func local_ips() -> Array:
 
 # ---------------------------------------------------------------- lobby
 func pick(id: int) -> void:
+	if not can_pick(id):
+		return
 	picks[me()] = id
 	send({t="pick", id=id})
 	_lobby_step()
 
 func vote(m: String) -> void:
+	if not can_vote(m):
+		return
 	votes[me()] = m
 	send({t="vote", m=m})
 	_lobby_step()
@@ -248,7 +268,7 @@ func _process(dt: float) -> void:
 	if is_client() and not connected:
 		if st == MultiplayerPeer.CONNECTION_CONNECTED:
 			connected = true
-			send({t="hello", v=MAGIC})
+			send(_hello("hello"))
 			_send_nick()
 			changed.emit()
 		elif st == MultiplayerPeer.CONNECTION_DISCONNECTED or Time.get_ticks_msec() - _try_t > CONNECT_WAIT * 1000:
@@ -272,19 +292,40 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 			if is_host():
 				connected = true
 				_reset_lobby()
-				send({t="welcome", v=MAGIC})
+				_peer_info(m)
+				send(_hello("welcome"))
 				send({t="mode", m=mode})
 				_send_nick()
+				_send_maps()
+				message.emit({t="peer_ready"})
 				changed.emit()
 		"welcome":
+			_peer_info(m)
+			message.emit({t="peer_ready"})
+			changed.emit()
+		"map_file":
+			# guest: an arena the host has and this device does not: checked, saved, playable at once
+			var id := Maps.receive(str(m.get("xml", "")))
+			if id != "":
+				maps_got.append(id)
+				sync_note = Lang.t("net_map_got", {m=Lang.t("map_" + id)})
+				send({t="map_ok", id=id})
+			else:
+				sync_note = Lang.t("net_map_bad")
+			changed.emit()
+		"map_ok":
+			if not str(m.id) in peer_maps: peer_maps.append(str(m.id))
+			sync_note = Lang.t("net_map_sent", {m=Lang.t("map_" + str(m.id))})
 			changed.emit()
 		"bye":
 			_lost()
 		"pick":
-			picks[o] = int(m.id)
+			var pid := int(m.id)
+			picks[o] = pid if pid >= -1 and pid < my_chars() else -1   # a fighter this device cannot draw does not count
 			_lobby_step()
 		"vote":
-			votes[o] = str(m.m)
+			var mv := str(m.m)
+			votes[o] = mv if mv.is_valid_int() or mv in my_maps() else ""
 			_lobby_step()
 		"mode":
 			if stage != "play" and str(m.m) in ["duel", "coop"]:
@@ -303,6 +344,49 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 			guest_loaded = true
 		_:
 			message.emit(m)
+
+func my_chars() -> int:
+	return D.CHARS.size() - (1 if fake_old else 0)
+
+func my_maps() -> Array:
+	var out := Maps.ids()
+	if fake_old and not "oasis" in maps_got: out.erase("oasis")
+	return out
+
+func _hello(t: String) -> Dictionary:
+	return {t=t, v=MAGIC, ver=GAME_VER, maps=my_maps(), chars=my_chars()}
+
+func _peer_info(m: Dictionary) -> void:
+	peer_ver = str(m.get("ver", ""))
+	peer_maps = []
+	for x in m.get("maps", LEGACY_MAPS):
+		if x is String and x.length() < 24: peer_maps.append(x)
+	peer_chars = clampi(int(m.get("chars", LEGACY_CHARS)), 0, 999)
+	sync_note = ""
+	var lacks := []
+	for id in range(peer_chars, my_chars()):
+		lacks.append(Lang.t("n_" + D.CHARS[id].key))
+	if peer_ver == "":
+		sync_note = Lang.t("net_old_peer")
+	elif not lacks.is_empty():
+		sync_note = Lang.t("net_no_fighters", {f=", ".join(lacks)})
+
+## Host: every XML arena the guest lacks goes over as a file before anyone votes.
+func _send_maps() -> void:
+	if peer_ver == "":
+		return   # an old version cannot read arena files
+	for id in my_maps():
+		if Maps.is_xml(id) and not id in peer_maps:
+			send({t="map_file", id=id, xml=Maps.xml_of(id)})
+
+## Fighters and arenas both devices can show (fighters and built-in arenas are program code).
+func can_pick(id: int) -> bool:
+	return not connected or (id < peer_chars and id < my_chars())
+
+func can_vote(m: String) -> bool:
+	if m.is_valid_int():
+		return true
+	return not connected or (m in peer_maps and m in my_maps())
 
 func _on_peer_gone(_id: int) -> void:
 	if connected:

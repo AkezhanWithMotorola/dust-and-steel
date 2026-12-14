@@ -212,6 +212,112 @@ func reward(pred_p: Dictionary, resp: String, r: float, alpha: float) -> void:
 			continue
 		q[a][resp] = float(q[a][resp]) + alpha * w * (r - float(q[a][resp]))
 
+# ---------------------------------------------------------------- sharing the model (multiplayer)
+## In multiplayer the host's copy of the bot is the one that trains: the guest uploads what its bot learned
+## from solo fights, the host checks it and folds it in, the bot trains on the match itself, and at the end the
+## host sends the trained model back. The guest checks it again and plays its next solo fights with it.
+const MODEL_V := 1
+const NG_MAX := 600          # habit contexts sent (the most used ones)
+const Q_LIM := 5.0
+
+## What travels: the response policy, the most used habit contexts and the counters.
+func export_model() -> Dictionary:
+	var keys: Array = ng.keys()
+	if keys.size() > NG_MAX:
+		var w := {}
+		for k in keys:
+			var n := 0.0
+			for a in ng[k]: n += float(ng[k][a])
+			w[k] = n
+		keys.sort_custom(func(x, y): return w[x] > w[y])
+		keys = keys.slice(0, NG_MAX)
+	var ng2 := {}
+	for k in keys: ng2[k] = ng[k].duplicate()
+	return {v=MODEL_V, q=q.duplicate(true), ng=ng2, games=games, watched=watched, lessons=lessons, hit=hit, tot=tot}
+
+static func _ctx_ok(k: String) -> bool:
+	# "n", "pk|m", "-p|f": up to two past moves, a bar, a distance bucket
+	var parts := k.split("|")
+	if parts.size() > 2 or not parts[-1] in ["n", "m", "f"]:
+		return false
+	if parts.size() == 2:
+		if parts[0].length() > 2: return false
+		for ch in parts[0]:
+			if ch != "-" and not ch in ACTS: return false
+	return true
+
+## Checks a model from the other device. Anything unknown is dropped, numbers are clamped.
+## Returns {ok, model, cells, ctx, dropped, why}.
+static func validate(m) -> Dictionary:
+	var out := {ok=false, model={}, cells=0, ctx=0, dropped=0, why=""}
+	if not m is Dictionary or int(m.get("v", 0)) != MODEL_V:
+		out.why = "version"
+		return out
+	var mq = m.get("q", {})
+	var mng = m.get("ng", {})
+	if not mq is Dictionary or not mng is Dictionary:
+		out.why = "format"
+		return out
+	var q2 := {}
+	for a in mq:
+		if not a in ACTS or not mq[a] is Dictionary:
+			out.dropped += 1
+			continue
+		q2[a] = {}
+		for r in mq[a]:
+			var v = mq[a][r]
+			if not r in RESP or not (v is float or v is int) or is_nan(float(v)) or is_inf(float(v)):
+				out.dropped += 1
+				continue
+			q2[a][r] = clampf(float(v), -Q_LIM, Q_LIM)
+			out.cells += 1
+	var ng2 := {}
+	for k in mng:
+		if not k is String or not _ctx_ok(k) or not mng[k] is Dictionary or ng2.size() >= NG_MAX:
+			out.dropped += 1
+			continue
+		var t := {}
+		for a in mng[k]:
+			var c = mng[k][a]
+			if a in ACTS and (c is float or c is int) and not is_nan(float(c)) and float(c) >= 0:
+				t[a] = minf(float(c), 500.0)
+			else:
+				out.dropped += 1
+		if not t.is_empty():
+			ng2[k] = t
+			out.ctx += 1
+	if out.cells == 0:
+		out.why = "empty"
+		return out
+	out.ok = true
+	out.model = {q=q2, ng=ng2, games=maxi(0, int(m.get("games", 0))), watched=maxi(0, int(m.get("watched", 0))),
+		lessons=maxi(0, int(m.get("lessons", 0))), hit=maxi(0, int(m.get("hit", 0))), tot=maxi(0, int(m.get("tot", 0)))}
+	return out
+
+## Host: folds a guest's checked model into this bot. w = how much the guest's experience counts.
+func merge(m: Dictionary, w: float) -> void:
+	for a in m.q:
+		for r in m.q[a]:
+			if q.has(a):
+				q[a][r] = lerpf(float(q[a][r]), float(m.q[a][r]), w)
+	for k in m.ng:
+		if not ng.has(k): ng[k] = {}
+		for a in m.ng[k]:
+			ng[k][a] = float(ng[k].get(a, 0.0)) + float(m.ng[k][a]) * w
+
+## Guest: the trained model from the host replaces the response policy; habits are blended in.
+func apply_model(m: Dictionary) -> void:
+	for a in m.q:
+		for r in m.q[a]:
+			if q.has(a):
+				q[a][r] = float(m.q[a][r])
+	for k in m.ng:
+		if not ng.has(k): ng[k] = {}
+		for a in m.ng[k]:
+			ng[k][a] = maxf(float(ng[k].get(a, 0.0)), float(m.ng[k][a]))
+	watched = maxi(watched, int(m.watched))
+	lessons = maxi(lessons, int(m.lessons))
+
 func read_pct() -> int:
 	return int(round(float(hit) / tot * 100.0)) if tot >= 6 else -1
 

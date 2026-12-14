@@ -11,12 +11,12 @@ const Fighter := preload("res://scripts/fighter.gd")
 const GAME_VARS := ["ph", "pT", "round_n", "wins", "timer", "msg", "msg_t", "msg_kind", "cut", "grab", "fin", "fin_fx",
 	"drops", "ult_ko", "ult_used", "day_p", "puddles", "clk", "loading", "sel", "rate", "first_hit", "parts", "pops",
 	"calls", "shake", "hitstop", "slow", "white", "blur", "map", "match_map", "props", "spikes", "strikes", "flash_t",
-	"boss_fight", "proj", "quake", "shock", "tod_mode", "waves", "shells", "coop", "boss_tgt", "coop_down"]
+	"boss_fight", "proj", "quake", "shock", "tod_mode", "waves", "shells", "coop", "boss_tgt", "coop_down", "bot_live"]
 ## Bots: everything that moves on its own besides the two players.
 const SEA_BOTS := ["gulls", "eggs", "chicks", "fish"]
-const GAME_BOTS := ["lizard", "pilot", "boxes", "turrets"]
+const GAME_BOTS := ["lizard", "pilot", "boxes", "turrets", "golems"]
 const FIGHTER_SKIP := ["i", "ch", "ch0", "alt"]
-const BUTTONS := ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab"]
+const BUTTONS := ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab", "maximum"]
 
 # ---------------------------------------------------------------- values
 ## Fighters are sent as {"@f": index}; other engine objects (sound players) are dropped.
@@ -179,6 +179,6 @@ static func host_input(m, last_cnt: Dictionary) -> Dictionary:
 	var e = func(a: String) -> bool: return int(c.get(a, 0)) > int(last_cnt.get(a, 0))
 	I = {l=h.left, r=h.right, up=e.call("jump"), b=h.block, bs=e.call("block"), pp=e.call("punch"), kp=e.call("kick"),
 		sp=e.call("special"), ul=e.call("ultra"), q=e.call("swap"), gb=e.call("grab"),
-		fin=(h.block and e.call("punch")) or (h.punch and e.call("block"))}
+		fin=(h.block and e.call("punch")) or (h.punch and e.call("block")), mx=e.call("maximum")}
 	last_cnt.merge(c, true)
 	return I
