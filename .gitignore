@@ -1,0 +1,13 @@
+# Signing keys and passwords — never commit
+signing/
+*.keystore
+*.jks
+password.txt
+# Build outputs and temp
+_android/
+_godot_tmp/
+*.apk
+*.aab
+# macOS / exFAT junk
+.DS_Store
+._*

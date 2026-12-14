@@ -1,0 +1,172 @@
+# Dust and Steel / Пыль и сталь — Godot 4
+
+Godot 4.3+ port of the HTML fighting game (`../index.html`). One project builds every version:
+
+| Preset | What | Output |
+|---|---|---|
+| **Web (Poki)** | HTML5 for Poki: Poki SDK v2 shell, `gameplayStart/Stop`, ad break before each match, no threads (no special server headers needed) | `build/dust-and-steel-poki.zip` |
+| **Web** | Plain HTML5 for any site / itch.io | `build/web/` |
+| **Android** | APK, landscape, immersive | `build/android/dust-and-steel.apk` |
+| **macOS / Windows / Linux** | Regular desktop version | `build/…` |
+
+## Build
+1. Install Godot 4.3+ and its export templates (Editor → Manage Export Templates).
+2. For Android: Java 17 + Android SDK, set in Editor Settings → Export → Android. Godot creates a debug keystore; for Google Play set a release keystore in the Android preset.
+3. Run:
+```bash
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot ./build.sh all
+```
+Or open `project.godot` in the editor → Project → Export.
+
+## What changed compared with the HTML version
+- **Languages:** English and Русский, switch in the main menu (saved). The first launch follows the system language.
+- **Texts:** the chosen fighters' names are used everywhere (menu, pause, tips, results) instead of the fixed «Лис / Страж»; Russian case and gender forms are correct (Искра *одолела* Стража, против *Котла*…); messages have random variants (round start, KO, victory, pause lines).
+- **Night map:** new moonlit blue palette, highlighted mesa edges, a campfire with embers and fireflies.
+- **No heavy contour:** fighters are drawn without the ink outline. `shaders/fighter_light.gdshader` lights the whole fighter layer: rim light from the sun or moon (position follows the day cycle), a soft shaded edge on the far side, ambient tint per time of day and warm light from the campfire at night.
+- **Bot:** `scripts/ai.gd` — back-off n-gram model of the player's habits (by distance, decays between matches) + a Q-table of responses (block, step back, punch, kick, anti-air, special, grab, bait, rush), plus reflexes: whiff punish, anti-air, reactive block. It keeps learning online from your fights (`user://bot_memory.json`).
+- **Pre-trained bot:** `tools/train_bot.py` fights 6 player styles (masher, kicker, turtle, jumper, rusher, mixed) in a headless simulator that uses the game's real numbers, and writes `ai/brain.json`. Retrain: `python3 tools/train_bot.py 300`.
+- Gamepad support, touch controls with multitouch (grab = hold Block + tap Punch).
+
+## Code map
+| File | |
+|---|---|
+| `scripts/game.gd` | main scene: game flow, combat, grab, ultra, bot driver, camera, layers |
+| `scripts/fighter.gd` | fighter state + target pose |
+| `scripts/draw.gd` | procedural fighters, weapons, items |
+| `scripts/render.gd` | sky, canyon, campfire, scenery, effects, HUD, loading tips |
+| `scripts/ui.gd` | menus, language switch, touch pad |
+| `scripts/ai.gd` | learning bot |
+| `scripts/lang.gd` | EN/RU strings |
+| `scripts/audio.gd` | synthesised sounds |
+| `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
+| `shaders/` | fighter lighting, impact blur |
+
+
+## Boss "Inferno" (Пекло)
+- In 70% of matches the boss bursts in at a random moment (round 1 or 2, 10–40 s in).
+- Summon scene: glowing cracks spread over the floor, lava geysers burst out, the player is thrown back,
+  the rival is lifted and floats out of the arena, the canyon slowly turns burgundy, then the "Inferno pit" loading screen wipes in.
+- The fight moves to the hell map with lava. The boss has twice the HP of the enemy it replaces, is permanently sped up and hits twice as hard.
+- Instead of weapons, throwables fall: knives (×3), shuriken (×3), bombs (×2). Pick one up and press Punch to throw it at the boss.
+- The boss does not fall when beaten: it laughs and runs out of the arena.
+- Test: `godot --fixed-fps 60 --path . -s tools/boss_test.gd`
+- A copy of Godot 4.3 lives next to the project: `../_godot_tmp/Godot.app`
+
+## Stereo
+Every sound is played where it happens (fighter, projectile, campfire, lava) and follows its source while it plays,
+so it moves smoothly between the left and right speakers.
+
+## Boss leap
+Inferno leaps straight at the player every 3.5–6 s. A red ring marks the landing spot; it follows the player
+while the boss crouches and locks at take-off. Stay inside: 22 damage and a knockdown. Move out: "Dodged!" and +5 Bunty.
+
+## Combos and strikes
+Each punch is randomly a straight, hook or uppercut; a first kick is randomly mid, low sweep or high.
+Attacks have wind-up, overshoot and eased recovery frames; jumps have take-off / tuck / landing phases.
+Named three-hit combos (bare hands):
+
+| Input | Combo | Effect |
+|---|---|---|
+| P P K | Fire Whirl | spinning heel kick, knockback |
+| K K P | Battering Ram | shoulder charge across the arena |
+| P K K | Sky Uppercut | launches the opponent high |
+| K P P | Hammer Fall | two-fist overhead slam, long stun |
+
+Six victory animations (fist pump, waving hop, bow, flex, dance, taunt) are picked at random.
+
+## Bunty (currency)
+Start with 100. Earn: round win +15, match win +40, Inferno chased away +60, boss leap dodged +5.
+Spend: a weapon for the arena on the fighter select screen (stick 20, dagger 30, club 35, sword 50),
+or a revive when knocked out: fixed price 50, a 6-second countdown, at most 2 revives per match.
+Revive = pillar of light, the fighter stands up with half HP and a short shield.
+
+## Boss bout is a bonus
+Beating (or losing to) Inferno never counts as a round: the interrupted round with the chosen opponent is replayed.
+
+## Real loading
+The loading screen synthesises every sound and draws every sprite once; the bar shows real progress.
+It closes only when all assets are ready, and plays a chime at that moment.
+
+## Signed Android APK
+`./build.sh android` builds a release APK signed with the "Dust-GD" key from `../signing/`.
+Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
+
+## Arenas, arena objects and four bosses
+- **Arenas:** Canyon, Snow Pass, Bamboo Temple and Storm Port, each with its own light. Pick one on the select screen or leave it on Random.
+- **Arena objects:**
+  - Hazards: cactus, snowman, lantern and crates. A fighter knocked into one takes damage. A grab throws the enemy at the nearest hazard. Snowmen, lanterns and crates break and come back later.
+  - Things to pick up: rock, snowball, pot and barrel. Press Q next to one to pick it up, then Punch to throw it. The bot does this too.
+- **Bosses:** open them from the **Bosses** button, or meet one at random in the middle of a match.
+
+| Boss | Arena | Mechanics | Defeat |
+|---|---|---|---|
+| Inferno | Inferno pit | Leaps at the player | Runs away |
+| Frost | Snow Pass | Ice spikes run along the ground (jump over them). Ice armour blocks hits from the front and slows his turning. | Shatters |
+| Shade | Bamboo Temple | Vanishes into smoke and comes back behind the player. Jumps and throws a fan of kunai. | Turns into crows |
+| Thunder | Storm Port | Charges across the arena; hitting a wall stuns it. Calls lightning on marked spots. | Pilot ejects with a parachute |
+
+- Test: `godot --fixed-fps 60 --path . -s tools/arena_test.gd`
+
+## Grab button, finishers, Hamilion
+- **Grab** has its own button: E (or H) on the keyboard, the "Захват" button on the touch pad, L3 on a gamepad. Block + Punch no longer grabs.
+- **Finishers:** from round 2, when the opponent has 25% HP or less and is close, press **Punch + Block** together. A skull and a hint appear over the enemy, and on phones both buttons glow. A finished fighter cannot be revived. The bot can finish you too.
+
+| Fighter | Finisher | Fighter | Finisher |
+|---|---|---|---|
+| Fox | Fox Fire | Guard | Under Arrest |
+| Wolf | Moon Howl | Hammer | Hammer of Doom |
+| Crane | Crane Dive | Phantom | Void Cuts |
+| Boulder | Rockslide | Boiler | Boiler Blast |
+| Spark | Thunderbolt | Blade | Thousand Blades |
+
+- **Hamilion** (chameleon boss, Dusty canyon) switches into the look and moves of Inferno, Frost, Shade and Thunder. Its colour shows which form it is in. In its own form it steals the fighters' combos. It can use any fighter's finisher in any round. When beaten, it sheds its skin and a small lizard runs away.
+- Test: `godot --fixed-fps 60 --path . -s tools/fin_test.gd`
+
+## New fighters (ids 10–13; bosses moved to ids 100–104)
+
+| Fighter | Side | Traits |
+|---|---|---|
+| Tiger | Player | Berserk. Damage grows as his HP drops, up to ×2.2. Below 50% HP he shouts "Berserk!", glows red and his eyes burn. |
+| Mantis | Player | Attacks 1.65× faster, walks 1.55× faster, scythes on his forearms. Lower HP and damage. |
+| Volt | Enemy | Every melee hit sends lightning and stuns longer. From range he throws lightning balls. Jumps very high, leaving sparks. |
+| Knight | Enemy | Enters with a **crossbow**, a new weapon: 6 bolts, aim pose, Punch to shoot. |
+
+- The crossbow also drops from the sky and costs 45 Bunty in the shop.
+- New finishers:
+  - Tiger: Tiger Rampage
+  - Mantis: Mantis Harvest
+  - Volt: Overload
+  - Knight: Volley
+- Test: `godot --fixed-fps 60 --path . -s tools/roster_test.gd`
+
+## Vibration, the beach, the ship and arenas that remember (1.5.0)
+
+**Vibration** (`scripts/haptics.gd`, autoload `Haptics`). Each pattern is a sequence of pulses with its own strength and pauses, not one flat buzz:
+- Menu: tap, select, confirm.
+- Fighting: your hit, heavy hit, combo, lightning, taking a hit, a heavy hit, block, parry, grab.
+- Big moments: ultra (rising), finisher (double heartbeat), KO (fading).
+- Sea: the swell, a big wave, a slip, overboard.
+- Results: round won or lost, match won (fanfare) or lost (slow fade).
+
+It works on phones (amplitude on Android 8+) and on gamepads. The menu has a "Vibration" switch, and the APK requests `VIBRATE`.
+
+**Beach.** Gulls fly over and drop eggs. An egg on the head costs 5 HP, staggers and slows, and yolk drips down. Sometimes a chick hatches from an egg and runs away. Palm trees are hazards and coconuts can be thrown. There is no surprise boss here; the surprise is the ship. It sails in, docks, and one fighter calls the other aboard. The camera glides to the gangplank, then a sea loading screen with ship tips wipes in.
+
+**Ship.**
+- The deck rocks: the world tilts and heaves, and fighters slide to the low side.
+- Every 8–14 s a big wave knocks both fighters off their feet.
+- Fish jump onto the deck. Stepping on one while walking or attacking makes you slip, and a flying fish can slap you.
+- A fighter knocked or slipping past the deck edge (no rail there) falls into the sea and loses the round.
+
+**Arena mood** (saved per map, from −3 to +3). Wins push it up and losses push it down:
+
+| Map | After wins | After losses |
+|---|---|---|
+| Beach | Lighthouse burns, the sandcastle grows | Lighthouse goes dark and smokes, the castle washes away |
+| Port | Lighthouse burns | Lighthouse goes dark |
+| Canyon | Cacti bloom | Vultures circle |
+| Snow | Northern lights | Blizzard |
+| Bamboo | Petals fall | Lanterns go out |
+| Ship | Your flag flies | Black flag, torn sail |
+
+Test: `godot --fixed-fps 60 --path . -s tools/sea_test.gd`

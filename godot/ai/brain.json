@@ -1,0 +1,189 @@
+{
+ "version": 1,
+ "q": {
+  "p": {
+   "block": -0.1256,
+   "back": -0.2249,
+   "punch": -0.1258,
+   "kick": 0.3204,
+   "antiair": -0.3594,
+   "special": 0.8582,
+   "grab": 1.3282,
+   "bait": -0.2752,
+   "rush": -0.2536
+  },
+  "k": {
+   "block": -0.1167,
+   "back": -0.3778,
+   "punch": -0.1777,
+   "kick": 0.1204,
+   "antiair": -0.3688,
+   "special": 0.9489,
+   "grab": 1.1828,
+   "bait": -0.2887,
+   "rush": 0.1778
+  },
+  "b": {
+   "block": -0.1506,
+   "back": -0.1473,
+   "punch": -0.1486,
+   "kick": -0.1387,
+   "antiair": -0.281,
+   "special": 0.1566,
+   "grab": 1.479,
+   "bait": -0.1144,
+   "rush": -0.1895
+  },
+  "j": {
+   "block": -0.0636,
+   "back": -0.2009,
+   "punch": 0.304,
+   "kick": 0.3775,
+   "antiair": -0.1326,
+   "special": 0.9776,
+   "grab": 1.1647,
+   "bait": -0.1845,
+   "rush": 0.2821
+  },
+  "s": {
+   "block": -0.0128,
+   "back": -0.0332,
+   "punch": -0.0661,
+   "kick": 0.0161,
+   "antiair": -0.0111,
+   "special": -0.0025,
+   "grab": 0.0134,
+   "bait": -0.0105,
+   "rush": -0.029
+  },
+  "a": {
+   "block": -0.1304,
+   "back": -0.2211,
+   "punch": 0.1999,
+   "kick": 0.3751,
+   "antiair": -0.1437,
+   "special": 0.5418,
+   "grab": 1.3822,
+   "bait": -0.1434,
+   "rush": 0.4317
+  },
+  "r": {
+   "block": -0.0863,
+   "back": -0.2636,
+   "punch": 0.0249,
+   "kick": 0.1332,
+   "antiair": -0.1259,
+   "special": 0.834,
+   "grab": 1.2564,
+   "bait": -0.1989,
+   "rush": 0.004
+  },
+  "g": {
+   "block": -0.2748,
+   "back": -0.1227,
+   "punch": 0.2036,
+   "kick": 0.5007,
+   "antiair": -0.3036,
+   "special": 0.4912,
+   "grab": 1.5137,
+   "bait": -0.1943,
+   "rush": 0.2155
+  }
+ },
+ "prior": {
+  "n": {
+   "k": 2.66,
+   "a": 1.555,
+   "p": 3.925,
+   "j": 0.924,
+   "r": 0.587,
+   "b": 1.929,
+   "g": 0.338,
+   "s": 0.082
+  },
+  "m": {
+   "a": 4.885,
+   "r": 0.533,
+   "j": 0.686,
+   "k": 2.162,
+   "b": 1.147,
+   "p": 2.281,
+   "s": 0.047,
+   "g": 0.259
+  },
+  "f": {
+   "a": 5.625,
+   "j": 0.681,
+   "g": 0.282,
+   "r": 0.378,
+   "k": 1.833,
+   "p": 2.223,
+   "b": 0.978
+  }
+ },
+ "meta": {
+  "rounds": 1800,
+  "styles": [
+   "masher",
+   "kicker",
+   "turtle",
+   "jumper",
+   "rusher",
+   "mixed"
+  ],
+  "sim_dt": 0.03333333333333333,
+  "eval_before": {
+   "masher": {
+    "ratio": 0.76,
+    "win": 0.38
+   },
+   "kicker": {
+    "ratio": 1.08,
+    "win": 0.63
+   },
+   "turtle": {
+    "ratio": 0.6,
+    "win": 0.32
+   },
+   "jumper": {
+    "ratio": 1.29,
+    "win": 0.77
+   },
+   "rusher": {
+    "ratio": 1.1,
+    "win": 0.55
+   },
+   "mixed": {
+    "ratio": 1.25,
+    "win": 0.78
+   }
+  },
+  "eval_after": {
+   "masher": {
+    "ratio": 1.57,
+    "win": 0.85
+   },
+   "kicker": {
+    "ratio": 3.05,
+    "win": 0.98
+   },
+   "turtle": {
+    "ratio": 0.82,
+    "win": 0.55
+   },
+   "jumper": {
+    "ratio": 2.98,
+    "win": 1.0
+   },
+   "rusher": {
+    "ratio": 3.4,
+    "win": 0.98
+   },
+   "mixed": {
+    "ratio": 2.76,
+    "win": 0.97
+   }
+  },
+  "note": "ratio = damage dealt by bot / damage taken; win = bot win rate vs style"
+ }
+}

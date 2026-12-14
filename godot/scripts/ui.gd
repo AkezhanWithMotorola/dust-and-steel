@@ -1,0 +1,621 @@
+extends CanvasLayer
+## Menus (main, fighter select, pause, result), language switch and touch controls.
+
+const D := preload("res://scripts/data.gd")
+const Fighter := preload("res://scripts/fighter.gd")
+const Pen := preload("res://scripts/pen.gd")
+const Art := preload("res://scripts/draw.gd")
+const Render := preload("res://scripts/render.gd")
+
+var game
+var touch = false
+var root: Control
+var menu: Control
+var sel: Control
+var bossm: Control
+var pause: Control
+var pause_btn: Button
+var pad: Node2D
+var rev_box: HBoxContainer
+var rev_yes: Button
+var rev_no: Button
+var title_l: Label
+var sub_l: Label
+var mem_l: Label
+var hint_l: Label
+var go_b: Button
+var result_mode = false
+var result_title = ""
+var result_text = ""
+var rosters = [null, null]
+var portraits: Array = []
+var pause_line = ""
+var shop_btns: Array = []   # [button, weapon type]
+var bal_l: Label
+var _texts: Array = []   # [node, key] pairs refreshed on language change
+var _pads = [
+	{a="swap", p=Vector2(46, 420), r=30, t="⇄"}, {a="jump", p=Vector2(120, 420), r=30, t="▲"},
+	{a="left", p=Vector2(46, 494), r=30, t="◀"}, {a="right", p=Vector2(194, 494), r=30, t="▶"},
+	{a="special", p=Vector2(837, 418), r=29, t="spec"}, {a="ultra", p=Vector2(913, 418), r=29, t="ult"},
+	{a="block", p=Vector2(761, 491), r=33, t="blk"}, {a="grab", p=Vector2(761, 418), r=29, t="grb"}, {a="punch", p=Vector2(837, 491), r=33, t="pun"},
+	{a="kick", p=Vector2(913, 491), r=33, t="kik"},
+]
+
+func _ready() -> void:
+	layer = 10
+	touch = DisplayServer.is_touchscreen_available()
+	root = Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = _theme()
+	add_child(root)
+	_build_menu()
+	_build_select()
+	_build_bosses()
+	_build_pause()
+	_build_pad()
+	_build_revive()
+	Lang.changed.connect(_refresh)
+	_refresh()
+	show_menu()
+
+# ---------------------------------------------------------------- theme
+func _sb(bg: Color, border: Color, r := 12, bw := 2) -> StyleBoxFlat:
+	var s = StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(bw)
+	s.set_corner_radius_all(r)
+	s.content_margin_left = 12; s.content_margin_right = 12
+	s.content_margin_top = 6; s.content_margin_bottom = 6
+	return s
+
+func _theme() -> Theme:
+	var th = Theme.new()
+	th.default_font = ThemeDB.fallback_font
+	th.default_font_size = 15
+	th.set_stylebox("normal", "Button", _sb(Color("#3a1d45"), Color("#6b3a73")))
+	th.set_stylebox("hover", "Button", _sb(Color("#4a2556"), Color("#8b5a93")))
+	th.set_stylebox("pressed", "Button", _sb(Color("#ff7b22"), Color("#ffb25c")))
+	th.set_stylebox("hover_pressed", "Button", _sb(Color("#ff8f3a"), Color("#ffcf6b")))
+	th.set_stylebox("focus", "Button", _sb(Color(0, 0, 0, 0), Color("#2fd1b8"), 12, 3))
+	th.set_color("font_color", "Button", Color("#fff3e4"))
+	th.set_color("font_hover_color", "Button", Color("#ffffff"))
+	th.set_color("font_pressed_color", "Button", Color("#1a0c22"))
+	th.set_color("font_hover_pressed_color", "Button", Color("#1a0c22"))
+	var card = _sb(Color("#22102b"), Color("#ff7b2255"), 18, 2)
+	card.content_margin_left = 20; card.content_margin_right = 20
+	card.content_margin_top = 14; card.content_margin_bottom = 14
+	card.shadow_color = Color(0, 0, 0, .55)
+	card.shadow_size = 24
+	th.set_stylebox("panel", "PanelContainer", card)
+	th.set_color("font_color", "Label", Color("#f3d9c4"))
+	th.set_color("font_color", "CheckBox", Color("#f3d9c4"))
+	th.set_color("font_hover_color", "CheckBox", Color("#ffffff"))
+	th.set_color("font_pressed_color", "CheckBox", Color("#f3d9c4"))
+	th.set_color("font_hover_pressed_color", "CheckBox", Color("#ffffff"))
+	return th
+
+func _overlay() -> Control:
+	var o = ColorRect.new()
+	o.color = Color(.07, .03, .1, .8)
+	o.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(o)
+	return o
+
+func _card(parent: Control, w: float) -> VBoxContainer:
+	var cc = CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(cc)
+	var pc = PanelContainer.new()
+	pc.custom_minimum_size = Vector2(w, 0)
+	cc.add_child(pc)
+	var v = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	pc.add_child(v)
+	return v
+
+func _label(parent: Control, key: String, size := 13, col := Color("#c9a9c9")) -> Label:
+	var l = Label.new()
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	parent.add_child(l)
+	if key != "":
+		_texts.append([l, key])
+	return l
+
+func _title(parent: Control, key: String) -> Label:
+	var l = _label(parent, key, 36, Color("#ffb25c"))
+	l.add_theme_font_override("font", Render.bold())
+	l.add_theme_color_override("font_outline_color", Color("#7c2a63"))
+	l.add_theme_constant_override("outline_size", 6)
+	return l
+
+func _button(parent: Control, key: String, cb: Callable, big := false) -> Button:
+	var b = Button.new()
+	b.custom_minimum_size = Vector2(0, 44)
+	b.pressed.connect(func():
+		Sfx.play("up")
+		Haptics.play("confirm" if big else "tap")
+		cb.call())
+	if big:
+		b.add_theme_font_override("font", Render.bold())
+		b.add_theme_font_size_override("font_size", 22)
+		var s = _sb(Color("#e8703c"), Color("#ffcf6b"), 12, 2)
+		s.content_margin_left = 34; s.content_margin_right = 34
+		b.add_theme_stylebox_override("normal", s)
+		b.add_theme_stylebox_override("hover", _sb(Color("#ff8f3a"), Color("#fff0b8")))
+		b.add_theme_color_override("font_color", Color.WHITE)
+	parent.add_child(b)
+	if key != "":
+		_texts.append([b, key])
+	return b
+
+func _seg(parent: Control, items: Array, current: String, cb: Callable) -> void:
+	var h = HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 6)
+	parent.add_child(h)
+	var grp = ButtonGroup.new()
+	for it in items:
+		var b = Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.custom_minimum_size = Vector2(0, 40)
+		b.button_pressed = it[0] == current
+		var val: String = it[0]
+		b.pressed.connect(func():
+			Sfx.play("up")
+			Haptics.play("select")
+			cb.call(val))
+		h.add_child(b)
+		_texts.append([b, it[1]])
+
+# ---------------------------------------------------------------- screens
+func _build_menu() -> void:
+	menu = _overlay()
+	var v = _card(menu, 720)
+	title_l = _title(v, "")
+	sub_l = _label(v, "", 14, Color("#f3d9c4"))
+	sub_l.custom_minimum_size = Vector2(660, 0)
+	var cols = HBoxContainer.new()
+	cols.alignment = BoxContainer.ALIGNMENT_CENTER
+	cols.add_theme_constant_override("separation", 22)
+	v.add_child(cols)
+	var c1 = VBoxContainer.new()
+	var c2 = VBoxContainer.new()
+	cols.add_child(c1)
+	cols.add_child(c2)
+	_label(c1, "language")
+	_seg(c1, [["en", "lang_en"], ["ru", "lang_ru"]], Lang.lang, func(l): Lang.set_lang(l))
+	_label(c1, "difficulty")
+	_seg(c1, [["0", "easy"], ["1", "normal"], ["2", "hard"]], str(game.diff), func(d):
+		game.diff = int(d)
+		Save.set_value("diff", game.diff))
+	_label(c2, "tod")
+	_seg(c2, [["cycle", "cycle"], ["morning", "morning"], ["sunset", "sunset"], ["night", "night"]], game.tod_mode, func(t):
+		game.tod_mode = t
+		game.day_p = 0.0 if t == "cycle" else float(D.TORD.find(t))
+		Save.set_value("tod", t))
+	var chk = CheckBox.new()
+	chk.button_pressed = game.no_block
+	chk.toggled.connect(func(on):
+		game.no_block = on
+		Save.set_value("noblock", on))
+	var ch_box = CenterContainer.new()
+	ch_box.custom_minimum_size = Vector2(0, 56)
+	ch_box.add_child(chk)
+	c2.add_child(ch_box)
+	_texts.append([chk, "noblock"])
+	var hchk = CheckBox.new()
+	hchk.button_pressed = Haptics.enabled
+	hchk.toggled.connect(func(on): Haptics.set_enabled(on))
+	var hbox = CenterContainer.new()
+	hbox.add_child(hchk)
+	c1.add_child(hbox)
+	_texts.append([hchk, "haptics"])
+	var gb = CenterContainer.new()
+	v.add_child(gb)
+	go_b = _button(gb, "", _on_go, true)
+	var mh = HBoxContainer.new()
+	mh.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(mh)
+	mem_l = _label(mh, "", 13, Color("#8ffff0"))
+	mem_l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var rb = _button(mh, "reset_mem", func():
+		game.brain.reset()
+		_refresh())
+	rb.custom_minimum_size = Vector2(0, 34)
+	rb.add_theme_font_size_override("font_size", 12)
+	if touch:
+		_label(v, "rotate", 13, Color("#ffcf6b"))
+	hint_l = _label(v, "hint_touch" if touch else "hint_kb", 12)
+	hint_l.custom_minimum_size = Vector2(660, 0)
+
+func _build_select() -> void:
+	sel = _overlay()
+	var v = _card(sel, 880)
+	v.add_theme_constant_override("separation", 3)
+	_title(v, "select_title").add_theme_font_size_override("font_size", 28)
+	for side in 2:
+		_label(v, "your_fighter" if side == 0 else "opponent")
+		var h = HBoxContainer.new()
+		h.alignment = BoxContainer.ALIGNMENT_CENTER
+		h.add_theme_constant_override("separation", 6)
+		v.add_child(h)
+		var grp = ButtonGroup.new()
+		var btns = []
+		for id in D.CHARS.size():
+			if D.CHARS[id].side != side:
+				continue
+			btns.append(_roster_button(h, grp, side, id))
+		rosters[side] = btns
+	# shop: buy a weapon for the arena with Bunty
+	var shop = HBoxContainer.new()
+	shop.alignment = BoxContainer.ALIGNMENT_CENTER
+	shop.add_theme_constant_override("separation", 5)
+	v.add_child(shop)
+	bal_l = _label(shop, "", 13, Color("#ffd24a"))
+	bal_l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var sg = ButtonGroup.new()
+	for t in ["", "stick", "dagger", "club", "sword", "crossbow"]:
+		var b = Button.new()
+		b.toggle_mode = true
+		b.button_group = sg
+		b.custom_minimum_size = Vector2(0, 30)
+		b.add_theme_font_size_override("font_size", 12)
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func():
+			game.buy = t
+			Sfx.play("coin" if t != "" else "up")
+			_refresh())
+		shop.add_child(b)
+		shop_btns.append([b, t])
+	# arena choice
+	var mrow = HBoxContainer.new()
+	mrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	mrow.add_theme_constant_override("separation", 6)
+	v.add_child(mrow)
+	var ml = _label(mrow, "map", 13, Color("#c9a9c9"))
+	ml.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var items = [["random", "map_random"]]
+	for m in D.MAP_IDS: items.append([m, "map_" + m])
+	_seg(mrow, items, game.map_mode, func(m):
+		game.map_mode = m
+		Save.set_value("map", m))
+	for b in mrow.get_child(1).get_children():
+		b.custom_minimum_size = Vector2(0, 30)
+		b.add_theme_font_size_override("font_size", 12)
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	v.add_child(row)
+	_button(row, "bosses", func():
+		_fade_to(bossm))
+	_button(row, "random", func():
+		var r0 = D.roster(0)
+		var r1 = D.roster(1)
+		_pick(0, r0[randi() % r0.size()])
+		_pick(1, r1[randi() % r1.size()]))
+	_button(row, "fight", _on_fight, true)
+	_button(row, "back", func():
+		game.ph = "menu"
+		show_menu())
+
+## Bosses menu: four cards with the boss, its arena and how to beat it.
+func _build_bosses() -> void:
+	bossm = _overlay()
+	var v = _card(bossm, 920)
+	_title(v, "boss_title").add_theme_font_size_override("font_size", 28)
+	var pick_l = _label(v, "boss_pick", 13, Color("#f3d9c4"))
+	pick_l.name = "BossPick"
+	var h = HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 8)
+	v.add_child(h)
+	for id in D.BOSS_IDS:
+		var ch: Dictionary = D.char_of(id)
+		var b = Button.new()
+		b.custom_minimum_size = Vector2(168, 300)
+		b.add_theme_stylebox_override("normal", _sb(ch.tint.darkened(.8), ch.acc.darkened(.3), 14))
+		b.add_theme_stylebox_override("hover", _sb(ch.tint.darkened(.65), ch.acc, 14, 3))
+		b.pressed.connect(func():
+			Sfx.play("coin")
+			game.start_boss(id))
+		h.add_child(b)
+		var bv = VBoxContainer.new()
+		bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bv.add_theme_constant_override("separation", 2)
+		b.add_child(bv)
+		var pic = Control.new()
+		pic.custom_minimum_size = Vector2(168, 128)
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pic.draw.connect(func():
+			var f = Fighter.new(1, id)
+			f.x = 0.0
+			f.face = -1.0
+			f.anim = 1.1
+			var k = .4
+			var pn = Pen.new(pic)
+			pn.circ(Vector2(84, 80), 50, Color(ch.acc, .16))
+			pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(84, 124 - D.GY * k)))
+			Art.fighter(pn, f, false)
+			pn.pop())
+		bv.add_child(pic)
+		portraits.append(pic)
+		var n = _label(bv, "n_" + ch.key, 18, ch.acc.lightened(.3))
+		n.add_theme_font_override("font", Render.bold())
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var d = _label(bv, "d_" + ch.key, 12, Color("#f3d9c4"))
+		d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ar = _label(bv, "arena_" + ch.arena, 11, Color("#ffcf6b"))
+		ar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var m = _label(bv, "m_" + ch.key, 11, Color("#c9a9c9"))
+		m.custom_minimum_size = Vector2(160, 0)
+		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(row)
+	_button(row, "back", func():
+		_fade_to(sel))
+
+func _roster_button(parent: Control, grp: ButtonGroup, side: int, id: int) -> Button:
+	var b = Button.new()
+	b.toggle_mode = true
+	b.button_group = grp
+	b.custom_minimum_size = Vector2(112, 146)
+	b.add_theme_stylebox_override("normal", _sb(Color("#23122c"), Color("#6b3a73"), 14))
+	b.add_theme_stylebox_override("pressed", _sb(Color("#ff7b2240"), Color("#ffcf6b"), 14, 3))
+	b.add_theme_stylebox_override("hover_pressed", _sb(Color("#ff7b2250"), Color("#ffcf6b"), 14, 3))
+	b.button_pressed = game.sel[side] == id
+	b.pressed.connect(func():
+		Sfx.play("up")
+		Haptics.play("select")
+		_pick(side, id))
+	parent.add_child(b)
+	var v = VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.add_theme_constant_override("separation", 0)
+	b.add_child(v)
+	var pic = Control.new()
+	pic.custom_minimum_size = Vector2(112, 74)
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.draw.connect(_draw_portrait.bind(pic, side, id))
+	v.add_child(pic)
+	portraits.append(pic)
+	var n = _label(v, "n_" + D.CHARS[id].key, 15, Color("#ffcf6b"))
+	n.add_theme_font_override("font", Render.bold())
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st = Control.new()
+	st.custom_minimum_size = Vector2(112, 8)
+	st.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ch: Dictionary = D.CHARS[id]
+	st.draw.connect(func():
+		var vals = [ch.dm / 1.35, ch.spd / 1.35, ch.hp / 140.0]
+		var cols = [Color("#ff7b22"), Color("#2fd1b8"), Color("#ffcf6b")]
+		for i in 3:
+			var x = 14.0 + i * 30
+			st.draw_rect(Rect2(x, 1, 26, 5), Color(1, 1, 1, .11))
+			st.draw_rect(Rect2(x, 1, 26 * clampf(vals[i], .12, 1.0), 5), cols[i]))
+	v.add_child(st)
+	var d = _label(v, "d_" + ch.key, 10, Color("#c9a9c9"))
+	d.custom_minimum_size = Vector2(108, 28)
+	d.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return b
+
+func _draw_portrait(c: Control, side: int, id: int) -> void:
+	var f = Fighter.new(side, id)
+	f.x = 0.0
+	f.face = 1.0
+	f.anim = 1.1
+	f.wp = null
+	f.gl = null
+	var k = .44
+	var pn = Pen.new(c)
+	pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(56, 72 - D.GY * k)))
+	Art.fighter(pn, f, false)
+	pn.pop()
+
+func _build_pause() -> void:
+	pause = _overlay()
+	var v = _card(pause, 420)
+	_title(v, "pause_title")
+	var pl = _label(v, "", 15, Color("#f3d9c4"))
+	pl.name = "PauseLine"
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	v.add_child(row)
+	_button(row, "resume", func(): game.toggle_pause(), true)
+	_button(row, "menu", func():
+		pause.visible = false
+		game.quit_to_menu())
+	pause_btn = Button.new()
+	pause_btn.text = "II"
+	pause_btn.position = Vector2(D.W / 2 - 22, D.H - 54)
+	pause_btn.size = Vector2(44, 44)
+	pause_btn.add_theme_stylebox_override("normal", _sb(Color(.1, .05, .13, .67), Color(1, 1, 1, .27), 22))
+	pause_btn.pressed.connect(func(): game.toggle_pause())
+	root.add_child(pause_btn)
+
+func _build_pad() -> void:
+	pad = Node2D.new()
+	add_child(pad)
+	pad.visible = false
+	pad.draw.connect(_draw_pad)
+	for p in _pads:
+		var b = TouchScreenButton.new()
+		var sh = CircleShape2D.new()
+		sh.radius = p.r + 6
+		b.shape = sh
+		b.shape_centered = true
+		b.position = p.p
+		b.action = p.a
+		b.passby_press = p.a in ["left", "right"]
+		pad.add_child(b)
+
+## Revive offer buttons: on phones there is no keyboard, so Punch/Block are not enough.
+func _build_revive() -> void:
+	rev_box = HBoxContainer.new()
+	rev_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	rev_box.add_theme_constant_override("separation", 18)
+	rev_box.position = Vector2(D.W / 2 - 230, D.H / 2 + 104)
+	rev_box.custom_minimum_size = Vector2(460, 0)
+	rev_box.visible = false
+	root.add_child(rev_box)
+	rev_yes = _button(rev_box, "", func(): game.revive_button(true), true)
+	rev_yes.custom_minimum_size = Vector2(250, 56)
+	rev_no = _button(rev_box, "", func(): game.revive_button(false))
+	rev_no.custom_minimum_size = Vector2(160, 56)
+	rev_no.add_theme_font_size_override("font_size", 20)
+
+func _draw_pad() -> void:
+	var f = game.F[0]
+	var c = game.cut
+	for p in _pads:
+		var on = Input.is_action_pressed(p.a)
+		var fill = Color(1, 1, 1, .25 if on else .11)
+		var ring = Color(1, 1, 1, .27)
+		if p.a == "swap": fill = Color(1, .81, .42, .2); ring = Color("#ffcf6b")
+		if p.a == "punch": fill = Color(1, .48, .13, .33 if not on else .5); ring = Color("#ffb25c")
+		if p.a == "kick": fill = Color(.88, .35, .31, .33 if not on else .5); ring = Color("#ff9b8f")
+		if p.a == "special" and f.en >= 100: fill = Color(.18, .82, .72, .4); ring = Color("#8ffff0")
+		if p.a == "grab" and f.grab_cd <= 0: fill = Color(1, .6, .55, .3); ring = Color("#ff9b8f")
+		if game.can_finish(f, game.F[1]) and (p.a == "punch" or p.a == "block"):
+			var pl = .5 + .5 * sin(game.now * 10.0)
+			fill = Color(.9, .1, .1, .45 + .3 * pl); ring = Color("#ffd0d0")
+		if p.a == "ultra":
+			if f.ul >= 100 and not game.ult_used: fill = Color(1, .24, .18, .53); ring = Color("#ffcf6b")
+			else: fill = Color(1, 1, 1, .05); ring = Color(1, 1, 1, .12)
+		if c != null and c.stage == "combo" and c.d == f:
+			if p.a == "block": fill = Color(1, 1, 1, .4); ring = Color.WHITE
+			if p.a == "punch" and f.wp == null: fill = Color(1, .81, .42, .6); ring = Color.WHITE
+		pad.draw_circle(p.p, p.r, fill)
+		pad.draw_arc(p.p, p.r, 0, TAU, 40, ring, 2, true)
+		var t: String = p.t
+		match t:
+			"spec": t = Lang.t("spec").capitalize()
+			"ult": t = "Ultra" if Lang.lang == "en" else "Ультра"
+			"blk": t = Lang.t("a_b").capitalize()
+			"pun": t = Lang.t("a_p").capitalize()
+			"kik": t = Lang.t("a_k").capitalize()
+			"grb": t = Lang.t("a_g").capitalize()
+		Render.text(pad, p.p, t, 13 if t.length() > 1 else 20, Color.WHITE, 0, 0)
+
+# ---------------------------------------------------------------- state
+func _refresh() -> void:
+	for e in _texts:
+		var node = e[0]
+		var key: String = e[1]
+		var txt: String
+		if key == "lang_en": txt = "English"
+		elif key == "lang_ru": txt = "Русский"
+		else: txt = Lang.t(key, game.names())
+		node.text = txt
+	var a: Dictionary = game.names()
+	a["g"] = D.CHARS[game.sel[1]].g
+	if result_mode:
+		title_l.text = result_title
+		sub_l.text = result_text
+		go_b.text = Lang.t("again")
+	else:
+		title_l.text = Lang.t("title")
+		sub_l.text = Lang.t("subtitle", a)
+		go_b.text = Lang.t("fight")
+	var pct: int = game.brain.read_pct()
+	var fav: String = game.brain.favourite()
+	if pct >= 0:
+		var b = a.duplicate()
+		b["n"] = pct
+		b["a"] = Lang.t("a_" + fav) if fav != "" else "—"
+		mem_l.text = Lang.t("mem_pct", b)
+	elif fav != "":
+		mem_l.text = Lang.t("mem_some", a)
+	else:
+		mem_l.text = Lang.t("mem_none", a)
+	mem_l.text += "   ·   " + Lang.t("balance", {n=game.bunty})
+	if game.buy != "" and game.bunty < D.WP_PRICE[game.buy]:
+		game.buy = ""
+	if bal_l:
+		bal_l.text = Lang.t("balance", {n=game.bunty})
+	for e in shop_btns:
+		var b: Button = e[0]
+		var t: String = e[1]
+		if t == "":
+			b.text = Lang.t("shop_none")
+		else:
+			b.text = game.iname({type=t}) + " · " + Lang.bunty(D.WP_PRICE[t])
+			b.disabled = game.bunty < D.WP_PRICE[t]
+		b.set_pressed_no_signal(game.buy == t)
+	var pl: Label = pause.find_child("PauseLine", true, false)
+	if pl: pl.text = Lang.t("pause_line", a)
+	var bp: Label = bossm.find_child("BossPick", true, false)
+	if bp: bp.text = Lang.t("boss_pick", a)
+	DisplayServer.window_set_title(Lang.t("title"))
+	for p in portraits: p.queue_redraw()
+
+func _fade_to(target: Control) -> void:
+	for c in [menu, sel, bossm, pause]:
+		if c != target: c.visible = false
+	if target:
+		target.visible = true
+		target.modulate.a = 0.0
+		create_tween().tween_property(target, "modulate:a", 1.0, .25)
+
+func show_menu() -> void:
+	result_mode = false
+	_refresh()
+	_fade_to(menu)
+
+func show_result(t: String, txt: String) -> void:
+	result_mode = true
+	result_title = t
+	result_text = txt
+	_refresh()
+	_fade_to(menu)
+
+func show_pause() -> void:
+	var a: Dictionary = game.names()
+	var pl: Label = pause.find_child("PauseLine", true, false)
+	pl.text = Lang.t("pause_line", a)
+	_fade_to(pause)
+
+func hide_all() -> void:
+	_fade_to(null)
+
+func _pick(side: int, id: int) -> void:
+	game.sel[side] = id
+	for b in rosters[side]:
+		b.button_pressed = false
+	var idx = D.roster(side).find(id)
+	rosters[side][idx].button_pressed = true
+	game.reset_fighters()
+	_refresh()
+
+func _on_go() -> void:
+	_refresh()
+	game.ph = "sel"
+	_fade_to(sel)
+
+func _on_fight() -> void:
+	game.ph = "intro"
+	result_mode = false
+	game.start_match()
+
+func tick() -> void:
+	var playing: bool = game.ph in ["intro", "fight", "end"] and game.loading == null
+	pause_btn.visible = playing and not game.paused
+	pad.visible = touch and playing and not game.paused
+	var rv: bool = game.ph == "revive" and game.pT > .3 and not game.paused
+	if rv and not rev_box.visible:
+		rev_yes.text = Lang.t("revive_yes", {b=Lang.bunty(D.REVIVE_PRICE)})
+		rev_no.text = Lang.t("revive_no")
+	rev_box.visible = rv
+	if pad.visible:
+		pad.queue_redraw()

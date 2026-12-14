@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+<title>$GODOT_PROJECT_NAME</title>
+<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; width: 100%; height: 100%; overflow: hidden; background: #12081a; touch-action: none; }
+#canvas:focus { outline: none; }
+#status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; color: #ffb25c; font: 600 20px system-ui, sans-serif; background: radial-gradient(circle at 60% 40%, #3a1740, #12081a); }
+#bar { width: 240px; height: 6px; background: #3a1d45; margin-top: 14px; border-radius: 3px; overflow: hidden; }
+#fill { height: 100%; width: 0; background: #ff7b22; transition: width .2s; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Your browser does not support the canvas tag.</canvas>
+<div id="status"><div>Dust and Steel</div><div id="bar"><div id="fill"></div></div></div>
+<!-- Poki SDK v2. If it is blocked (ad blocker) the game still starts; scripts/poki.gd then does nothing. -->
+<script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const engine = new Engine(GODOT_CONFIG);
+// Poki requirement: arrow keys and space must not scroll the page.
+window.addEventListener('keydown', (e) => {
+	if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+}, { passive: false });
+function start() {
+	engine.startGame({
+		onProgress: (cur, total) => {
+			if (total > 0) document.getElementById('fill').style.width = (cur / total * 100) + '%';
+		},
+	}).then(() => {
+		document.getElementById('status').remove();
+	}).catch((err) => {
+		document.getElementById('status').textContent = String(err);
+	});
+}
+if (window.PokiSDK) {
+	PokiSDK.init().then(start).catch(start);
+} else {
+	start();
+}
+</script>
+</body>
+</html>
