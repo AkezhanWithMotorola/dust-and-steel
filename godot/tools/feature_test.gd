@@ -76,6 +76,28 @@ func _run() -> void:
 		vs[a.av] = true
 		a.atk = ""
 	print("punch variants seen: ", vs.keys())
+	# --- enemy haptics: soft nudge on the wind-up, one beat per combo strike on its impact frame
+	var H = root.get_node("Haptics")
+	_calm()
+	a.hp = a.hpmax; b.hp = b.hpmax
+	a.x = 400.0; b.x = 470.0; b.face = -1.0
+	game.set_st(a, "idle"); game.set_st(b, "idle"); a.atk = ""; b.atk = ""
+	await frames(30)
+	H.played.clear()
+	b.seq = []
+	game.start_atk(b, "p", 0)
+	print("enemy swing haptic: ", H.played.has("foe_swing"))
+	await until(func(): return b.atk == "", 90)
+	await frames(30)
+	H.played.clear()
+	b.seq = ["p", "p"]
+	game.set_st(a, "idle"); a.atk = ""
+	game.start_atk(b, "p", 2)
+	var f0 = Engine.get_process_frames()
+	await until(func(): return b.beat_done, 60)
+	var on_impact: bool = b.t >= b.A.a0 and not H.played.has("foe_swing")
+	print("enemy combo beat: ", H.played, " on impact=", on_impact, " frames=", Engine.get_process_frames() - f0)
+	await until(func(): return b.atk == "", 90)
 	# --- boss
 	game.boss_plan = {id=100}
 	game.boss_summon()

@@ -270,8 +270,11 @@ func start_atk(f, k: String, c := 0) -> void:
 	f.A = D.WP[f.wp.type] if k == "w" else D.ATK[k]
 	f.t = 0.0
 	f.hit_done = false
+	f.beat_done = false
 	f.buf = ""
 	f.combo = c
+	# the enemy opens an attack: a soft nudge (combo follow-ups get a beat on impact instead)
+	if f.i != 0 and c == 0: Haptics.play("foe_swing")
 	f.st = "atk"
 	if f.y >= 0 and k != "s":
 		f.vx *= .2
@@ -697,6 +700,10 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			if randf() < dt * 40: puff(f.x - f.face * 30, 3)
 		elif gr:
 			f.vx *= exp(-14 * dt)
+		# enemy combo: one pulse per strike, on the frame the blow lands, so the rhythm matches the screen
+		if f.i != 0 and f.combo >= 1 and not f.beat_done and f.t >= A.a0:
+			f.beat_done = true
+			Haptics.play("foe_beat_named" if f.cmb != "" else ("foe_beat2" if f.combo >= 2 else "foe_beat1"))
 		if not f.hit_done and f.t >= A.a0 and f.t <= A.a1:
 			do_hit(f, o)
 		if f.atk == "t" and not f.released and f.t >= A.a0:

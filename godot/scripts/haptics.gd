@@ -22,6 +22,11 @@ const PATTERNS := {
 	"grab": [[40, .5, 30], [60, .8, 0]],
 	"slip": [[45, .6, 30], [20, .3, 0]],
 	"egg": [[12, .45, 20], [8, .2, 0]],
+	# fighting: the enemy's own strikes, felt as they happen
+	"foe_swing": [[16, .16, 0]],                    # soft nudge as the enemy winds up
+	"foe_beat1": [[20, .42, 0]],                    # 2nd strike of an enemy combo, on the impact frame
+	"foe_beat2": [[26, .62, 16], [12, .3, 0]],      # 3rd strike
+	"foe_beat_named": [[34, .85, 18], [16, .4, 0]], # a named combo's finishing blow
 	# big moments
 	"ult": [[10, .2, 10], [12, .35, 10], [14, .5, 10], [18, .7, 10], [30, 1.0, 0]],
 	"finisher": [[35, .8, 110], [60, 1.0, 260], [35, .8, 110], [60, 1.0, 0]],
@@ -47,7 +52,7 @@ var _prio = 0
 var played: Array = []      # names, for tests
 
 const PRIO := {"ko": 3, "finisher": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
-	"hurt_heavy": 2, "boom": 2, "quake": 2, "combo": 1, "hurt": 1, "grab": 1, "parry": 1, "slip": 1, "revive": 2}
+	"hurt_heavy": 2, "boom": 2, "quake": 2, "combo": 1, "hurt": 1, "foe_beat1": 1, "foe_beat2": 1, "foe_beat_named": 1, "grab": 1, "parry": 1, "slip": 1, "revive": 2}
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS

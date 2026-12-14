@@ -23,6 +23,7 @@ var A: Dictionary = {}
 var combo = 0
 var buf = ""
 var hit_done = false
+var beat_done = false     # enemy combo strike already felt by the player (haptics)
 var stun = 0.0
 var flash = 0.0
 var anim = 0.0

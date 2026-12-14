@@ -144,6 +144,7 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 **Vibration** (`scripts/haptics.gd`, autoload `Haptics`). Each pattern is a sequence of pulses with its own strength and pauses, not one flat buzz:
 - Menu: tap, select, confirm.
 - Fighting: your hit, heavy hit, combo, lightning, taking a hit, a heavy hit, block, parry, grab.
+- Enemy strikes: a soft nudge as the enemy winds up an attack; during an enemy combo, one beat per strike on the exact frame the blow lands (stronger on the 3rd strike and on a named combo), so the rhythm matches the screen.
 - Big moments: ultra (rising), finisher (double heartbeat), KO (fading).
 - Sea: the swell, a big wave, a slip, overboard.
 - Results: round won or lost, match won (fanfare) or lost (slow fade).
