@@ -86,7 +86,9 @@ var released = false
 var flee_dir = 1.0
 var flee_done = false
 var flee_jump = false
-var step_t = 0.0
+var stride := 0.0
+var stride_x := 0.0
+var stride_weight := 0.0
 var pose_ovr = null      # pose forced by a finisher
 var finished = false     # knocked out by a finisher (no revive)
 var form = ""            # Hamilion: which boss it is copying ("" = itself)
@@ -116,6 +118,7 @@ func _init(side: int, char_id: int) -> void:
 	hp = hpmax
 	lag = hpmax
 	x = 660.0 if side == 1 else 300.0
+	stride_x = x
 	face = -1.0 if side == 1 else 1.0
 	anim = randf() * 9.0
 	pose = pose0()
@@ -180,6 +183,31 @@ func equip() -> void:
 	wp = it if it != null and D.WP.has(it.type) else null
 	gl = it if it != null and it.type == "gloves" else null
 	thr = it if it != null and D.THROW.has(it.type) else null
+
+# Two footfalls per cycle. Signed travel reverses a step instead of flipping
+# the sine wave when changing direction. Large offsets are teleports.
+func advance_stride(dt: float) -> bool:
+	var scale: float = ch.get("scale", 1.3) if boss else 1.0
+	var travel: float = (x - stride_x) * face / scale
+	stride_x = x
+	var walking: bool = st in ["walk", "leave", "win"] and y >= 0 and absf(travel) < 32
+	var weight := clampf(absf(travel) / maxf(1.0, 100.0 * dt), 0, 1) if walking else 0.0
+	stride_weight = lerpf(stride_weight, weight, 1.0 - exp(-24.0 * dt))
+	if not walking: return false
+	var old := stride
+	stride = fposmod(stride + travel / 120.0, 1.0)
+	return (old < .5) != (stride < .5) and stride_weight > .2
+
+# Equal 36 px thigh and shin. The stance foot travels opposite the hip,
+# while the other foot swings over the ground on a shallow arc.
+static func _leg_angles(phase: float, hip: float) -> Vector2:
+	var swing := phase > .5
+	var t := phase * 2.0 - (1.0 if swing else 0.0)
+	var dx := lerpf(-30, 30, smoothstep(0, 1, t)) if swing else 30.0 - 60.0 * t
+	var dy := hip - (sin(PI * t) * 14.0 if swing else 0.0)
+	var angle := atan2(dx, dy)
+	var bend := acos(clampf(Vector2(dx, dy).length() / 72.0, 0, 1))
+	return Vector2(angle + bend, angle - bend)
 
 func target(grab_crush: bool) -> Dictionary:
 	var s = sin(anim * 3.0) * .05
@@ -305,25 +333,20 @@ func target(grab_crush: bool) -> Dictionary:
 	if st == "ult":
 		return {lean=-.25 + sin(anim * 30.0) * .03, fUa=-.6, fFa=.5, bUa=-.8, bFa=.2, bTh=-.55, bSh=-1.0, fTh=.8, fSh=.1}
 	if air:
-		# three jump phases: take-off stretch, tuck at the apex, legs reaching for the ground
-		if vy < -260:
-			b.merge({bTh=-.05, bSh=-.15, fTh=.3, fSh=.1, lean=.02}, true)
-			b.fUa += .5; b.bUa += .6
-		elif vy < 260:
-			b.merge({bTh=.65, bSh=-.55, fTh=1.25, fSh=.15, lean=.18}, true)
-		else:
-			b.merge({bTh=.15, bSh=-.1, fTh=.55, fSh=.35, lean=.08}, true)
-			b.fUa -= .2; b.bUa -= .3
-	elif st == "walk" or ((st == "leave" or st == "win") and absf(vx) > 1):
-		var dirk = 1.0 if vx * face >= 0 else -1.0
-		var p = anim * (15.0 if boots > 0 or (st == "leave" and leave_v == 1) else 11.0) * dirk
-		b.bTh = -.1 + sin(p) * .45
-		b.fTh = .15 - sin(p) * .45
-		b.bSh = b.bTh - .25 - max(0.0, cos(p)) * .35
-		b.fSh = b.fTh - .25 - max(0.0, -cos(p)) * .35
-		b.fUa += -sin(p) * .22
-		b.bUa += sin(p) * .22
-		b.lean += .07 * dirk + absf(sin(p * 2.0)) * .03
+		var tuck := smoothstep(-490.0, -40.0, vy)
+		var extend := smoothstep(40.0, 480.0, vy)
+		b = mix(b, {bTh=-.05, bSh=-.15, fTh=.3, fSh=.1, lean=.02, fUa=1.35, bUa=1.15}, 1.0)
+		b = mix(b, {bTh=.65, bSh=-.55, fTh=1.25, fSh=.15, lean=.18, fUa=.9, bUa=.6}, tuck)
+		b = mix(b, {bTh=.15, bSh=-.1, fTh=.55, fSh=.35, lean=.08, fUa=.65, bUa=.25}, extend)
+	elif st in ["walk", "leave", "win", "idle"] and stride_weight > .01:
+		var hip := 62.5 - 2.6 * cos(stride * TAU * 2)
+		var front := _leg_angles(stride, hip)
+		var back := _leg_angles(fposmod(stride + .5, 1.0), hip)
+		var swing := cos(TAU * stride) * .25
+		var lean := clampf(vx * face / 240.0, -1.0, 1.5) * .12
+		b = mix(b, {fTh=front.x, fSh=front.y, bTh=back.x, bSh=back.y,
+			fUa=b.fUa - swing, bUa=b.bUa + swing, fFa=b.fFa - swing * .45,
+			bFa=b.bFa + swing * .45, lean=b.lean + lean}, stride_weight)
 	if st == "leave":
 		match leave_v:
 			0:   # waving goodbye over the shoulder
@@ -346,8 +369,8 @@ func target(grab_crush: bool) -> Dictionary:
 					var rp = anim * 15.0
 					b.merge({lean=.5, fUa=.9 + sin(rp) * .8, fFa=2.4, bUa=.6 - sin(rp) * .8, bFa=2.3}, true)
 		return b
-	if land_t > 0 and atk == "" and st != "walk":
-		b = mix(b, {lean=.32, bTh=.6, bSh=-.6, fTh=1.0, fSh=-.3, fUa=.6, fFa=1.8, bUa=.3, bFa=2.0}, land_t / .16)
+	if land_t > 0 and atk == "" and not air:
+		b = mix(b, {lean=.32, bTh=.6, bSh=-.6, fTh=1.0, fSh=-.3, fUa=.6, fFa=1.8, bUa=.3, bFa=2.0}, smoothstep(0, .16, land_t) * (.55 if st == "walk" else 1.0))
 	if wp != null and atk == "":
 		b.fUa = .7 + s
 		b.fFa = 2.0 + s

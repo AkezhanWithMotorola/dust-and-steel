@@ -1077,10 +1077,13 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		else:
 			var mv: float = (1.0 if I.get("r", false) else 0.0) - (1.0 if I.get("l", false) else 0.0)
 			if gr:
-				f.vx = mv * (240.0 if mv == f.face else 190.0) * spd
-				var ns = "walk" if mv != 0 else "idle"
+				var target_v: float = mv * (240.0 if mv == f.face else 190.0) * spd
+				var braking: bool = mv == 0 or f.vx * target_v < 0
+				f.vx = move_toward(f.vx, target_v, (5800.0 if braking else 3900.0) * dt * spd)
+				var ns = "walk" if mv != 0 or absf(f.vx) > 10 else "idle"
 				if f.st != ns: set_st(f, ns)
 				if I.get("up", false):
+					f.vx = target_v # directional jump even when tapped from rest
 					f.vy = -660 * (1.12 if f.boots > 0 else 1.0) * f.ch.jmp
 			if I.get("sp", false) and f.en >= 100:
 				f.en = 0.0
@@ -1103,11 +1106,6 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			sfx("thud", f)
 			sfx("roar", f)
 		f.y = 0.0; f.vy = 0.0
-	if f.st == "walk" and f.y >= 0:
-		f.step_t -= dt * f.ch.spd
-		if f.step_t <= 0:
-			f.step_t = .3
-			sfx("step_boss" if f.boss else "step", f, -4.0)
 	f.x += f.vx * dt
 	if (f.st == "hurt" or f.st == "ko") and not (f.throw_t > 0):
 		f.vx *= exp(-(1.0 if f.y < 0 else 7.0) * dt)
@@ -1117,13 +1115,19 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		else:
 			f.x = clampf(f.x, 50, 910)
 	_hazard_check(f, o)
-	if f.st == "ko" and f.koA > .2:
-		f.x = max(f.x, 215.0) if f.face * f.ko_dir() > 0 else min(f.x, 745.0)
+	if f.st == "ko":
+		# Make room progressively as the body tips over. A fixed bound used
+		# to snap the feet 165 pixels away from the wall in a single frame.
+		var inset := 50.0 + 165.0 * sin(clampf(f.koA, 0, PI / 2))
+		f.x = maxf(f.x, inset) if f.face * f.ko_dir() > 0 else minf(f.x, W - inset)
+	if f.advance_stride(dt) and f.st == "walk":
+		sfx("step_boss" if f.boss else "step", f, -4.0)
 	var tg: Dictionary = f.target(grab != null and grab.ph == "crush")
-	var k: float = min(1.0, dt * (40.0 if f.atk != "" else (14.0 if f.st == "ko" else 22.0)))
+	var rate_pose := 65.0 if f.atk != "" else (16.0 if f.st == "ko" else 31.0)
+	var k := 1.0 - exp(-dt * rate_pose)
 	for key in D.POSE_KEYS:
 		f.pose[key] += (tg[key] - f.pose[key]) * k
-	f.lag += (f.hp - f.lag) * min(1.0, dt * (3.0 if (f.lag > f.hp + .5 and f.t > .3) else .6))
+	f.lag = lerpf(f.lag, maxf(0.0, f.hp), 1.0 - exp(-dt * (4.5 if f.flash <= 0 else .6)))
 	var moving: bool = f.atk != "" or (f.st == "ko" and not f.ko_land) or (f.boots > 0 and f.st == "walk") or f.st == "flee" or f.st == "float" or f.st == "leap" or f.st == "rise" or (f.boss and f.st == "walk")
 	if moving:
 		f.trail.append({x=f.x, y=f.y, face=f.face, koA=f.koA, pose=f.pose.duplicate()})

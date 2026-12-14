@@ -632,6 +632,7 @@ static func _spar_step(g, pn: Pen, a: float) -> void:
 		f.x = clampf(f.x + f.vx * dt, -250.0, 250.0)
 		f.y = min(0.0, f.y + f.vy * dt)
 		if f.y >= 0: f.vy = 0.0
+		f.advance_stride(dt)
 		var tg: Dictionary = f.target(false)
 		var k = min(1.0, dt * 18.0)
 		for key in D.POSE_KEYS:
