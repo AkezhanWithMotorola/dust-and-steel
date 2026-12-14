@@ -9,6 +9,12 @@ Godot 4.3+ port of the HTML fighting game (`../index.html`). One project builds 
 | **Android** | APK, landscape, immersive | `build/android/dust-and-steel.apk` |
 | **macOS / Windows / Linux** | Regular desktop version | `build/…` |
 
+## Duels and movement
+
+The bot estimates where a moving fighter will be at contact. It can step in against a sustained guard, punish a missed strike and retreat when there is room. Reaction time varies with difficulty. The bot gets one chance to react to a visible incoming attack.
+
+Footsteps follow the distance travelled. A change of direction reverses the stride, and the knees absorb landings. Pausing a solo fight freezes the camera, including any impact shake. The menu layout and controls stay the same.
+
 ## Build
 1. Install Godot 4.3+ and its export templates (Editor → Manage Export Templates).
 2. For Android: Java 17 + Android SDK, set in Editor Settings → Export → Android. Godot creates a debug keystore; for Google Play set a release keystore in the Android preset.
@@ -34,6 +40,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/fighter.gd` | fighter state + target pose |
 | `scripts/draw.gd` | procedural fighters, weapons, items |
 | `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
+| `scripts/landscapes.gd` | parallax, windmills, waterfalls and props for Steppe and Grotto |
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot |
 | `scripts/lang.gd` | EN/RU strings |
@@ -83,7 +90,7 @@ or a revive when knocked out: fixed price 50, a 6-second countdown, at most 2 re
 Revive = pillar of light, the fighter stands up with half HP and a short shield.
 
 ## Boss bout is a bonus
-Beating (or losing to) Inferno never counts as a round: the interrupted round with the chosen opponent is replayed.
+A surprise boss leaves the round score unchanged. The original fighters return at neutral spacing with their previous health, energy, ultra meters, inventory and remaining time. A timeout compares the fraction of health remaining. A draw gives neither side a point.
 
 ## Real loading
 The loading screen synthesises every sound and draws every sprite once; the bar shows real progress.
@@ -103,10 +110,11 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 2. Each release: raise `version/code` in `export_presets.cfg`, commit, then push a tag: `git tag v1.5.2 && git push origin v1.5.2`. The version name is taken from the tag. You can also start it by hand from the Actions tab ("Run workflow").
 
 ## Arenas, arena objects and bosses
-- **Arenas:** Canyon, Snow Pass, Bamboo Temple and Storm Port, each with its own light. Pick one on the select screen or leave it on Random.
+- Pick Canyon, Snow Pass, Bamboo Temple, Storm Port, Sunny Beach, Steppe or Grotto. All seven are available in LAN voting. Random avoids repeating the previous random pick during a session.
+- In **Steppe**, hay bales break on impact and return after a delay. In **Grotto**, a collision with the crystals briefly slows the fighter.
 - **Arena objects:**
   - Hazards: cactus, snowman, lantern and crates. A fighter knocked into one takes damage. A grab throws the enemy at the nearest hazard. Snowmen, lanterns and crates break and come back later.
-  - Things to pick up: rock, snowball, pot and barrel. Press Q next to one to pick it up, then Punch to throw it. The bot does this too.
+  - Things to pick up: rock, snowball, pot, coconut and barrel. Press Q next to one to pick it up, then Punch to throw it. The bot does this too.
 - **Bosses:** open them from the **Bosses** button, or meet one at random in the middle of a match.
 
 | Boss | Arena | Mechanics | Defeat |
@@ -249,3 +257,15 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Coconut hit**: the coconut cracks into two shell halves, white milk covers the head and runs down, then fades over a few seconds; the victim recoils with a whiplash (hips forward, head back).
 - **Ship loading screen**: the sea is a shader (`shaders/sea_load.gdshader`) that moves with the curtain, with a night sky, stars, moon, moon path and foam, so no strip of sea stays over the beach or the deck. The ship sways, leaves a wake, sprays at the bow and has a stern lantern.
 - **Arena objects and dropped items** are drawn in their own layer through the fighters' light shader: they get the map's ambient, shade, rim light and fire glow, plus a slow sheen. The fighters' ground shadows are drawn above that layer.
+
+## Checking duel flow
+
+Use a test profile. The game stores settings and match history as it plays.
+From the Godot project folder, run the following checks with a fixed simulation rate.
+
+~~~sh
+godot --headless --fixed-fps 60 --path . -s tools/flow_test.gd
+godot --headless --fixed-fps 60 --path . -s tools/arena_test.gd
+~~~
+
+The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
