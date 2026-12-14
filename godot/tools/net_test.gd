@@ -5,17 +5,21 @@ extends SceneTree
 ## Run in real time (no --fixed-fps): the two copies must wait for each other on the clock.
 ## Add "ip" to the guest to skip the broadcast and type 127.0.0.1 (tries port 83, then the fallback).
 ## Add "drop" to both to test the host leaving in the middle of a fight.
+## Optionally pass the same arena id (e.g. steppe) to both to check a specific map.
 ## The host opens port 83 (or the fallback), the guest finds the room by broadcast or connects to 127.0.0.1,
 ## both pick fighters and vote, then the guest walks at the host and punches; each side prints what it sees.
 
 var game
 var net
 var role := ""
+var arena := ""
 
 func _initialize() -> void:
 	role = "guest" if "guest" in OS.get_cmdline_user_args() else "host"
 	game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
+	for m in game.D.MAP_IDS:
+		if m in OS.get_cmdline_user_args(): arena = m
 	net = root.get_node("Net")
 	_run()
 
@@ -57,12 +61,11 @@ func _host() -> void:
 	if not await until(func(): return net.stage == "vote", 900):
 		return fail("guest never picked")
 	say("picks " + str(net.picks))
-	net.vote("snow")
+	net.vote(arena if arena != "" else "snow")
 	if not await until(func(): return game.mp_playing and game.ph == "fight", 1800):
 		return fail("match did not start, ph=" + game.ph)
 	say("fight on map %s, sel %s" % [game.map, game.sel])
-	await until(func(): return game.F[1].x < 600, 900)
-	say("guest walking: timer %.2f clk %.2f" % [game.timer, game.clk])
+	if arena != "" and game.map != arena: return fail("wrong arena on host")
 	if "drop" in OS.get_cmdline_user_args():
 		await frames(60)
 		game.quit_to_menu()
@@ -71,6 +74,10 @@ func _host() -> void:
 		say("NET TEST HOST OK")
 		quit(0)
 		return
+	# The disconnect scenario has no guest input. Only wait for walking in a full match.
+	if not await until(func(): return game.F[1].x < 600, 900):
+		return fail("guest never started walking")
+	say("guest walking: timer %.2f clk %.2f" % [game.timer, game.clk])
 	var x1 = game.F[1].x
 	var hp0 = game.F[0].hp
 	# player 2 walks up and punches; then player 1 steps back
@@ -122,10 +129,11 @@ func _guest() -> void:
 	net.pick(7)
 	if not await until(func(): return net.stage == "vote", 900):
 		return fail("no vote stage")
-	net.vote("bamboo")
+	net.vote(arena if arena != "" else "bamboo")
 	if not await until(func(): return game.mp_playing, 900):
 		return fail("no start")
 	say("arena XML parsed: map=%s sel=%s props=%d" % [game.match_map, game.sel, game.props.size()])
+	if arena != "" and game.match_map != arena: return fail("wrong arena on guest")
 	if not await until(func(): return game.ph == "fight", 1800):
 		return fail("no fight, ph=" + game.ph)
 	if "drop" in OS.get_cmdline_user_args():
