@@ -88,6 +88,7 @@ var parts: Array = []
 var pops: Array = []
 var calls: Array = []
 var shake = 0.0
+var shake_offset := Vector2.ZERO
 var hitstop = 0.0
 var slow = 0.0
 var white = 0.0
@@ -1812,6 +1813,9 @@ func _hold_min(L: Dictionary) -> float:
 		return 4.7
 	return 1.2
 
+func ready_time() -> float:
+	return .85 if round_n > 1 and not boss_fight else 1.2
+
 func step(dt: float) -> void:
 	if loading != null:
 		var L: Dictionary = loading
@@ -1947,10 +1951,9 @@ func step(dt: float) -> void:
 			else:
 				var place = Lang.t(day.name) if map == "canyon" else Lang.t("map_" + map)
 				say("round", {n=round_n, tod=place})
-		var ready_time := .85 if round_n > 1 and not boss_fight else 1.2
-		if pT > ready_time and msg_kind != "go":
+		if pT > ready_time() and msg_kind != "go":
 			say("go", {}, "go")
-		if pT > ready_time + .55:
+		if pT > ready_time() + .55:
 			ph = "fight"; msg = ""
 	elif fight:
 		if cut == null and grab == null and fin == null:
@@ -2070,10 +2073,10 @@ func step(dt: float) -> void:
 	shock = shock.filter(func(q): return q.t < .6)
 
 func _process(delta: float) -> void:
-	now += delta
 	var dt: float = min(.033, delta)
 	var rdt = dt
 	if not paused:
+		now += delta
 		if slow > 0:
 			slow -= dt; dt *= .3
 		if mp_playing and Net.is_client(): guest_step(rdt)
@@ -2089,22 +2092,22 @@ func _process(delta: float) -> void:
 		if cut != null: zt = 1.45 if cut.stage == "combo" else 1.18
 		elif grab != null: zt = 1.5
 		elif fin != null: zt = 1.4
-		zoom += (zt - zoom) * min(1.0, rdt * 6)
-		lb += ((50.0 if c != null else 0.0) - lb) * min(1.0, rdt * 8)
+		zoom += (zt - zoom) * (1.0 - exp(-rdt * 6))
+		lb += ((50.0 if c != null else 0.0) - lb) * (1.0 - exp(-rdt * 8))
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
-		cine += ((1.0 if in_cine else 0.0) - cine) * min(1.0, rdt * 7)
-		obj_a += ((0.0 if c != null else 1.0) - obj_a) * min(1.0, rdt * 5)
+		cine += ((1.0 if in_cine else 0.0) - cine) * (1.0 - exp(-rdt * 7))
+		obj_a += ((0.0 if c != null else 1.0) - obj_a) * (1.0 - exp(-rdt * 5))
 		var hide_pad: bool = grab != null or fin != null or ph in ["boss_in", "voyage"]
-		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * min(1.0, rdt * 7)
-		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * min(1.0, rdt * 7)
+		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * (1.0 - exp(-rdt * 7))
+		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * (1.0 - exp(-rdt * 7))
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else (F[0].x + F[1].x) / 2)
 		var hw = W / (2 * zoom)
 		var hh = H / (2 * zoom)
 		var vg: bool = ph == "voyage"
 		if vg: mx = Sea.PLANK_X - 60
-		zx += (clampf(mx if (c != null or vg) else W / 2, hw, W - hw) - zx) * min(1.0, rdt * (2.5 if vg else 8.0))
-		zy += (clampf(GY - 120 if c != null else (H / 2 - 30 if vg else H / 2), hh, H - hh) - zy) * min(1.0, rdt * (2.5 if vg else 8.0))
-		cam_x += (clampf((F[0].x + F[1].x) / 2, 0, W) - cam_x) * min(1.0, rdt * 3)
+		zx += (clampf(mx if (c != null or vg) else W / 2, hw, W - hw) - zx) * (1.0 - exp(-rdt * (2.5 if vg else 8.0)))
+		zy += (clampf(GY - 120 if c != null else (H / 2 - 30 if vg else H / 2), hh, H - hh) - zy) * (1.0 - exp(-rdt * (2.5 if vg else 8.0)))
+		cam_x += (clampf((F[0].x + F[1].x) / 2, 0, W) - cam_x) * (1.0 - exp(-rdt * 3))
 	_upd_day()
 	_apply_camera()
 	_apply_light()
@@ -2116,7 +2119,7 @@ func _process(delta: float) -> void:
 	fx.queue_redraw()
 	overlay.queue_redraw()
 	if loading == null or not loading.get("ship", false): load_sea.visible = false
-	hud.modulate.a = 1.0 - cine
+	hud.modulate.a = (1.0 - cine) * (smoothstep(0, .2, pT) if ph == "intro" else 1.0)
 	hud.queue_redraw()
 	if ui: ui.tick()
 
@@ -2130,10 +2133,9 @@ func _apply_camera() -> void:
 		var piv = Vector2(W / 2, GY)
 		cam = Transform2D(sea.tilt, piv + Vector2(0, sea.heave)) * Transform2D(0, -piv) * cam
 	world.transform = cam
-	var sh = Vector2.ZERO
-	if shake > .3:
-		sh = Vector2((randf() - .5) * shake, (randf() - .5) * shake)
-	var cam_s = Transform2D(0, sh) * cam
+	if not paused:
+		shake_offset = Vector2((randf() - .5) * shake, (randf() - .5) * shake) if shake > .3 else Vector2.ZERO
+	var cam_s = Transform2D(0, shake_offset) * cam
 	fx.transform = cam_s
 	# fighter layer: rendered at the real screen resolution for crisp edges
 	var sc: float = clampf(get_viewport().get_final_transform().get_scale().x, 1.0, 2.0)

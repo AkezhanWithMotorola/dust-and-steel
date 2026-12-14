@@ -10,6 +10,8 @@ const Render := preload("res://scripts/render.gd")
 var game
 var touch = false
 var root: Control
+var backdrop: ColorRect
+var screen_fade: Tween
 var menu: Control
 var sel: Control
 var bossm: Control
@@ -53,6 +55,13 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _theme()
 	add_child(root)
+	# Share the dimming layer so switching cards never flashes the arena.
+	backdrop = ColorRect.new()
+	backdrop.color = Color(.07, .03, .1, .8)
+	backdrop.modulate.a = 0.0
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(backdrop)
 	_build_menu()
 	_build_select()
 	_build_bosses()
@@ -103,8 +112,8 @@ func _theme() -> Theme:
 	return th
 
 func _overlay() -> Control:
-	var o = ColorRect.new()
-	o.color = Color(.07, .03, .1, .8)
+	var o = Control.new()
+	o.visible = false
 	o.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(o)
 	return o
@@ -439,7 +448,7 @@ func _draw_portrait(c: Control, side: int, id: int) -> void:
 	f.anim = 1.1
 	f.wp = null
 	f.gl = null
-	var k = .44
+	var k = .35 if f.ch.key == "mantis" else .37
 	var pn = Pen.new(c)
 	pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(56, 72 - D.GY * k)))
 	Art.fighter(pn, f, false)
@@ -587,12 +596,15 @@ func _refresh() -> void:
 	for p in portraits: p.queue_redraw()
 
 func _fade_to(target: Control) -> void:
+	if target != null and target.visible: return
+	if screen_fade != null and screen_fade.is_valid(): screen_fade.kill()
 	for c in [menu, sel, bossm, pause, mp]:
-		if c != target: c.visible = false
+		c.visible = c == target
+	screen_fade = create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	screen_fade.tween_property(backdrop, "modulate:a", 1.0 if target else 0.0, .15)
 	if target:
-		target.visible = true
 		target.modulate.a = 0.0
-		create_tween().tween_property(target, "modulate:a", 1.0, .25)
+		screen_fade.tween_property(target, "modulate:a", 1.0, .19)
 
 func show_menu() -> void:
 	result_mode = false
@@ -638,17 +650,20 @@ func tick() -> void:
 	var playing: bool = game.ph in ["intro", "fight", "end"] and game.loading == null
 	# a cutscene fades the buttons out (and back in) instead of snapping them off
 	var cine_ph: bool = game.ph in ["boss_in", "voyage"] and game.loading == null
-	var show_a: float = 1.0 - game.cine
-	pause_btn.visible = (playing or cine_ph) and not game.paused and show_a > .02
+	var uncovered: bool = not game.paused and not pause.visible
+	var intro: float = smoothstep(0, .2, game.pT) if game.ph == "intro" else 1.0
+	var show_a: float = (1.0 - game.cine) * intro
+	pause_btn.visible = (playing or cine_ph) and uncovered and show_a > .02
 	pause_btn.modulate.a = show_a
 	# the pad stays up during an ultra: the parry and the breaker need its buttons
-	pad.visible = touch and (playing or cine_ph) and not game.paused and game.pad_a > .02
-	pad.modulate.a = game.pad_a
+	pad.visible = touch and (playing or cine_ph) and uncovered and game.pad_a > .02
+	pad.modulate.a = game.pad_a * intro
 	var rv: bool = game.ph == "revive" and game.pT > .3 and not game.paused
 	if rv and not rev_box.visible:
 		rev_yes.text = Lang.t("revive_yes", {b=Lang.bunty(D.REVIVE_PRICE)})
 		rev_no.text = Lang.t("revive_no")
 	rev_box.visible = rv
+	if rv: rev_box.modulate.a = smoothstep(.3, .46, game.pT)
 	if pad.visible:
 		pad.queue_redraw()
 
@@ -680,8 +695,11 @@ func _row(parent: Control, sep := 10) -> HBoxContainer:
 
 func _txt(parent: Control, txt: String, size := 14, col := Color("#f3d9c4")) -> Label:
 	var l = _label(parent, "", size, col)
-	l.text = txt
+	# A freshly rebuilt hidden label has zero width. Measure at its final width
+	# before wrapping, or the center container can grow to thousands of pixels.
 	l.custom_minimum_size = Vector2(780, 0)
+	l.size.x = 780
+	l.text = txt
 	return l
 
 func _btn(parent: Control, key: String, cb: Callable, big := false) -> Button:
@@ -697,6 +715,7 @@ func _mp_rebuild() -> void:
 		mp_box.remove_child(c)
 		c.queue_free()
 	var t = _title(mp_box, "")
+	t.autowrap_mode = TextServer.AUTOWRAP_OFF
 	t.text = Lang.t("mp_title")
 	if Net.connected:
 		_mp_lobby()
