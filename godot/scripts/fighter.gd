@@ -98,6 +98,9 @@ var overboard = false    # ship: fell into the sea
 var cpress = 0            # hits taken while pinned against a wall (corner finisher)
 var cpress_t = -9.0
 var alt = false          # mirror match: player 2's second costume (other colours, a headband)
+var grab_k := 0.0           # grab: -1..1, the free fist winding up (<0) and punching (>0)
+var thr_pop := 0.0
+var milk_t := 0.0           # coconut milk running down the head          # a tucked-away throwable popping back into the hand
 var grab_up := 0.0          # 0..1: how far up a grabber has to reach for a bigger victim
 
 func _init(side: int, char_id: int) -> void:
@@ -264,6 +267,12 @@ func target(grab_crush: bool) -> Dictionary:
 		var r = anim * 24.0
 		return {lean=.55, fUa=-1.2 + sin(r) * 1.1, fFa=-.4, bUa=1.4 - sin(r) * 1.1, bFa=2.2, bTh=sin(r) * .95, bSh=sin(r) * .95 - .6 - max(0.0, cos(r)) * .6, fTh=-sin(r) * .95, fSh=-sin(r) * .95 - .6 - max(0.0, -cos(r)) * .6}
 	if st == "hurt":
+		if hurt_v == "coco":
+			# whiplash from a coconut: the head snaps back, the hips are thrown forward, arms flung out
+			var k: float = clampf(t / .12, 0, 1)
+			var rec: float = clampf((t - .35) / .4, 0, 1)
+			var hk: float = k * (1.0 - rec * .6)
+			return {lean=-.85 * hk, fUa=-1.3 * hk + .4, fFa=-.7 * hk + .6, bUa=-1.6 * hk + .2, bFa=-1.1 * hk + .4, bTh=.35 * hk - .1, bSh=-.55 - .2 * hk, fTh=.75 * hk + .2, fSh=-.1 - .3 * hk}
 		if hurt_v == "low":
 			return {lean=.55, fUa=.4, fFa=.9, bUa=.3, bFa=1.0, bTh=-.35, bSh=-.7, fTh=.65, fSh=.1}
 		return {lean=-.5, fUa=-.9, fFa=-.4, bUa=-1.1, bFa=-.7, bTh=-.4, bSh=-.45, fTh=.3, fSh=.25}
@@ -279,13 +288,18 @@ func target(grab_crush: bool) -> Dictionary:
 		# upright, front hand on the victim's collar (raised to reach a bigger one), back fist cocked
 		var gu: float = grab_up
 		var sq: float = sin(anim * 40.0) * .05 if grab_crush else 0.0
-		return {lean=.06 - gu * .08, fUa=1.78 + gu * .45 + sq, fFa=1.62 + gu * .5, bUa=-.35, bFa=1.9, bTh=-.3, bSh=-.55, fTh=.42, fSh=.08}
+		# the free fist: cocked back, drawn further back, then driven into the face
+		var gk: float = grab_k
+		var bua: float = -.35 + (gk * .5 if gk < 0 else gk * 2.0)
+		var bfa: float = 1.9 + (gk * .3 if gk < 0 else -gk * .35)
+		return {lean=.06 - gu * .08 + maxf(0.0, gk) * .12, fUa=1.78 + gu * .45 + sq, fFa=1.62 + gu * .5, bUa=bua, bFa=bfa, bTh=-.3, bSh=-.55, fTh=.42, fSh=.08}
 	if st == "grabbed":
 		# held by the collar: leans away, both hands clawing at the wrist; the legs dangle when lifted
 		var sh2 = sin(anim * 40.0) * .08 if grab_crush else 0.0
 		var lift: bool = y < -6
 		var lg = {bTh=.15 + sh2, bSh=-.15, fTh=.4 - sh2, fSh=.1} if lift else {bTh=-.25, bSh=-.45, fTh=.3, fSh=.1}
-		var r = {lean=-.18 + sh2, fUa=1.45 + sh2, fFa=2.5, bUa=1.2 - sh2, bFa=2.35}
+		var snap: float = maxf(0.0, grab_k) * .45   # the head snaps back under the punch
+		var r = {lean=-.18 + sh2 - snap, fUa=1.45 + sh2, fFa=2.5, bUa=1.2 - sh2, bFa=2.35}
 		r.merge(lg, true)
 		return r
 	if st == "ult":

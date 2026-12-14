@@ -242,3 +242,10 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 ## Spinning knockout, weapons at the belt (1.9.1)
 - **Spinning knockout** is a real turn now: the whole body does one cartwheel and then falls. Before, the fighter was flipped left-right every 0.09 s, which in the knockout slow-motion looked like endless mirroring. The fox's finisher whirl is a two-turn wheel of fire instead of the same flicker.
 - **Weapons** of a fighter that is grabbed, in a finisher or knocked out hang at the belt, so no stick or blade pokes out of the head any more.
+
+## Grab punch, falling coconuts, sea loading screen, lit objects (1.10.0)
+- **Grab**: the grabber steps in to the victim instead of jumping into place, winds up the free fist and punches; the victim's head snaps back on the hit. A held rock, snowball or other throwable is put away during the grab (no more snowball in the mouth) and pops back into the hand when it ends.
+- **Coconuts** no longer grow out of the sand: at the start of a round and after each respawn they shake in the palm crown, drop with a whoosh, bounce once and roll to their spot. A falling coconut can't be picked up.
+- **Coconut hit**: the coconut cracks into two shell halves, white milk covers the head and runs down, then fades over a few seconds; the victim recoils with a whiplash (hips forward, head back).
+- **Ship loading screen**: the sea is a shader (`shaders/sea_load.gdshader`) that moves with the curtain, with a night sky, stars, moon, moon path and foam, so no strip of sea stays over the beach or the deck. The ship sways, leaves a wake, sprays at the bow and has a stern lantern.
+- **Arena objects and dropped items** are drawn in their own layer through the fighters' light shader: they get the map's ambient, shade, rim light and fire glow, plus a slow sheen. The fighters' ground shadows are drawn above that layer.

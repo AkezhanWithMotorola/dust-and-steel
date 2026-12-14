@@ -17,6 +17,7 @@ static func pose_mix(a: Dictionary, b: Dictionary, k: float) -> Dictionary:
 
 ## Draws the weapon held at `pos`, pointing along `ang`.
 const STOW_ST := ["grab", "grabbed", "fin", "fin_d", "ko", "rise"]
+const THR_POP := .3
 
 static func weapon(pn: Pen, type: String, pos: Vector2, ang: float) -> void:
 	pn.push(Transform2D(ang, pos))
@@ -70,28 +71,35 @@ static func item(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 			pn.rect(ox - 8, 7, 16, 7, Color.WHITE)
 	pn.pop()
 
-static func drop(pn: Pen, d: Dictionary, now: float) -> void:
+## part: 0 = the markers (glow, arrow, fall streak), 1 = the item itself (lit layer), -1 = both.
+static func drop(pn: Pen, d: Dictionary, now: float, part := -1) -> void:
 	if d.landed and d.life < 3.0 and int(now / 0.12) % 2 == 1:
 		return
 	var rb: float = d.get("rb", 0.0)
 	if rb > 0:
 		pn.tint = Color.from_hsv(fmod(now * .6 + d.x * .004, 1.0), .75, 1.0, min(1.0, rb) * .7)
-	_drop(pn, d, now)
+	_drop(pn, d, now, part)
 	pn.tint = Color(0, 0, 0, 0)
 
-static func _drop(pn: Pen, d: Dictionary, now: float) -> void:
+static func _drop(pn: Pen, d: Dictionary, now: float, part := -1) -> void:
 	var is_w: bool = D.WP.has(d.type)
+	if part != 1:
+		_drop_marks(pn, d, now, is_w)
+	if part == 0:
+		return
+	if is_w:
+		var L: float = D.WP[d.type].len
+		weapon(pn, d.type, Vector2(d.x - cos(d.rot) * L / 2, d.y - sin(d.rot) * L / 2), d.rot)
+	else:
+		item(pn, d.type, Vector2(d.x, d.y - 12), 0.0 if d.landed else d.rot)
+
+static func _drop_marks(pn: Pen, d: Dictionary, now: float, is_w: bool) -> void:
 	if d.landed:
 		pn.ellipse(Vector2(d.x, D.GY + 2), 46, 10, Color("#ffcf6b33") if is_w else Color("#ff5a7a33"))
 		var by: float = D.GY - 48 + sin(now * 5.0) * 5.0
 		pn.tri(Vector2(d.x - 8, by - 8), Vector2(d.x + 8, by - 8), Vector2(d.x, by + 2), Color("#ffcf6b") if is_w else Color("#ff8fa3"))
 	else:
 		pn.line(Vector2(d.x, d.y - 40), Vector2(d.x, d.y - 90), Color(1, 1, 1, .33), 2, false)
-	if is_w:
-		var L: float = D.WP[d.type].len
-		weapon(pn, d.type, Vector2(d.x - cos(d.rot) * L / 2, d.y - sin(d.rot) * L / 2), d.rot)
-	else:
-		item(pn, d.type, Vector2(d.x, d.y - 12), 0.0 if d.landed else d.rot)
 
 ## Ground shadow and aura (drawn under the lit fighter layer, not affected by the light shader).
 static func under(pn: Pen, f) -> void:
@@ -311,8 +319,18 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 			toy_blaster(pn, hand, fc, f.t)
 		elif f.st == "wind" and f.t < .8:
 			teeth_box(pn, hand + Vector2(fc * 18, 4), fc, f.t * 3.0, f.t * 22.0, .8)
-	if f.thr != null and not ghost and not (f.atk == "t" and f.released):
-		throwable(pn, f.thr.type, hand + Vector2(fc * 4, -4), f.anim * (8.0 if f.thr.type == "shuriken" else 0.0) + (0.0 if fc > 0 else PI))
+	# a held snowball / rock / coconut is tucked away for grabs, finishers and knockouts (no more snowball in the
+	# mouth) and pops back into the hand afterwards
+	if f.thr != null and not ghost and not (f.atk == "t" and f.released) and not (f.st in STOW_ST):
+		var hp2: Vector2 = hand + Vector2(fc * 4, -4)
+		var ps: float = 1.0 - clampf(f.thr_pop / THR_POP, 0, 1)
+		if ps < 1.0:
+			ps = ps * ps * (3.0 - 2.0 * ps) * (1.0 + .25 * sin(ps * PI))   # a little overshoot
+			pn.push(Transform2D(0, hp2) * Transform2D(0, Vector2(ps, ps), 0, Vector2.ZERO) * Transform2D(0, -hp2))
+		throwable(pn, f.thr.type, hp2, f.anim * (8.0 if f.thr.type == "shuriken" else 0.0) + (0.0 if fc > 0 else PI))
+		if ps < 1.0:
+			pn.pop()
+			pn.ring(hp2, 10 + 14 * (1.0 - ps), Color(1, 1, 1, .6 * (1.0 - ps)), 2)
 	if not ghost:
 		f.hand_pos = pn.M * hand
 		f.head_pos = pn.M * head

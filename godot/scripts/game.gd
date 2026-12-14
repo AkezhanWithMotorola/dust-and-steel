@@ -28,6 +28,12 @@ var world: Node2D
 var bg: Node2D
 var sub: SubViewport
 var fworld: Node2D
+var psub: SubViewport      # lit layer for arena objects and drops
+var pworld: Node2D
+var psprite: Sprite2D
+var prop_mat: ShaderMaterial
+var under_n: Node2D        # fighters' ground shadows, above the objects layer
+var load_sea: ColorRect   # ship loading screen: shader sea and sky
 var fsprite: Sprite2D
 var fx: Node2D
 var blur_rect: ColorRect
@@ -193,6 +199,30 @@ func _build_layers() -> void:
 	bg = Node2D.new()
 	world.add_child(bg)
 	bg.draw.connect(_draw_bg)
+	# arena objects and dropped items: their own lit layer under the fighters (same light shader)
+	psub = SubViewport.new()
+	psub.transparent_bg = true
+	psub.disable_3d = true
+	psub.size = Vector2i(960, 540)
+	psub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(psub)
+	pworld = Node2D.new()
+	psub.add_child(pworld)
+	pworld.draw.connect(func(): Render.lit_props(self, Pen.new(pworld)))
+	psprite = Sprite2D.new()
+	psprite.centered = false
+	psprite.texture = psub.get_texture()
+	psprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	prop_mat = ShaderMaterial.new()
+	prop_mat.shader = load("res://shaders/fighter_light.gdshader")
+	psprite.material = prop_mat
+	add_child(psprite)
+	# fighters' ground shadows go on top of the objects' layer
+	under_n = Node2D.new()
+	add_child(under_n)
+	under_n.draw.connect(func():
+		var upn = Pen.new(under_n)
+		for f in F: Art.under(upn, f))
 	sub = SubViewport.new()
 	sub.transparent_bg = true
 	sub.disable_3d = true
@@ -229,6 +259,15 @@ func _build_layers() -> void:
 	hud.show_behind_parent = true
 	overlay.add_child(hud)
 	hud.draw.connect(func(): Render.hud_bars(self, Pen.new(hud)))
+	# ship loading screen: the night sea and sky come from a shader, behind the ship and the text
+	load_sea = ColorRect.new()
+	load_sea.show_behind_parent = true
+	load_sea.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lm := ShaderMaterial.new()
+	lm.shader = load("res://shaders/sea_load.gdshader")
+	load_sea.material = lm
+	load_sea.visible = false
+	overlay.add_child(load_sea)
 
 # ======================= helpers =======================
 func sfx(k: String, src = null, db := 0.0) -> void:
@@ -319,6 +358,8 @@ func iname(it) -> String:
 
 func set_st(f, s: String) -> void:
 	if s != f.st: f.spin_a = 0.0
+	# a throwable tucked away for a grab / finisher / knockout pops back into the hand
+	if f.thr != null and f.st in Art.STOW_ST and not (s in Art.STOW_ST): f.thr_pop = Art.THR_POP
 	f.st = s
 	f.t = 0.0
 
@@ -614,6 +655,80 @@ func _separate(a, b) -> void:
 	a.x = mid - s * hw
 	b.x = mid + s * hw
 
+# ======================= coconuts falling from the palms =======================
+const COCO_DROP := .4    # shakes loose in the crown
+const COCO_LAND := .85   # hits the sand under the palm
+const COCO_HOP := 1.15   # one bounce
+const COCO_T := 1.95     # rolls over to its spot
+
+func _coco_palm(p):
+	var best = null
+	for q in props:
+		if q.type == "palm" and (best == null or absf(q.x - p.x) < absf(best.x - p.x)): best = q
+	return best
+
+func _coco_step(p, dt: float) -> void:
+	var t0: float = p.ft
+	p.ft += dt
+	var palm = _coco_palm(p)
+	if t0 < COCO_DROP and p.ft >= COCO_DROP:
+		if palm != null: palm.wob = max(palm.wob, .8)
+		sfx("whoosh", Vector2(p.x, GY - 160), -14.0)
+	if t0 < COCO_LAND and p.ft >= COCO_LAND:
+		var lp: Vector3 = coco_pos(p, now)
+		puff(lp.x, 4)
+		sfx("thud", Vector2(lp.x, GY), -6.0)
+		shake = max(shake, 2.5)
+	if t0 < COCO_HOP and p.ft >= COCO_HOP:
+		puff(coco_pos(p, now).x, 2)
+
+## Where a coconut is while it drops: (x, y, rotation). Hangs in the crown, falls, bounces once, rolls to its spot.
+func coco_pos(p, tnow: float) -> Vector3:
+	var palm = _coco_palm(p)
+	var rest := Vector3(p.x, GY - 14, 0.0)
+	var t: float = p.get("ft", COCO_T)
+	if palm == null or t >= COCO_T:
+		return rest
+	var dir: float = 1.0 if palm.x < 480 else -1.0          # the way the trunk leans (as drawn)
+	var side: float = 1.0 if p.x >= palm.x else -1.0
+	var sw: float = sin(tnow * .9 + palm.x) * .05
+	var crown := Vector2(sin(2.8) * 14.0 * dir + side * 9.0, -162.0).rotated(sw)
+	var s := Vector2(palm.x, GY) + crown
+	var land := Vector2(palm.x + side * 42.0, GY - 14.0)
+	var hop_x: float = land.x + side * 34.0
+	if t < COCO_DROP:
+		var shk: float = maxf(0.0, t) / COCO_DROP
+		return Vector3(s.x + sin(tnow * 40.0) * 2.0 * shk, s.y, sin(tnow * 30.0) * .3 * shk)
+	if t < COCO_LAND:
+		var k: float = (t - COCO_DROP) / (COCO_LAND - COCO_DROP)
+		return Vector3(lerpf(s.x, land.x, k), lerpf(s.y, land.y, k * k), k * 4.0 * side)
+	if t < COCO_HOP:
+		var k2: float = (t - COCO_LAND) / (COCO_HOP - COCO_LAND)
+		return Vector3(lerpf(land.x, hop_x, k2), land.y - sin(k2 * PI) * 28.0, 4.0 * side + k2 * 2.0 * side)
+	var k3: float = (t - COCO_HOP) / (COCO_T - COCO_HOP)
+	k3 = 1.0 - pow(1.0 - k3, 2.0)
+	var rx: float = lerpf(hop_x, p.x, k3)
+	return Vector3(rx, GY - 14, 6.0 * side + (rx - hop_x) / 13.0)
+
+## A thrown coconut cracks on the head: two shell halves fly off, milk runs down the head, the hit snaps the head
+## back and throws the hips forward.
+func _coco_hit(v, pr: Dictionary) -> void:
+	var dir: float = 1.0 if pr.vx >= 0 else -1.0
+	for k in 2:
+		var s: float = -1.0 if k == 0 else 1.0
+		parts.append({x=pr.x, y=pr.y, vx=-dir * 60.0 + s * 150.0, vy=-320.0 - randf() * 120.0, l=1.6, t=0.0, c=Color("#6a4424"), r=randf() * 6.0, sp=s * (8.0 + randf() * 4.0), half=k, k="coco"})
+	for k in 10:
+		parts.append({x=pr.x + (randf() - .5) * 12, y=pr.y, vx=(randf() - .5) * 220, vy=-160 - randf() * 160, l=.6, t=0.0, c=Color(1, 1, .96, .9), k="spark"})
+	sfx("snap", v)
+	v.milk_t = MILK_T
+	if v.st == "hurt" and not v.boss:
+		v.hurt_v = "coco"
+		v.vx = dir * 300.0
+		v.vy = -170.0
+		v.stun = max(v.stun, .5)
+
+const MILK_T := 3.5
+
 ## A different fall each time: on the back, face down, spinning, knees first or bouncing.
 ## Knees first needs the ground under the feet, so a fighter thrown through the air never gets it.
 func _pick_fall(o, thrown: bool) -> void:
@@ -716,6 +831,8 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			switch_item(f)
 	f.chain_t += dt
 	if f.throw_t > 0: f.throw_t -= dt
+	if f.thr_pop > 0: f.thr_pop -= dt
+	if f.milk_t > 0: f.milk_t -= dt
 	if f.grab_cd > 0: f.grab_cd -= dt
 	if f.st == "grab" or f.st == "grabbed": f.vx = 0.0
 	if f.extra != null:
@@ -1022,8 +1139,9 @@ func start_grab(f, o) -> void:
 	o.vx = 0.0; o.vy = 0.0
 	f.face = 1.0 if o.x > f.x else -1.0
 	o.face = -f.face
-	f.x = clampf(o.x - f.face * _grab_gap(f, o), 50, 910)
-	grab = {a=f, d=o, t=0.0, ph="seize", hit=false}
+	# the grabber steps in over the first moment instead of jumping to the victim
+	grab = {a=f, d=o, t=0.0, ph="seize", hit=false, ax0=f.x}
+	f.grab_k = 0.0; o.grab_k = 0.0
 	sfx("blk", o)
 	callout(f, Lang.t("c_grab"), Color("#ff9b8f"))
 
@@ -1034,7 +1152,16 @@ func grab_step(dt: float) -> void:
 	g.t += dt
 	a.face = 1.0 if d.x > a.x else -1.0
 	d.face = -a.face
-	a.x = clampf(d.x - a.face * _grab_gap(a, d), 50, 910)
+	var gx: float = clampf(d.x - a.face * _grab_gap(a, d), 50, 910)
+	a.x = lerpf(g.ax0, gx, smoothstep(0.0, .18, g.t)) if g.ph == "seize" else gx
+	# the free fist: winds up through the squeeze, lands at the big hit, then eases back
+	if g.ph == "crush":
+		var gk: float = 0.0
+		if g.t < .4: gk = -smoothstep(.05, .4, g.t)
+		elif g.t < .5: gk = lerpf(-1.0, 1.0, (g.t - .4) / .1)
+		else: gk = maxf(0.0, 1.0 - (g.t - .5) / .3)
+		a.grab_k = gk
+		d.grab_k = maxf(0.0, gk) if g.hit else 0.0
 	# a bigger grabber lifts the victim off its feet by the collar; a smaller one reaches up
 	var sa: float = _size(a)
 	var sd: float = _size(d)
@@ -1075,6 +1202,7 @@ func grab_step(dt: float) -> void:
 			if aim == a.face:
 				d.vx = aim * 620; d.vy = -300
 			set_st(a, "idle")
+			a.grab_k = 0.0; d.grab_k = 0.0
 			sfx("thud", d); shake = 10
 			puff(d.x, 8)
 			grab = null
@@ -1796,8 +1924,8 @@ func step(dt: float) -> void:
 			p.r += dt * 9.0
 		else:
 			p.vy += (1200.0 if p.k == "chunk" else 900.0) * dt
-		if p.k == "chunk" and p.y > GY:
-			p.y = GY; p.vy *= -.3; p.vx *= .6
+		if (p.k == "chunk" or p.k == "coco") and p.y > GY - (8.0 if p.k == "coco" else 0.0):
+			p.y = GY - (8.0 if p.k == "coco" else 0.0); p.vy *= -.3; p.vx *= .6
 	parts = parts.filter(func(p): return p.t < p.l)
 	for q in puddles: q.life -= dt
 	puddles = puddles.filter(func(q): return q.life > 0)
@@ -1853,8 +1981,11 @@ func _process(delta: float) -> void:
 	_ambient()
 	bg.queue_redraw()
 	fworld.queue_redraw()
+	pworld.queue_redraw()
+	under_n.queue_redraw()
 	fx.queue_redraw()
 	overlay.queue_redraw()
+	if loading == null or not loading.get("ship", false): load_sea.visible = false
 	hud.modulate.a = 1.0 - cine
 	hud.queue_redraw()
 	if ui: ui.tick()
@@ -1881,6 +2012,11 @@ func _apply_camera() -> void:
 		sub.size = Vector2i(int(ceil(W * sc)), int(ceil(H * sc)))
 		fsprite.scale = Vector2(1.0 / sc, 1.0 / sc)
 	fworld.transform = Transform2D(0, Vector2(sub_scale, sub_scale), 0, Vector2.ZERO) * cam_s
+	if psub.size != sub.size:
+		psub.size = sub.size
+		psprite.scale = fsprite.scale
+	pworld.transform = Transform2D(0, Vector2(sub_scale, sub_scale), 0, Vector2.ZERO) * cam
+	under_n.transform = cam
 	blur_rect.visible = blur.t > 0
 	if blur.t > 0:
 		var sp: Vector2 = cam * Vector2(blur.x, blur.y)
@@ -1945,6 +2081,16 @@ func _tint_boss(k: float) -> void:
 	T["rim_k"] = lerpf(T.rim_k, 1.0, k)
 
 func _apply_light() -> void:
+	_apply_light_main()
+	# the objects layer is lit exactly like the fighters, plus its own fade, dim and sheen
+	for k in ["ambient", "rim_color", "rim_strength", "light_dir", "shade_color", "edge_px", "fire_uv", "fire_color", "fire_strength", "aspect"]:
+		prop_mat.set_shader_parameter(k, light_mat.get_shader_parameter(k))
+	prop_mat.set_shader_parameter("layer_alpha", obj_a)
+	prop_mat.set_shader_parameter("layer_dim", clampf(dim, 0, 1))
+	prop_mat.set_shader_parameter("sheen", .55 * (1.0 - T.get("night", 0.0) * .6))
+	prop_mat.set_shader_parameter("sheen_t", now)
+
+func _apply_light_main() -> void:
 	light_mat.set_shader_parameter("fire_color", Vector3(1.0, .62, .28))
 	if map != "canyon":
 		var fl = .85 + .15 * sin(now * 5.0) * sin(now * 2.3)
@@ -2225,6 +2371,8 @@ func _update_proj(dt: float) -> void:
 					chunks(pr.x, pr.y, Color("#b5653a"), 5)
 				if pr.type == "snowball":
 					puff(pr.x, 5)
+				if pr.type == "coconut":
+					_coco_hit(v, pr)
 			pr.dead = true
 		elif pr.y > GY + 10 or pr.x < -80 or pr.x > W + 80 or pr.t > 3:
 			if pr.type == "pot" and pr.y > GY: chunks(pr.x, GY - 6, Color("#b5653a"), 4)
@@ -2460,6 +2608,8 @@ func _make_props(m: String) -> Array:
 		q["rt"] = 0.0
 		q["cd"] = 0.0
 		q["wob"] = 0.0
+		if q.type == "coconut":
+			q["ft"] = -(.3 + randf() * .9)   # each round they drop from the palms, one after the other
 		out.append(q)
 	return out
 
@@ -2469,7 +2619,7 @@ func _near_pickable(f):
 	var best = null
 	var bd = 64.0
 	for p in props:
-		if p.hz or p.taken:
+		if p.hz or p.taken or p.get("ft", COCO_T) < COCO_T:   # a coconut still falling or rolling can't be picked
 			continue
 		var dd = absf(p.x - f.x)
 		if dd < bd:
@@ -2569,6 +2719,8 @@ func _update_arena(dt: float) -> void:
 	fin_fx = fin_fx.filter(func(q): return q.t < q.l)
 	for p in props:
 		if p.get("rb", 0.0) > 0: p.rb = max(0.0, p.rb - dt * .3)
+		if p.type == "coconut" and p.get("ft", COCO_T) < COCO_T:
+			_coco_step(p, dt)
 		if p.cd > 0: p.cd -= dt
 		if p.wob > 0: p.wob = max(0.0, p.wob - dt * 1.6)
 		if (p.broken or p.taken) and p.rt > 0:
@@ -2576,7 +2728,8 @@ func _update_arena(dt: float) -> void:
 			if p.rt <= 0:
 				p.broken = false
 				p.taken = false
-				puff(p.x, 5)
+				if p.type == "coconut": p.ft = 0.0   # a new one drops from the palm instead of growing out of the sand
+				else: puff(p.x, 5)
 	# Thunder's port: random distant lightning flashes
 	if map == "port" and randf() < dt * .08:
 		flash_t = .1

@@ -98,6 +98,46 @@ func _run() -> void:
 		await until(func(): return b.st == "idle", 120)
 		game.quit_to_menu()
 		await frames(5)
+	# ---------- beach: coconuts drop from the palms, split on a hit; a grab hides the held item
+	game.map_mode = "beach"
+	game.sel = [0, 6]
+	game.ui._on_fight()
+	await until(func(): return game.ph == "fight" and game.loading == null)
+	game.boss_plan = {}
+	var ca = game.F[0]; var cb = game.F[1]
+	_fresh(ca, cb)
+	var cn = game.props.filter(func(p): return p.type == "coconut")
+	check(cn.size() == 2 and cn.all(func(p): return p.has("ft")), "beach coconuts drop from the palms")
+	cn[0].ft = -.2   # still hanging in the crown
+	ca.x = cn[0].x; ca.face = 1.0
+	check(game._near_pickable(ca) == null, "a falling coconut can't be picked up")
+	var cp0: Vector3 = game.coco_pos(cn[0], game.now)
+	check(cp0.y < game.GY - 100, "coconut hangs in the crown (y " + str(int(cp0.y)) + ")")
+	await until(func(): return cn[0].ft >= game.COCO_T, 300)
+	var cp1: Vector3 = game.coco_pos(cn[0], game.now)
+	ca.x = cn[0].x
+	check(absf(cp1.x - cn[0].x) < 1 and game._near_pickable(ca) != null, "coconut rolled to its spot and can be picked up")
+	_fresh(ca, cb)
+	ca.x = cn[0].x; cb.x = cn[0].x + 300
+	ca.inv = []; ca.cur = -1; ca.equip()
+	game.try_pickup(ca)
+	await until(func(): return ca.st == "idle", 40)
+	_calm()
+	game.start_throw(ca)
+	await until(func(): return cb.milk_t > 0, 150)
+	check(cb.milk_t > 0 and cb.hurt_v == "coco" and game.parts.any(func(p): return p.get("k", "") == "coco"), "coconut splits, milk on the head, whiplash")
+	await frames(12)
+	_shot("o_coco_hit")
+	_fresh(ca, cb)
+	cb.inv = [{type="snowball", hits=0, n=1}]; cb.cur = 0; cb.equip()
+	ca.x = 400; cb.x = 520; cb.face = -1.0; ca.face = 1.0
+	game.start_grab(cb, ca)
+	check(cb.st in load("res://scripts/draw.gd").STOW_ST and cb.thr != null, "held snowball stowed during the grab")
+	await until(func(): return game.grab == null, 200)
+	await until(func(): return not (cb.st in load("res://scripts/draw.gd").STOW_ST), 120)
+	check(cb.thr != null and cb.thr.type == "snowball" and cb.thr_pop > 0, "snowball back in hand after the grab")
+	game.quit_to_menu()
+	await frames(5)
 	# ---------- bosses
 	for bid in [101, 102, 103, 105, 100]:
 		game.sel = [1, 5]

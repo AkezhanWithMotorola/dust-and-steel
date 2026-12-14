@@ -17,6 +17,11 @@ uniform vec2 fire_uv = vec2(0.12, 0.81);
 uniform vec3 fire_color = vec3(1.0, 0.62, 0.28);
 uniform float fire_strength = 0.0;
 uniform float aspect = 1.7778;
+// the arena-object layer uses the same light, plus a fade, a dim and a slow sheen sweeping across the objects
+uniform float layer_alpha = 1.0;
+uniform float layer_dim = 0.0;
+uniform float sheen = 0.0;
+uniform float sheen_t = 0.0;
 
 #define A_AT(uv) texture(TEXTURE, uv).a
 
@@ -50,6 +55,11 @@ void fragment() {
 		float frim = 1.0 - A_AT(UV + normalize(to_f + vec2(0.0001)) * vec2(1.0 / aspect, 1.0) * px * 1.5);
 		base += c.rgb * fire_color * fk * 0.55 + fire_color * clamp(frim, 0.0, 1.0) * fk * 0.7;
 
-		COLOR = vec4(base, c.a);
+		// sheen: a soft diagonal band of light that sweeps across the layer every few seconds
+		float sw = UV.x * aspect * 0.55 + UV.y * 0.8 - (fract(sheen_t * 0.2) * 3.4 - 0.7);
+		float band = exp(-sw * sw * 140.0);
+		base += vec3(1.0, 0.97, 0.88) * band * sheen * (0.22 + rim * 0.45);
+		base *= 1.0 - layer_dim;
+		COLOR = vec4(base, c.a * layer_alpha);
 	}
 }

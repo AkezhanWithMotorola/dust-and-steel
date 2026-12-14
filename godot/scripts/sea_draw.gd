@@ -353,28 +353,48 @@ static func loading(g, pn: Pen, text_fn: Callable) -> void:
 		k = e.call(min(1.0, Ld.t / .7))
 	elif Ld.ph == "out":
 		k = 1.0 - e.call(min(1.0, Ld.t / .55))
+	var sea_rect: ColorRect = g.load_sea
 	if k <= 0:
+		sea_rect.visible = false
 		return
 	var top = H * (1.0 - k)
 	var ci = pn.ci
-	_band(ci, top, H, Color("#123a5c"), Color("#0a2034"), 0, W)
 	var now: float = g.now
+	# the curtain (sky, sea, its wavy edge) is one shader rect that moves with the curtain, so nothing stays behind
+	sea_rect.visible = true
+	sea_rect.position = Vector2(0, top - 14)
+	sea_rect.size = Vector2(W, H - top + 16)
+	var sm: ShaderMaterial = sea_rect.material
+	sm.set_shader_parameter("t", now)
+	sm.set_shader_parameter("rect_size", sea_rect.size)
+	sm.set_shader_parameter("horizon", 262.0 + 14.0)
 	pn.push(Transform2D(0, Vector2(0, top)))
-	# waves on the curtain edge
-	var pts = PackedVector2Array([Vector2(0, -2)])
-	var x = 0.0
-	while x <= W:
-		pts.append(Vector2(x, -10 + sin(x * .03 + now * 3) * 6))
-		x += 16
-	pts.append(Vector2(W, -2))
-	pn.poly(pts, Color("#123a5c"))
 	var a = clampf((Ld.t - .5) / .3, 0, 1) if Ld.ph == "in" else (1.0 if Ld.ph == "hold" else k)
 	pn.alpha = a
 	text_fn.call(ci, Vector2(W / 2, 40 + top), Lang.t("ship_load"), 28, Color(1, .95, .8, a), 0, 6, Color(.04, .1, .18, a))
-	# the ship rocking on the swell
+	# the ship sails through the swell: it pitches and heaves, the bow throws spray, a wake trails behind
+	var heave: float = sin(now * 1.6 + 1) * 6
 	var rot = sin(now * 1.6) * .06
-	_sea(pn, now, 262, 330, 0, now * 2.0, true)
-	ship_side(pn, Vector2(W / 2, 262 + sin(now * 1.6 + 1) * 6), .5, now, rot, g.mood_v.get("ship", g.mood_of("ship")), true)
+	var sp = Vector2(W / 2 + sin(now * .35) * 26, 262 + heave)
+	for k2 in 7:
+		var wt: float = fposmod(now * .9 + k2 / 7.0, 1.0)
+		var wx: float = sp.x - 140 - wt * 260
+		pn.ellipse(Vector2(wx, 268 + wt * 4), 26 + wt * 50, 3 + wt * 2, Color(.85, .95, 1, .35 * (1.0 - wt)))
+	ship_side(pn, sp, .5, now, rot, g.mood_v.get("ship", g.mood_of("ship")), true)
+	# lantern glow at the stern, reflected in the water
+	var lan = sp + Vector2(-128, -32).rotated(rot)
+	var lf: float = .8 + .2 * sin(now * 7.0) * sin(now * 3.1)
+	pn.circ(lan, 18, Color(1, .75, .35, .18 * lf))
+	pn.circ(lan, 4, Color(1, .9, .6, lf))
+	pn.ellipse(Vector2(lan.x, 280), 6, 14, Color(1, .75, .35, .12 * lf))
+	# bow spray
+	var bow = sp + Vector2(150, -6).rotated(rot)
+	for k3 in 9:
+		var st2: float = fposmod(now * 1.7 + k3 * .113, 1.0)
+		var dirv = Vector2(30 + k3 * 6, -60 - (k3 % 3) * 20)
+		var pp = bow + dirv * st2 + Vector2(0, 160 * st2 * st2)
+		pn.circ(pp, 2.5 + (1.0 - st2) * 2, Color(.9, .97, 1, .7 * (1.0 - st2) * maxf(0.0, -sin(now * 1.6 + 1) * .5 + .6)))
+	pn.ellipse(bow + Vector2(6, 12), 22, 4, Color(.9, .97, 1, .45))
 	for q in 3:
 		gull(pn, Vector2(fposmod(now * 90 + q * 300, W + 100) - 50, 120 + q * 20), 1.0, now + q)
 	text_fn.call(ci, Vector2(W / 2, 352 + top), Lang.t("ship_tip", {n=Ld.n + 1}), 15, Color(.65, .82, .95, a), 0, 0)

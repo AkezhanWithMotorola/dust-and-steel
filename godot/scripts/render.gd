@@ -69,7 +69,7 @@ static func background(g, pn: Pen) -> void:
 			"ship": SeaDraw.ship(g, pn, dt, now)
 		SeaDraw.mood(g, pn, now)
 		pn.alpha = g.obj_a
-		_arena(g, pn, now)
+		_arena(g, pn, now, 0)
 		pn.alpha = 1.0
 		if g.dim > .005:
 			pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
@@ -78,10 +78,9 @@ static func background(g, pn: Pen) -> void:
 			_cracks(g, pn, now)
 		pn.alpha = g.obj_a
 		for d in g.drops:
-			Art.drop(pn, d, now)
+			Art.drop(pn, d, now, 0)
 		pn.alpha = 1.0
-		for f in g.F:
-			Art.under(pn, f)
+		pass   # fighters' ground shadows: game.under_n, above the lit objects layer
 		return
 	if g.map == "hell":
 		_hell(g, pn, dt, now)
@@ -91,10 +90,9 @@ static func background(g, pn: Pen) -> void:
 		_leap_fx(g, pn, now)
 		pn.alpha = g.obj_a
 		for d in g.drops:
-			Art.drop(pn, d, now)
+			Art.drop(pn, d, now, 0)
 		pn.alpha = 1.0
-		for f in g.F:
-			Art.under(pn, f)
+		pass   # fighters' ground shadows: game.under_n, above the lit objects layer
 		return
 	# sky gradient
 	var sky: Array = T.sky
@@ -117,7 +115,7 @@ static func background(g, pn: Pen) -> void:
 	SeaDraw.mood(g, pn, now)
 	_tumble(pn, dt)
 	pn.alpha = g.obj_a
-	_arena(g, pn, now)
+	_arena(g, pn, now, 0)
 	pn.alpha = 1.0
 	if g.dim > .005:
 		pn.rect(-60, -60, W + 120, H + 120, Color(.03, .016, .05, g.dim))
@@ -126,10 +124,18 @@ static func background(g, pn: Pen) -> void:
 		_cracks(g, pn, now)
 	pn.alpha = g.obj_a
 	for d in g.drops:
-		Art.drop(pn, d, now)
+		Art.drop(pn, d, now, 0)
 	pn.alpha = 1.0
-	for f in g.F:
-		Art.under(pn, f)
+	pass   # fighters' ground shadows: game.under_n, above the lit objects layer
+
+## The lit layer under the fighters: arena objects and dropped items, shaded by the same light shader.
+static func lit_props(g, pn: Pen) -> void:
+	var now: float = g.now
+	if g.map != "hell":
+		_arena(g, pn, now, 1)
+	for d in g.drops:
+		Art.drop(pn, d, now, 1)
+	pn.tint = Color(0, 0, 0, 0)
 
 ## Glowing cracks spreading across the floor during the boss summon.
 static func _cracks(g, pn: Pen, now: float) -> void:
@@ -326,6 +332,21 @@ static func effects(g, pn: Pen) -> void:
 				pn.rect(-p.w / 2 - 1, -4, p.w + 2, 8, Color(.16, .07, .05, a))
 				pn.rect(-p.w / 2, -3, p.w, 6, Color(p.c, a))
 				pn.pop()
+			"coco":
+				# half a coconut shell: brown outside, white flesh inside, spinning away
+				pn.push(Transform2D(p.r + p.t * p.sp, Vector2(p.x, p.y)))
+				var hp3 = PackedVector2Array()
+				for k in 10:
+					var an: float = PI * k / 9.0
+					hp3.append(Vector2(cos(an) * 13, sin(an) * 13))
+				pn.poly(hp3, Color(p.c, a))
+				var fl3 = PackedVector2Array()
+				for k in 10:
+					var an2: float = PI * k / 9.0
+					fl3.append(Vector2(cos(an2) * 9.5, sin(an2) * 9.5))
+				pn.poly(fl3, Color(.98, .96, .9, a))
+				pn.line(Vector2(-13, 0), Vector2(13, 0), Color(.42, .26, .12, a), 2)
+				pn.pop()
 			"conf":
 				var cw = absf(cos(p.r)) * 6.0 + 1.0
 				pn.push(Transform2D(p.ph + p.t * 2.0, Vector2(p.x, p.y)))
@@ -341,6 +362,19 @@ static func effects(g, pn: Pen) -> void:
 			_:
 				pn.line(Vector2(p.x, p.y), Vector2(p.x - p.vx * .03, p.y - p.vy * .03), Color(p.c, a), 3)
 	_rise_fx(g, pn)
+	# coconut milk on the head of whoever caught a coconut: a white cap with drips, fading out smoothly
+	for f in g.F:
+		if f.milk_t > 0 and not f.hidden and f.head_pos != Vector2.ZERO:
+			var ma: float = clampf(f.milk_t / 1.5, 0, 1)
+			ma = ma * ma * (3.0 - 2.0 * ma)
+			var hp4: Vector2 = f.head_pos + Vector2(0, -10)
+			pn.ellipse(hp4, 17, 8, Color(1, 1, .97, .8 * ma))
+			pn.ellipse(hp4 + Vector2(-5, -3), 6, 2.5, Color(1, 1, 1, .9 * ma))
+			for k in 4:
+				var run: float = fposmod(g.now * (14.0 + k * 3.0) + k * 7.0, 30.0)
+				var dx: float = -12.0 + k * 8.0
+				pn.line(hp4 + Vector2(dx, 3), hp4 + Vector2(dx, 3 + run), Color(1, 1, .97, .7 * ma), 3.0 - run * .05)
+				pn.circ(hp4 + Vector2(dx, 4 + run), 2.6, Color(1, 1, .97, .75 * ma * (1.0 - run / 34.0)))
 	_boss_fx(g, pn, g.now)
 	SeaDraw.fx(g, pn, g.now)
 	for f in g.F:
@@ -1346,7 +1380,9 @@ static func _port(g, pn: Pen, dt: float, now: float) -> void:
 		pn.rect(-60, -60, W + 120, H + 120, Color(.85, .9, 1, g.flash_t * 2.5))
 
 # =============================== arena objects ===============================
-static func _arena(g, pn: Pen, now: float) -> void:
+## Arena objects in two passes: 0 = shadows, rubble and ground telegraphs (flat, in the background),
+## 1 = the objects themselves, drawn into the lit layer so they get the same light shader as the fighters.
+static func _arena(g, pn: Pen, now: float, pass_ := 0) -> void:
 	for p in g.props:
 		# splashed with rainbow coolant: the object shimmers through the colours, then fades back to normal
 		var rb: float = p.get("rb", 0.0)
@@ -1355,12 +1391,23 @@ static func _arena(g, pn: Pen, now: float) -> void:
 		var x: float = p.x
 		if p.broken or p.taken:
 			# rubble / empty spot while it respawns
-			if p.broken:
+			if p.broken and pass_ == 0:
 				pn.ellipse(Vector2(x, GY + 2), 26, 6, Color(0, 0, 0, .25))
 				for k in 3:
 					pn.rect(x - 20 + k * 14, GY - 6, 10, 6, D.HAZARD[p.type].c.darkened(.3))
 			continue
-		pn.ellipse(Vector2(x, GY + 3), 30, 7, Color(0, 0, 0, .25))
+		if p.type == "coconut" and p.get("ft", g.COCO_T) < g.COCO_T:
+			# dropping from the palm: drawn where it is in its fall, with a shadow that grows as it nears the sand
+			var cp: Vector3 = g.coco_pos(p, now)
+			var hgt: float = clampf((GY - 14 - cp.y) / 160.0, 0, 1)
+			if pass_ == 0:
+				pn.ellipse(Vector2(cp.x, GY + 3), 16 * (1.0 - hgt * .6), 4 * (1.0 - hgt * .6), Color(0, 0, 0, .25 * (1.0 - hgt * .7)))
+			else:
+				Art.throwable(pn, "coconut", Vector2(cp.x, cp.y), cp.z)
+			continue
+		if pass_ == 0:
+			pn.ellipse(Vector2(x, GY + 3), 30, 7, Color(0, 0, 0, .25))
+			continue
 		pn.push(Transform2D(wob, Vector2(x, GY)))
 		match p.type:
 			"cactus":
@@ -1429,6 +1476,9 @@ static func _arena(g, pn: Pen, now: float) -> void:
 					pn.ellipse(Vector2(0, -10), 18, 12, Color("#7d756a"))
 					pn.circ(Vector2(-5, -15), 4, Color("#a49a8c"))
 		pn.pop()
+	pn.tint = Color(0, 0, 0, 0)
+	if pass_ != 0:
+		return
 	# boss ground telegraphs: ice cracks before spikes, rings before lightning
 	for s in g.spikes:
 		if s.t > -.2 and s.t < .35:
