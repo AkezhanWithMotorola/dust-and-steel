@@ -4,6 +4,7 @@ extends RefCounted
 const D := preload("res://scripts/data.gd")
 const Pen := preload("res://scripts/pen.gd")
 const Art := preload("res://scripts/draw.gd")
+const Landscapes := preload("res://scripts/landscapes.gd")
 const SeaDraw := preload("res://scripts/sea_draw.gd")
 const W := D.W
 const H := D.H
@@ -56,11 +57,17 @@ static func background(g, pn: Pen) -> void:
 	var T: Dictionary = g.T
 	var dt: float = 0.0 if g.paused else min(.033, ci.get_process_delta_time())
 	var now: float = g.now
-	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus"]:
-		if g.map in ["snow", "bamboo", "port", "circus"]:
+	if g.map in ["snow", "bamboo", "port", "beach", "ship", "circus", "steppe", "grotto"]:
+		if g.map not in ["beach", "ship"]:
 			_alt_sky(g, pn)
 			_orbs(g, pn)
 		match g.map:
+			"steppe", "grotto":
+				var mood: float = g.mood_v.get(g.map, g.mood_of(g.map))
+				if g.map == "steppe": Landscapes.steppe(pn, now, mood, g.cam_x)
+				else: Landscapes.grotto(pn, now, mood, g.cam_x)
+				_ground(g, pn)
+				Landscapes.floor_detail(pn, g.map, now)
 			"snow": _snow(g, pn, dt, now)
 			"bamboo": _bamboo(g, pn, dt, now)
 			"port": _port(g, pn, dt, now)
@@ -589,6 +596,12 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	var name_w = bold().get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x + 12
 	var tx = x + name_w if dir > 0 else x + w - name_w
 	var tag_s = " · ".join(PackedStringArray(tags))
+	# A full inventory can run into the clock. Keep the equipped item and status visible.
+	if f.inv.size() > 0 and ThemeDB.fallback_font.get_string_size(tag_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > w - name_w:
+		var active: String = tags[f.cur + 1]
+		tags = tags.slice(f.inv.size() + 1)
+		tags.push_front(active + " (+" + str(f.inv.size()) + ")")
+		tag_s = " · ".join(PackedStringArray(tags))
 	text(ci, Vector2(tx, y + 49), tag_s, 12, Color("#ffcf6b"), al, 0, Color.BLACK, ThemeDB.fallback_font)
 	if f.i == 1 and not g.mp_playing:
 		var bits = []
@@ -654,18 +667,23 @@ static func _hud(g, pn: Pen) -> void:
 	if g.ph == "revive":
 		_revive_panel(g, pn)
 	if g.msg != "" and g.msg_t < 2.6:
-		var k: float = min(1.0, g.msg_t * 6)
-		var sc = 1 + (1 - k) * .6
+		var k := smoothstep(0.0, .18, g.msg_t)
 		var warn: bool = g.msg_kind == "warn"
-		var a = k * (.55 if (warn and int(g.msg_t * 8) % 2 == 1) else 1.0)
-		ci.draw_set_transform(Vector2(W / 2, H * .36), 0, Vector2(sc, sc))
+		var a: float = k * (1.0 - smoothstep(2.3, 2.6, g.msg_t))
+		if g.ph == "intro":
+			var stop: float = g.ready_time() + (.55 if g.msg_kind == "go" else 0.0)
+			a *= 1.0 - smoothstep(stop - .13, stop, g.pT)
+		if warn: a *= .78 + .22 * cos(g.msg_t * TAU * 4.0)
 		var size = 48 if g.msg.length() > 14 else 60
+		var width := bold().get_string_size(g.msg, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + 28
+		var sc := minf(1.0 + (1.0 - k) * .32, (W - 48) / width)
+		ci.draw_set_transform(Vector2(W / 2, H * .36), 0, Vector2(sc, sc))
 		var col = Color("#ff6a3a") if (warn or g.msg_kind == "ult") else Color("#ffb25c")
 		text(ci, Vector2(0, 2), g.msg, size, Color(.16, .07, .05, a), 0, 14, Color(.16, .07, .05, a))
 		text(ci, Vector2(0, 0), g.msg, size, Color(col.lerp(Color("#fff3c4"), .35), a))
 		ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	if g.rate != null and g.ph == "end" and g.pT > .5:
-		var k2: float = min(1.0, (g.pT - .5) * 4)
+		var k2 := smoothstep(.5, .75, g.pT)
 		var s2 = 1 + (1 - k2) * .5
 		ci.draw_set_transform(Vector2(W / 2, H * .52), 0, Vector2(s2, s2))
 		text(ci, Vector2.ZERO, g.rate[0], 44, Color(g.rate[1], k2), 0, 12, Color(.16, .07, .05, k2))
@@ -674,11 +692,13 @@ static func _hud(g, pn: Pen) -> void:
 static func _calls(g, pn: Pen) -> void:
 	var ci = pn.ci
 	for c in g.calls:
-		var k: float = min(1.0, c.t / .15)
-		var a: float = max(0.0, 1 - (c.t - 1.1) / .25) if c.t > 1.1 else 1.0
+		var k := smoothstep(0.0, .18, c.t)
+		var a := k * (1.0 - smoothstep(1.1, 1.38, c.t))
 		var left: bool = c.side != 1
 		var x: float = 40 - (1 - k) * 200 if left else W - 40 + (1 - k) * 200
-		ci.draw_set_transform_matrix(Transform2D(Vector2(1, 0), Vector2(-.2, 1), Vector2(x, 124 + (48 if c.side == 2 else 0))))
+		var cy: float = 146.0 if left and not g.mp_playing else 124.0
+		if g.coop and left: cy = 168.0 + (48.0 if c.side == 2 else 0.0)   # below player 2's bar
+		ci.draw_set_transform_matrix(Transform2D(Vector2(1, 0), Vector2(-.2, 1), Vector2(x, cy)))
 		var w = bold().get_string_size(c.txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x + 28
 		var bx = 0.0 if left else -w
 		ci.draw_rect(Rect2(bx, -20, w, 40), Color(.08, .03, .04, .87 * a))
@@ -772,6 +792,7 @@ static func _spar_step(g, pn: Pen, a: float) -> void:
 		f.x = clampf(f.x + f.vx * dt, -250.0, 250.0)
 		f.y = min(0.0, f.y + f.vy * dt)
 		if f.y >= 0: f.vy = 0.0
+		f.advance_stride(dt)
 		var tg: Dictionary = f.target(false)
 		var k = min(1.0, dt * 18.0)
 		for key in D.POSE_KEYS:
@@ -1212,7 +1233,7 @@ static func _coin(pn: Pen, c: Vector2, r: float) -> void:
 ## Revive offer: fixed price, a countdown and the revives left for this match.
 static func _revive_panel(g, pn: Pen) -> void:
 	var ci = pn.ci
-	var k = clampf(g.pT / .35, 0, 1)
+	var k := smoothstep(0.0, .35, g.pT)
 	pn.rect(0, 0, W, H, Color(.05, .02, .03, .5 * k))
 	var w = 420.0
 	var h = 190.0
@@ -1550,6 +1571,8 @@ static func _arena(g, pn: Pen, now: float, pass_ := 0) -> void:
 			continue
 		pn.push(Transform2D(wob, Vector2(x, GY)))
 		match p.type:
+			"hay": Landscapes.hay(pn)
+			"crystal": Landscapes.crystals(pn, now, 1.0)
 			"cactus":
 				var cc: Color = Color("#4f8a3c")
 				var cl: Color = Color("#2f5a26")
@@ -1634,9 +1657,9 @@ static func _arena(g, pn: Pen, now: float, pass_ := 0) -> void:
 
 static func _boss_fx(g, pn: Pen, now: float) -> void:
 	var me = g.F[g.me()]
-	for p in g.props:
-		if not p.hz and not p.taken and absf(me.x - p.x) < 64 and g.ph == "fight" and me.y >= 0 and g.obj_a > .9:
-			text(pn.ci, Vector2(p.x, GY - 214), Lang.t("pick_hint"), 15, Color("#ffe9a8"), 0, 4, Color(.1, .05, .05, .85))
+	var pickup = g._near_pickable(me) if g.obj_a > .9 and g._can_swap(me) else null
+	if pickup != null:
+		text(pn.ci, Vector2(pickup.x, GY - 214), Lang.t("pick_hint"), 15, Color("#ffe9a8"), 0, 4, Color(.1, .05, .05, .85))
 	for s in g.spikes:
 		var up = s.t - .35
 		if up < 0:

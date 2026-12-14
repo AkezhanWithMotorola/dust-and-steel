@@ -137,11 +137,11 @@ func _next_port() -> void:
 func leave() -> void:
 	var p = peer
 	if p != null:
-		if connected:
-			send({t="bye"})
+		var notify_peer: bool = connected and p.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+		if notify_peer: send({t="bye"})
 		peer = null
 		connected = false
-		p.poll()
+		if notify_peer: p.poll()
 		p.close()
 	peer = null
 	if _disco != null:
@@ -310,6 +310,7 @@ func _on_peer_gone(_id: int) -> void:
 
 func _lost() -> void:
 	var was = role
+	connected = false # Already gone. Avoid a reply or a second poll inside peer_disconnected.
 	leave()
 	err = "lost" if was != "" else err
 	message.emit({t="lost"})

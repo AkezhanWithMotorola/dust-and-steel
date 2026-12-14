@@ -1,5 +1,5 @@
 extends SceneTree
-## Arena test: four maps, pick-up throws, grab into a hazard, each boss's specials (Confetti too) and its own death.
+## Arena test: all maps, pick-up throws, grab into a hazard, each boss's specials (Confetti too) and its own death.
 ## Run: godot --fixed-fps 60 --path . -s tools/arena_test.gd
 
 var game
@@ -33,7 +33,8 @@ func check(ok: bool, what: String) -> void:
 	if not ok: fails += 1
 
 func _calm() -> void:
-	game.ai = {cd=99.0, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
+	# No defensive reflexes for a stationary collision target. Bosses still use their specials.
+	game.ai = {passive=not game.F[1].boss, cd=99.0, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 
 func _fresh(a, b) -> void:
 	_calm()
@@ -58,7 +59,7 @@ func _run() -> void:
 	_shot("m_boss_menu")
 	game.ui._on_go()
 	# ---------- maps + objects
-	for m in ["canyon", "snow", "bamboo", "port"]:
+	for m in ["canyon", "snow", "bamboo", "port", "steppe", "grotto"]:
 		game.map_mode = m
 		game.sel = [0, 6]
 		game.ui._on_fight()
@@ -69,10 +70,13 @@ func _run() -> void:
 		_fresh(a, b)
 		await frames(20)
 		_shot("n_map_" + m)
-		# pick up the object at x≈320 and throw it
+		# pick up the first loose object and throw it
 		var pk = game.props[2]
 		a.x = pk.x; b.x = pk.x + 300; a.face = 1.0
 		a.inv = []; a.cur = -1; a.equip()
+		game.set_st(a, "hurt")
+		check(not game.try_pickup(a) and not pk.taken and not game.avail_of(a, b).swap, m + ": pickup cannot cancel hit stun")
+		game.set_st(a, "idle")
 		var ok = game.try_pickup(a)
 		check(ok and a.thr != null and a.thr.type == pk.type, m + ": picked up " + pk.type)
 		await until(func(): return a.st == "idle", 40)
@@ -95,6 +99,8 @@ func _run() -> void:
 			await frames(6)
 			_shot("o_hazard_" + m)
 		check(hz.cd > 0 or hz.broken != broke0, m + ": grab threw enemy into " + hz.type + " (hp " + str(int(hp0)) + " -> " + str(int(b.hp)) + ")")
+		if m == "steppe": check(hz.broken, "hay breaks after a collision")
+		if m == "grotto": check(b.slow_t > 0, "crystals slow the fighter on contact")
 		await until(func(): return b.st == "idle", 120)
 		game.quit_to_menu()
 		await frames(5)
@@ -269,4 +275,4 @@ func _run() -> void:
 		if bid == 101: _shot("t_result")
 		print("   result: ", game.ui.result_title, " / ", game.ui.result_text)
 	print("ARENA TEST ", "OK" if fails == 0 else "FAILS=" + str(fails))
-	quit()
+	quit(1 if fails else 0)

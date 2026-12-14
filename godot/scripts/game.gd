@@ -51,6 +51,9 @@ var ph = "menu"           # menu, sel, intro, fight, end, over
 var round_n = 1
 var wins = [0, 0]
 var timer = 60.0
+var round_winner := -1
+var interrupted := {}   # only populated for a surprise boss
+var last_random_map := ""
 var pT = 0.0
 var msg = ""
 var msg_t = 0.0
@@ -85,6 +88,7 @@ var parts: Array = []
 var pops: Array = []
 var calls: Array = []
 var shake = 0.0
+var shake_offset := Vector2.ZERO
 var hitstop = 0.0
 var slow = 0.0
 var white = 0.0
@@ -166,6 +170,7 @@ func _ready() -> void:
 	bunty = int(Save.get_value("bunty", D.BUNTY_START))
 	owned = Save.get_value("owned", [])
 	map_mode = str(Save.get_value("map", "random"))
+	if map_mode not in D.MAP_IDS: map_mode = "random"
 	warm_node = Node2D.new()
 	fworld.add_child(warm_node)
 	warm_node.draw.connect(_draw_warm)
@@ -875,7 +880,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.st == "ko" or f.st in DEATH_STATES:
 		I = _empty_input()
 	f.t += dt; f.anim += dt; f.flash -= dt
-	f.boots = max(0.0, f.boots - dt)
+	if ph == "fight": f.boots = max(0.0, f.boots - dt)
 	if f.land_t > 0: f.land_t -= dt
 	if f.shield_t > 0: f.shield_t -= dt
 	if f.leap_cd > 0: f.leap_cd -= dt
@@ -895,7 +900,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		if f.bkey == "chameleon":
 			f.form_t -= dt
 			_chameleon_look(f, dt)
-	if f.gl != null and f.st != "ko":
+	if f.gl != null and f.st != "ko" and ph == "fight":
 		f.gl.t -= dt
 		if f.gl.t <= 0:
 			pop(f.x, GY + f.y - 195, Lang.t("gloves_over"), Color("#ff8fa3"))
@@ -912,7 +917,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		f.hp = max(1.0, f.hp - .8 * dt)
 		if randf() < dt * 16:
 			parts.append({x=f.x + (randf() - .5) * 24, y=GY + f.y - 95 - randf() * 20, vx=(randf() - .5) * 30, vy=-20.0, l=2.0, t=0.0, c=(Color.from_hsv(randf(), .7, 1.0) if f.rain else fluid_c(f)), k="liq", rain=f.rain})
-	if I.get("q", false) and f.atk == "" and f.st != "ko" and f.st != "ult":
+	if I.get("q", false) and _can_swap(f):
 		if not try_pickup(f):
 			switch_item(f)
 	f.chain_t += dt
@@ -931,7 +936,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			if randf() < dt * 5:
 				parts.append({x=f.x + (randf() - .5) * 40, y=GY + f.y - 60 - randf() * 120, vx=0.0, vy=-50.0, l=.8, t=0.0, c=Color(.5, 1, .5, .8), k="spark"})
 		f.regen_hp = f.hp
-	if f.grab_cd > 0: f.grab_cd -= dt
+	if ph == "fight" and f.grab_cd > 0: f.grab_cd -= dt
 	if f.st == "grab" or f.st == "grabbed": f.vx = 0.0
 	if f.extra != null:
 		var e: Dictionary = f.extra
@@ -1174,10 +1179,13 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		else:
 			var mv: float = (1.0 if I.get("r", false) else 0.0) - (1.0 if I.get("l", false) else 0.0)
 			if gr:
-				f.vx = mv * (240.0 if mv == f.face else 190.0) * spd
-				var ns = "walk" if mv != 0 else "idle"
+				var target_v: float = mv * (240.0 if mv == f.face else 190.0) * spd
+				var braking: bool = mv == 0 or f.vx * target_v < 0
+				f.vx = move_toward(f.vx, target_v, (5800.0 if braking else 3900.0) * dt * spd)
+				var ns = "walk" if mv != 0 or absf(f.vx) > 10 else "idle"
 				if f.st != ns: set_st(f, ns)
 				if I.get("up", false):
+					f.vx = target_v # directional jump even when tapped from rest
 					f.vy = -660 * (1.12 if f.boots > 0 else 1.0) * f.ch.jmp
 				f.air_j = false
 			elif I.get("up", false) and f.ch.get("djump", false) and not f.air_j and f.y < -20:
@@ -1211,11 +1219,6 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			sfx("thud", f)
 			sfx("roar", f)
 		f.y = 0.0; f.vy = 0.0
-	if f.st == "walk" and f.y >= 0:
-		f.step_t -= dt * f.ch.spd
-		if f.step_t <= 0:
-			f.step_t = .3
-			sfx("step_boss" if f.boss else "step", f, -4.0)
 	f.x += f.vx * dt
 	if (f.st == "hurt" or f.st == "ko") and not (f.throw_t > 0):
 		f.vx *= exp(-(1.0 if f.y < 0 else 7.0) * dt)
@@ -1225,13 +1228,19 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		else:
 			f.x = clampf(f.x, 50, 910)
 	_hazard_check(f, o)
-	if f.st == "ko" and f.koA > .2:
-		f.x = max(f.x, 215.0) if f.face * f.ko_dir() > 0 else min(f.x, 745.0)
+	if f.st == "ko":
+		# Make room progressively as the body tips over. A fixed bound used
+		# to snap the feet 165 pixels away from the wall in a single frame.
+		var inset := 50.0 + 165.0 * sin(clampf(f.koA, 0, PI / 2))
+		f.x = maxf(f.x, inset) if f.face * f.ko_dir() > 0 else minf(f.x, W - inset)
+	if f.advance_stride(dt) and f.st == "walk":
+		sfx("step_boss" if f.boss else "step", f, -4.0)
 	var tg: Dictionary = f.target(grab != null and grab.ph == "crush")
-	var k: float = min(1.0, dt * (40.0 if f.atk != "" else (14.0 if f.st == "ko" else 22.0)))
+	var rate_pose := 65.0 if f.atk != "" else (16.0 if f.st == "ko" else 31.0)
+	var k := 1.0 - exp(-dt * rate_pose)
 	for key in D.POSE_KEYS:
 		f.pose[key] += (tg[key] - f.pose[key]) * k
-	f.lag += (f.hp - f.lag) * min(1.0, dt * (3.0 if (f.lag > f.hp + .5 and f.t > .3) else .6))
+	f.lag = lerpf(f.lag, maxf(0.0, f.hp), 1.0 - exp(-dt * (4.5 if f.flash <= 0 else .6)))
 	var moving: bool = f.atk != "" or (f.st == "ko" and not f.ko_land) or (f.boots > 0 and f.st == "walk") or f.st == "flee" or f.st == "float" or f.st == "leap" or f.st == "rise" or (f.boss and f.st == "walk")
 	if moving:
 		f.trail.append({x=f.x, y=f.y, face=f.face, koA=f.koA, pose=f.pose.duplicate()})
@@ -1444,12 +1453,70 @@ func ai_input(f, o, dt: float) -> Dictionary:
 	var aw = "l" if tw == "r" else "r"
 	if f.st == "flee" or f.st == "ko" or f.st == "leap" or f.st == "rise" or f.st in BOSS_STATES or f.st in DEATH_STATES or f.st == "pick" or f.st == "leave" or f.st == "fin" or f.st == "fin_d" or f.hidden:
 		return I
+	if f.hp <= 0 or o.hp <= 0 or o.overboard or f.overboard: return I
+	# Cutscenes own both fighters. No pickups, boss specials or learning mid-ultra.
+	if cut != null:
+		if cut.d == f and cut.stage == "wind":
+			if cut.ai_dec == -1:
+				cut.ai_dec = 1 if (not no_block and randf() < Dd.ub) else 0
+			I.b = cut.ai_dec == 1 and cut.t > .3
+		return I
+	ai.cd -= dt
+	ai.counter -= dt
+	ai.mode_t -= dt
+	_ai_pending(f, o, dt)
+	if ai.mode_t <= 0: ai.mode = ""
+	if f.st == "hurt":
+		ai.mode = ""; ai.mode_t = 0.0; ai.blk = 0.0; ai.mv = "none"
+		if f.chain >= 2 and f.en >= 50 and randf() < dt * Dd.agg * 4: I.bs = true
+		return I
+	if f.st == "parry": return I
+	# Choose one follow-up per confirmed contact. Never overwrite it with a fresh plan.
+	if f.atk != "":
+		if f.combo == 0 and not ai.get("attacking", false):
+			ai.repeat = ai.get("repeat", 0) + 1 if ai.get("last", "") == f.atk else 1
+			ai.last = f.atk
+		ai.attacking = true
+		if f.atk in ["p", "k"] and f.buf == "" and f.hit_done and f.t > f.A.a0 and f.combo < 2 and f.wp == null and d < 115:
+			if randf() < 1.0 - exp(-dt * (3.0 + Dd.agg * 10.0)):
+				if o.st == "block" and f.atk == "p": I.pp = true
+				elif o.st == "hurt":
+					# A double jab can lead to Fire Whirl. Two kicks can lead to Ram.
+					I.kp = f.atk == "p" if f.combo == 1 else (d > 88 or randf() < .58)
+					I.pp = not I.kp
+		return I
+	if ai.get("attacking", false):
+		ai.attacking = false
+		ai.mode_t = 0.0; ai.mode = ""; ai.mv = "none"
+		# A completed string leaves an opening. Repeated kicks give the player time to close.
+		var pause_scale := 1.3 if ai.get("repeat", 0) >= 2 else randf_range(.35, .85)
+		ai.cd = maxf(ai.cd, Dd.iv * pause_scale)
+	if o.shield_t > 0 and not f.boss:
+		ai.mv = "none"; ai.mode_t = 0.0; ai.blk = 0.0
+		if d > 165: I[tw] = true
+		return I
+	# React once to each visible incoming projectile. Slow arcs can be jumped.
+	if f.y >= 0 and not f.boss and ai.blk <= 0:
+		for pr in proj:
+			if pr.owner == f.i or pr.get("seen", false) or absf(pr.vx) < 1.0: continue
+			var eta: float = (f.x - pr.x) / pr.vx
+			if eta <= 0 or eta > .32 or pr.t < Dd.iv * .45: continue
+			pr.seen = true
+			var height: float = GY - (pr.y + pr.vy * eta + .5 * pr.g * eta * eta)
+			if height < 0 or height > 185 or randf() > Dd.agg: continue
+			if eta > .19 and height < 88:
+				I.up = true; I[tw] = true
+				return I
+			if not no_block and ai.counter <= 0:
+				ai.blk = eta + .05
+				I.b = true
+				return I
 	# arena objects: grab a rock/pot/barrel nearby, throw it from range
 	if not f.boss and f.atk == "" and f.y >= 0 and (f.st == "idle" or f.st == "walk"):
 		if f.thr != null and d > 150 and randf() < dt * 2.5:
 			I.pp = true
 			return I
-		if f.thr == null and _near_pickable(f) != null and randf() < dt * 1.5:
+		if f.thr == null and d > 190 and f.inv.size() < 4 and _near_pickable(f) != null and randf() < dt * 1.5:
 			I.q = true
 			return I
 	if can_finish(f, o) and randf() < dt * (3.0 if f.bkey == "chameleon" else 1.2):
@@ -1487,162 +1554,160 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		sfx("roar", f, -4.0)
 		pop(o.x, GY + o.y - 235, Lang.t("leap_warn"), Color("#ff7a5a"))
 		return I
-	if f.st == "hurt":
-		if f.chain >= 2 and f.en >= 50 and randf() < dt * Dd.agg * 4:
-			I.bs = true
-		return I
-	if cut != null:
-		if cut.d == f and cut.stage == "wind":
-			if cut.ai_dec == -1:
-				cut.ai_dec = 1 if (not no_block and randf() < Dd.ub) else 0
-			if cut.ai_dec == 1 and cut.t > .25 + randf() * .1:
-				I.b = true
-		return I
-	ai.cd -= dt
-	ai.counter -= dt
-	ai.mode_t -= dt
-	_ai_pending(f, o, dt)
-	var no_blk: bool = no_block or ai.counter > 0
-	var try_block = func(dur: float) -> void:
-		if no_blk:
-			if d < 125:
-				if d < 92: I.pp = true
-				else: I.kp = true
-			else:
-				ai.mv = tw
-			return
-		ai.blk = dur
-		I.b = true
-	if ai.blk > 0:
-		if no_blk or b_cont > 1.5:
-			ai.blk = 0.0
-			try_block.call(0.0)
-			ai.cd = .2
-			return I
+	if o.shield_t > 0: return I
+	# Use the visible motion at startup to estimate whether contact is possible.
+	var toward := signf(o.x - f.x)
+	var edge: float = (Sea.DECK_L + 14 if map == "ship" else 50.0)
+	var room: float = f.x - edge if toward > 0 else W - edge - f.x
+	var armed: bool = f.wp != null
+	var reach: float = (D.WP[f.wp.type].r if armed else 68.0) * (1.25 if f.boss else 1.0) + 24.0
+	var kick_reach: float = 93.0 * (1.25 if f.boss else 1.0) + 24.0
+	var startup: float = D.WP[f.wp.type].a0 if armed else D.ATK.p.a0
+	var jab := _ai_contact(f, o, startup, reach) and f.thr == null
+	var kick := _ai_contact(f, o, D.ATK.k.a0, kick_reach)
+	var change_range: bool = ai.get("last", "") == "k" and ai.get("repeat", 0) >= 2 and o.y >= 0
+	if change_range and f.thr == null and o.st != "hurt":
+		kick = false
+	var grounded: bool = f.y >= 0 and o.y >= 0
+	var guard: bool = o.st == "block" and o.t > .55
+	var can_grab: bool = grounded and f.grab_cd <= 0 and o.st != "hurt" and not o.hidden
+	var no_blk: bool = no_block or ai.counter > 0 or b_cont >= 1.25 or f.y < 0
+	if not no_blk and ai.blk > 0:
 		ai.blk -= dt
 		I.b = true
 		return I
-	# combos: only press on when the strike actually landed (a whiffed string is a free punish).
-	# On a hit, alternate punch/kick: a mixed combo hits hardest and staggers longest.
-	# Against a guard, three punches in a row break it.
-	if (f.atk == "p" or f.atk == "k") and f.hit_done and f.combo < 2 and f.wp == null and randf() < dt * (6.0 + Dd.agg * 10.0):
-		var last: String = f.seq[-1] if f.seq.size() > 0 else ""
-		if o.st == "hurt":
-			if last == "p": I.kp = true
-			else: I.pp = true
-		elif o.st == "block" and last == "p":
-			I.pp = true
-	# ---- reactive layer (fast reflexes, scaled by difficulty) ----
-	var reach: float = 112.0 if f.wp != null else 92.0
-	# ultra into an opening: stunned, recovering from a whiff or in the air (a blocked ultra is wasted)
-	var opening: bool = o.st == "hurt" or (o.atk != "" and o.t > o.A.a1) or o.y < -30
-	if f.ul >= 100 and not ult_used and d < 300 and opening and f.atk == "" and o.st != "block" and randf() < dt * Dd.agg * 8:
+	ai.blk = 0.0
+	# One reaction roll per visible attack, after the difficulty's reaction delay.
+	if o.atk == "" or o.t < ai.get("wind_t", -1.0):
+		ai.reacted = false
+	ai.wind_t = o.t if o.atk != "" else -1.0
+	var reaction: float = Dd.iv * .42
+	if o.atk != "" and o.t >= reaction and o.t <= o.A.a1 and not ai.get("reacted", false):
+		ai.reacted = true
+		if not no_blk and d <= o.A.r + 36 and randf() < Dd.blk:
+			ai.blk = maxf(.12, o.A.a1 - o.t + .06)
+			ai.cd = ai.blk
+			ai.mode_t = 0.0
+			I.b = true
+			return I
+	var whiff: bool = o.atk != "" and not o.hit_done and o.t > o.A.a1
+	var opening: bool = o.st == "hurt" or whiff or o.y < -30
+	if f.ul >= 100 and not ult_used and f.y >= 0 and d < 300 and opening and randf() < dt * Dd.agg * 8:
 		I.ul = true
 		return I
-	# a turtling player gets grabbed
-	if o.st == "block" and o.t > .6 and d < 88 and f.grab_cd <= 0 and f.atk == "" and randf() < dt * Dd.agg * 5:
-		I.b = true; I.gb = true
+	if whiff and (jab or kick) and randf() < Dd.punish * dt * 12:
+		I.pp = jab; I.kp = not jab
+		ai.mode_t = 0.0; ai.mv = "none"
 		return I
-	var whiff: bool = o.atk != "" and not o.hit_done and o.t > o.A.a1 and d < reach + 20
-	if whiff and f.atk == "" and randf() < Dd.punish * dt * 12:
-		if d < reach: I.pp = true
-		else: I.kp = true
-		ai.mv = "none"
-		return I
-	if o.y < -40 and o.vy > -260 and d < 150 and f.atk == "" and randf() < Dd.agg * dt * 7:
+	if o.y < -40 and o.vy > -260 and kick and randf() < Dd.agg * dt * 7:
 		I.kp = true
 		return I
-	if o.atk != "" and o.t < o.A.a0 and d < o.A.r + 30 and f.atk == "" and randf() < Dd.blk * dt * 6:
-		try_block.call(.3)
+	if guard and can_grab and d < 88 and randf() < dt * Dd.agg * 4:
+		I.gb = true
 		return I
-	# ---- scripted modes chosen by the policy ----
+	# Commit to a short plan until it connects, expires or becomes unsafe.
 	if ai.mode_t > 0:
 		match ai.mode:
-			"antiair":
-				ai.mv = "none"
-				if o.y < -20 and d < 140: I.kp = true; ai.mode_t = 0.0
-			"punish":
-				ai.mv = "none"
-				if o.atk != "" and o.t > o.A.a1 and not o.hit_done: I.pp = true; ai.mode_t = 0.0
 			"rush":
-				ai.mv = tw
-				if d < reach - 6: I.pp = true; ai.mode_t = 0.0
-			"bait":
-				ai.mv = aw
-				if ai.mode_t < .15: ai.mode = "punish"; ai.mode_t = .45
+				if jab or kick:
+					I.pp = jab; I.kp = not jab
+				else: I[tw] = true
 			"grab":
-				ai.mv = tw
-				if d < 86 and f.grab_cd <= 0:
-					I.b = true; I.gb = true; ai.mode_t = 0.0
+				if not can_grab: ai.mode_t = 0.0
+				elif d < 86: I.gb = true
+				else: I[tw] = true
+			"antiair":
+				if o.y < -15 and o.vy > -260 and kick: I.kp = true
+			"bait":
+				if room > 42 and ai.mode_t > .23: I[aw] = true
+				elif whiff and (jab or kick):
+					I.pp = jab; I.kp = not jab
+		if I.pp or I.kp or I.gb:
+			ai.mode_t = 0.0
+			ai.cd = Dd.iv
+		ai.mv = "none"
+		return I
 	if ai.cd <= 0:
-		ai.cd = Dd.iv * (.6 + randf() * .8)
-		var R = randf()
-		var dr = null
-		for q in drops:
-			if q.landed and (q.type == "boots" or f.inv.size() < 4):
-				if not f.boss and (dr == null or absf(q.x - f.x) < absf(dr.x - f.x)): dr = q
-		var pr: Dictionary = brain.predict(Brain.dist_bucket(d)) if d < 320 else {}
-		if f.ul >= 100 and d < 320 and R < (.55 if opening else .12) and o.st != "block":
-			I.ul = true
-		elif f.hp < f.hpmax * .3 and o.ul >= 100 and not ult_used and d < 200 and R < .5:
-			ai.mv = aw   # low on health and the player's ultra is ready: keep out of reach
-			ai.cd = .35
+		ai.cd = Dd.iv * randf_range(.75, 1.25)
+		ai.mv = "none"
+		var roll := randf()
+		var pr: Dictionary = brain.predict(Brain.dist_bucket(d)) if d < 275 else {}
+		var response := ""
+		# Make room for a retreat, never walk backwards into a wall or off the ship.
+		var behind: bool = timer < 10 and f.hp / f.hpmax < o.hp / o.hpmax
+		var retreat: bool = room > 82 and d < 158 and not guard and not behind
+		var special: bool = f.en >= 100 and d < 215 and o.y > -55
+		if guard and can_grab and d < 165 and roll < Dd.agg:
+			response = "grab"
+		elif guard and jab and not armed:
+			response = "punch"
+		elif behind and d > 130:
+			response = "special" if special else "rush"
 		elif not pr.is_empty() and randf() < Dd.lrn * clampf(pr.conf * 1.5, 0, 1):
 			var allowed = func(r: String) -> bool:
-				if r == "block": return not no_blk
-				if r == "special": return f.en >= 100
-				if r == "grab": return f.grab_cd <= 0
+				match r:
+					"block": return not no_blk and not guard and d < 155
+					"back", "bait": return retreat
+					"special": return special
+					"grab": return can_grab and d < 150 and (guard or pr.best == "b")
+					"punch": return jab
+					"kick": return kick
+					"antiair": return d < 180 and (o.y < -15 or pr.best == "j")
 				return true
-			var resp: String = brain.choose(pr, Dd.eps, allowed)
+			response = brain.choose(pr, Dd.eps, allowed)
 			ai.read = pr.best
-			_ai_exec(resp, f, o, d, tw, aw, I, try_block)
 			_ai_close_pending(f, o)
-			ai.pend = {p=pr.p, resp=resp, t=.9, hf=f.hp, ho=o.hp}
-		elif f.grab_cd <= 0 and d < 88 and o.st != "ko" and R < .3 + Dd.agg * .3:
-			I.b = true; I.gb = true
-		elif f.en >= 100 and d < 240 and R < .6:
-			I.sp = true
-		elif dr != null and absf(dr.x - f.x) < 450 and R < .6:
-			ai.mv = "r" if dr.x > f.x else "l"
-			ai.cd = .5
-		elif d > (120.0 if f.wp != null else 100.0):
-			ai.mv = tw if R < .82 else ("j" if R < .92 else "none")
-		elif R < Dd.agg * .6:
-			I.pp = true; ai.mv = "none"
-		elif R < Dd.agg:
-			I.kp = true; ai.mv = "none"
-		elif R < Dd.agg + .15:
-			ai.mv = aw
-		else:
-			try_block.call(.3)
-	if ai.mv == "j":
-		I.up = true
-		ai.mv = tw
-	if ai.mv == tw and d < (110.0 if f.wp != null else 85.0) and ai.mode != "rush" and ai.mode != "grab":
+			ai.pend = {p=pr.p, resp=response, t=.9, hf=f.hp, ho=o.hp}
+		elif special and roll < .6:
+			response = "special"
+		elif not jab and not kick:
+			ai.mv = tw
+			if f.y >= 0 and not f.boss and d > 175 and d < 335 and roll > .90:
+				I.up = true
+			if d > 235 and not f.boss and roll < .38:
+				var closest := 180.0
+				for q in drops:
+					if not q.landed or (q.type != "boots" and f.inv.size() >= 4): continue
+					var dx: float = q.x - f.x
+					if absf(dx) < closest and (dx * toward > 0 or room > absf(dx) + 68):
+						closest = absf(dx)
+						ai.mv = "r" if dx > 0 else "l"
+		elif can_grab and d < 86 and roll < .08:
+			response = "grab"
+		elif roll < Dd.agg or opening or (no_blk and not retreat):
+			response = "punch" if jab and (not kick or randf() < .56) else "kick"
+		elif retreat and (no_blk or roll < Dd.agg + .16):
+			response = "back"
+		else: response = "block"
+		match response:
+			"block":
+				ai.blk = .25
+				I.b = true
+			"back": ai.mv = aw
+			"punch": I.pp = true
+			"kick": I.kp = true
+			"special": I.sp = true
+			"grab", "rush", "bait", "antiair":
+				ai.mode = response
+				ai.mode_t = .48 if response in ["bait", "antiair"] else .7
+				ai.mv = aw if response == "bait" else ("none" if response == "antiair" else tw)
+	if ai.mv == aw and room < 40: ai.mv = "none"
+	if ai.mv == tw and (jab or kick) and ai.mode == "":
 		ai.mv = "none"
-	if ai.mv == "r": I.r = true
-	if ai.mv == "l": I.l = true
+		ai.cd = minf(ai.cd, Dd.iv * .45)
+	if ai.mv != "none": I[ai.mv] = true
 	return I
 
-func _ai_exec(resp: String, f, o, d: float, tw: String, aw: String, I: Dictionary, try_block: Callable) -> void:
-	ai.mode = ""
-	ai.mode_t = 0.0
-	match resp:
-		"block": try_block.call(.38); ai.cd = .4
-		"back": ai.mv = aw; ai.cd = .3
-		"punch":
-			if d < 95: I.pp = true; ai.mv = "none"
-			else: ai.mode = "rush"; ai.mode_t = .6
-		"kick":
-			if d < 118: I.kp = true; ai.mv = "none"
-			else: ai.mv = tw
-		"antiair": ai.mode = "antiair"; ai.mode_t = .7; ai.mv = "none"
-		"special":
-			if f.en >= 100: I.sp = true
-			else: I.kp = true
-		"grab": ai.mode = "grab"; ai.mode_t = .8
-		"bait": ai.mode = "bait"; ai.mode_t = .4
-		"rush": ai.mode = "rush"; ai.mode_t = .6
+# Predict a short time ahead using current velocity only, including gravity and landing.
+func _ai_contact(f, o, delay: float, reach: float) -> bool:
+	var lead: float = delay
+	if o.st == "walk" and not f.boss:
+		lead *= [.15, .48, .9][diff]
+	var rel: float = o.x + o.vx * lead - f.x
+	var y: float = minf(0, o.y + o.vy * delay + 950 * delay * delay)
+	var fy: float = minf(0, f.y + f.vy * delay + 950 * delay * delay)
+	if f.y < 0: rel -= f.vx * delay
+	return absf(rel) <= reach and rel * (o.x - f.x) >= 0 and absf(y - fy) <= 88
 
 func _ai_pending(f, o, dt: float) -> void:
 	if ai.pend == null:
@@ -1678,25 +1743,39 @@ func reset_fighters() -> void:
 		F[0].nick = Net.nicks[0]
 		F[F.size() - 1 if coop else 1].nick = Net.nicks[1]
 
+func _clear_attacks() -> void:
+	for pr in proj: Sfx.stop(pr.snd)
+	proj = []
+	spikes = []; strikes = []; pilot = null; boxes = []; lizard = null; turrets = []; waves = []; shells = []
+	for f in F:
+		f.extra = null
+		f.atk = ""
+		f.buf = ""
+		if f.st == "atk" or f.st in BOSS_STATES or f.st == "leap":
+			f.hidden = false
+			set_st(f, "idle")
+
 func start_round() -> void:
+	_clear_attacks()
+	round_winner = -1
+	hitstop = 0.0; slow = 0.0; shake = 0.0; white = 0.0; blur.t = 0.0
+	quake = {}; shock = []; flash_t = 0.0
+	block_was = false; move_was = 0
 	var keep = [F[0].ul, F[1].ul] if round_n > 1 else [0.0, 0.0]
 	reset_fighters()
 	F[0].ul = keep[0]; F[1].ul = keep[1]
 	if pending_wp != "":
 		F[0].inv.append({type=pending_wp, hits=0, n=D.THROW[pending_wp].n} if D.THROW.has(pending_wp) else {type=pending_wp, hits=0})
-		F[0].cur = 0
+		F[0].cur = F[0].inv.size() - 1
 		F[0].equip()
 		pending_wp = ""
 	fixed_day()
 	timer = 60.0
-	ph = "intro"; pT = 0.0
+	ph = "intro"; pT = 0.0; msg_kind = ""
 	cut = null; grab = null; fin = null; fin_fx = []; lizard = null
 	map = match_map; boss_fight = false
 	props = _make_props(map)
 	sea.reset()
-	spikes = []; strikes = []; pilot = null; boxes = []; turrets = []; waves = []; shells = []
-	for pr in proj: Sfx.stop(pr.snd)
-	proj = []
 	if not boss_seen and not boss_plan.is_empty() and round_n > boss_plan.round:
 		boss_plan.round = round_n
 	drops = []; drop_t = 3 + randf() * 3
@@ -1707,6 +1786,40 @@ func start_round() -> void:
 	ai = {cd=.6, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 	parts = []; pops = []
 	msg = ""
+
+# A bonus fight has its own health and inventory. Resume at neutral spacing
+# with the resources both fighters had, without carrying over a cutscene pose.
+func _save_duel() -> void:
+	interrupted = {timer=timer, day=day_p, props=props.duplicate(true), drops=drops.duplicate(true),
+		drop_t=drop_t, used=ult_used, first=first_hit, fighters=[]}
+	for f in F:
+		interrupted.fighters.append({hp=f.hp, en=f.en, ul=f.ul, inv=f.inv.duplicate(true),
+			cur=f.cur, boots=f.boots, grab_cd=f.grab_cd, sp_cd=f.sp_cd, rain=f.rain,
+			rain_seen=f.rain_seen, rain_t=f.rain_t, rage_said=f.rage_said})
+
+func _resume_duel() -> void:
+	start_round()
+	if interrupted.is_empty(): return
+	timer = interrupted.timer
+	day_p = interrupted.day
+	props = interrupted.props
+	drops = interrupted.drops
+	drop_t = interrupted.drop_t
+	ult_used = interrupted.used
+	first_hit = interrupted.first
+	for f in F:
+		var saved: Dictionary = interrupted.fighters[f.i]
+		for key in saved: f.set(key, saved[key])
+		f.lag = f.hp
+		f.equip()
+	interrupted = {}
+
+func _choose_map() -> String:
+	if map_mode != "random": return map_mode
+	var options = D.MAP_IDS.duplicate()
+	if options.size() > 1: options.erase(last_random_map)
+	last_random_map = options.pick_random()
+	return last_random_map
 
 func start_match() -> void:
 	Poki.commercial_break(func():
@@ -1721,7 +1834,7 @@ func start_match() -> void:
 		_queue_warm()
 		day_p = 0.0
 		boss_mode = false
-		match_map = D.MAP_IDS[randi() % D.MAP_IDS.size()] if map_mode == "random" else map_mode
+		match_map = _choose_map()
 		sea.new_match()
 		start_round()
 		brain.new_match()
@@ -1751,9 +1864,13 @@ func start_boss(id: int) -> void:
 		ui.hide_all())
 
 func end_round(w: int, why: String) -> void:
+	if ph == "end" or ph == "over": return
+	round_winner = w
 	ph = "end"; pT = 0.0
+	_clear_attacks()
 	if w == 0: Haptics.play("win_round")
 	elif w == 1: Haptics.play("lose_round")
+	if not mp_playing and not ai.is_empty(): _ai_close_pending(F[1], F[0])
 	_arena_mood(w)
 	for f in F: f.leak = 0.0
 	if coop:
@@ -1806,7 +1923,11 @@ func quit_to_menu() -> void:
 	boss_mode = false
 	paused = false
 	Poki.gameplay_stop()
+	_clear_attacks()
 	ph = "menu"; cut = null; grab = null; fin = null; fin_fx = []; drops = []
+	interrupted = {}; quake = {}; shock = []; props = []; parts = []; pops = []; calls = []
+	loading = null; boss_mode = false; slow = 0.0; hitstop = 0.0
+	sea.reset()
 	reset_fighters()
 	ui.show_menu()
 
@@ -1837,6 +1958,9 @@ func _hold_min(L: Dictionary) -> float:
 		return 4.7
 	return 1.2
 
+func ready_time() -> float:
+	return .85 if round_n > 1 and not boss_fight else 1.2
+
 func step(dt: float) -> void:
 	if loading != null:
 		var L: Dictionary = loading
@@ -1848,7 +1972,7 @@ func step(dt: float) -> void:
 			if L.t >= .95:
 				L.ph = "hold"; L.t = 0.0
 				if L.get("boss", false): boss_enter()
-				elif L.get("back", false): start_round()
+				elif L.get("back", false): _resume_duel()
 				elif L.get("ship", false): sea.board()
 		elif L.ph == "hold":
 			# leaves only when every sound is synthesised and every sprite drawn once;
@@ -1860,8 +1984,10 @@ func step(dt: float) -> void:
 			loading = null
 			pT = 0.0
 			Poki.gameplay_start()
-		if loading != null and loading.ph != "out":
-			return
+		# The ship already sets ph to fight. Wait for the curtain before taking input,
+		# running the clock or letting the AI attack. Start the intro only once.
+		if loading != null: return
+		_read_input() # discard presses made while the arena was covered
 	pT += dt; msg_t += dt
 	var fight = ph == "fight"
 	if tod_mode == "cycle" and ph != "menu" and ph != "over" and ph != "sel":
@@ -1888,7 +2014,7 @@ func step(dt: float) -> void:
 	var b = F[1]
 	var c = F[2] if coop else null   # co-op: player 2, steered from the other device
 	var p2 = c if coop else b
-	if fight and cut == null and a.st != "hurt" and a.st != "ko" and not mp_playing:
+	if fight and cut == null and fin == null and grab == null and a.st not in ["hurt", "ko"] and not mp_playing:
 		var dist = Brain.dist_bucket(absf(a.x - b.x))
 		var ev = ""
 		if pi.gb and a.grab_cd <= 0: ev = "g"
@@ -1902,7 +2028,7 @@ func step(dt: float) -> void:
 			if mv != 0 and mv != move_was and a.atk == "":
 				ev = "a" if (mv > 0) == (b.x > a.x) else "r"
 			move_was = mv
-		if ev != "":
+		if ev != "" and (a.atk == "" or (ev in ["p", "k"] and a.atk in ["p", "k"] and a.t > a.A.a0 and a.buf == "")):
 			brain.learn(ev, dist)
 	block_was = pi.b
 	if raw.pp: a.last_p = clk
@@ -1914,8 +2040,8 @@ func step(dt: float) -> void:
 	var ii = none
 	var i2 = none
 	if mp_playing:
-		if fight and not cut_combo and grab == null and not (cut != null and cut.a == p2): i2 = raw2
-	if (not mp_playing or coop) and fight and not cut_combo and grab == null:
+		if fight and not cut_combo and fin == null and grab == null and not (cut != null and cut.a == p2): i2 = raw2
+	if (not mp_playing or coop) and fight and not cut_combo and fin == null and grab == null and not ai.get("passive", false):
 		ii = ai_input(b, foe(b), dt)
 	if not coop:
 		ii = i2 if mp_playing else ii
@@ -1934,7 +2060,7 @@ func step(dt: float) -> void:
 		upd(c, b, i2, dt)
 		_separate(c, b)
 	_separate(a, b)
-	if fight and cut == null and grab == null:
+	if fight and cut == null and grab == null and fin == null:
 		drop_t -= dt
 		if drop_t <= 0 and drops.filter(func(q): return q.type != "mag").size() < (3 if boss_fight else 2):
 			drop_t = (3.0 + randf() * 2.0) if boss_fight else (6 + randf() * 5)
@@ -1974,7 +2100,7 @@ func step(dt: float) -> void:
 				continue
 			var bag: bool = d.type != "boots"
 			for f in F:
-				if not f.boss and (not bag or f.inv.size() < 4) and not (f.st in ["ko", "hurt", "ult", "flee", "fin", "fin_d", "grab", "grabbed", "win", "leave"]) and f.atk == "" and f.y > -20 and absf(f.x - d.x) < 38:
+				if fight and cut == null and grab == null and fin == null and not f.boss and (not bag or f.inv.size() < 4) and not (f.st in ["ko", "hurt", "ult", "flee", "fin", "fin_d", "grab", "grabbed", "win", "leave"]) and f.atk == "" and f.y > -20 and absf(f.x - d.x) < 38:
 					if bag:
 						var item = {type="gloves", t=D.ITEM_DUR} if d.type == "gloves" else {type=d.type, hits=0}
 						if D.THROW.has(d.type): item["n"] = D.THROW[d.type].n
@@ -1993,38 +2119,40 @@ func step(dt: float) -> void:
 					break
 	drops = drops.filter(func(d): return d.life > 0)
 	if ph == "intro":
-		if pT < .05 and msg == "":
+		if msg == "":
 			if boss_fight: say("boss_intro", {}, "ult") if F[1].bkey == "boss" else say("n_" + F[1].bkey, {}, "ult")
-			else: say("round", {n=round_n, tod=Lang.t(day.name)})
-		if pT > 1.3 and msg_kind != "go" and F[1].st != "enter":
+			else:
+				var place = Lang.t(day.name) if map == "canyon" else Lang.t("map_" + map)
+				say("round", {n=round_n, tod=place})
+		if pT > ready_time() and msg_kind != "go" and F[1].st != "enter":
 			say("go", {}, "go")
-		if pT > 1.9 and F[1].st != "enter":
+		if pT > ready_time() + .55 and F[1].st != "enter":
 			ph = "fight"; msg = ""
 	elif fight:
-		if cut == null:
-			timer -= dt
+		if cut == null and grab == null and fin == null:
+			timer = maxf(0.0, timer - dt)
 			var why = Lang.t("ult_ko") if ult_ko else Lang.t("ko")
 			if a.finished or b.finished: why = Lang.t("fin_done")
-			if fin != null:
-				pass
-			elif coop:
+			if coop:
 				if b.boss and b.flee_done: end_round(0, Lang.t("bdeath_" + b.bkey))
 				elif a.hp <= 0 and c.hp <= 0 and a.st != "rise" and c.st != "rise": end_round(1, Lang.t("bwin_" + b.bkey if b.bkey != "boss" else "boss_won"))
 				elif timer <= 0:
-					timer = 0.0
 					end_round(1, Lang.t("time_up"))
+			elif a.hp <= 0 and b.hp <= 0:
+				end_round(-1, Lang.t("draw"))
 			elif a.hp <= 0:
 				if can_revive() and not a.finished: offer_revive()
 				else: end_round(1, Lang.t("bwin_" + b.bkey if b.bkey != "boss" else "boss_won") if boss_fight else why)
 			elif b.boss and b.flee_done: end_round(0, Lang.t("bdeath_" + b.bkey))
 			elif b.hp <= 0 and not b.boss: end_round(0, why)
-			elif not boss_seen and not boss_plan.is_empty() and round_n == boss_plan.round and 60.0 - timer >= boss_plan.at and grab == null and fin == null and a.st != "ko" and b.st != "ko":
-				boss_summon()
+			elif b.boss and b.hp <= 0:
+				pass # let the boss exit animation finish
 			elif timer <= 0:
-				timer = 0.0
 				var pa: float = a.hp / a.hpmax
 				var pb: float = b.hp / b.hpmax
 				end_round(0 if pa > pb else (1 if pb > pa else -1), Lang.t("draw") if pa == pb else Lang.t("time_up"))
+			elif not boss_seen and not boss_plan.is_empty() and round_n == boss_plan.round and 60.0 - timer >= boss_plan.at:
+				boss_summon()
 	elif ph == "boss_in":
 		_quake_step(dt)
 	elif ph == "voyage":
@@ -2042,18 +2170,21 @@ func step(dt: float) -> void:
 	elif ph == "end" and pT > 3 and boss_fight and boss_mode:
 		ph = "over"
 		Poki.gameplay_stop()
-		var bw: bool = F[1].hp <= 0
+		var bw: bool = round_winner == 0
 		var ba = names()
 		ba["b"] = Lang.t("n_" + F[1].bkey)
 		ba["r"] = Lang.bunty(D.REWARD.boss)
 		ba["g"] = D.CHARS[sel[0]].g
-		ui.show_result(Lang.t("bwin_title" if bw else "blose_title"), Lang.t("bwin_text" if bw else "blose_text", ba))
+		if round_winner < 0:
+			ui.show_result(Lang.t("draw"), Lang.t("boss_draw", ba))
+		else:
+			ui.show_result(Lang.t("bwin_title" if bw else "blose_title"), Lang.t("bwin_text" if bw else "blose_text", ba))
 		boss_mode = false
 		boss_fight = false
 		match_map = "canyon"
 		reset_fighters()
 	elif ph == "end" and pT > 3 and boss_fight:
-		# the boss bout is a bonus: it never counts as a round, the interrupted round is replayed
+		# the boss bout is a bonus: it never counts as a round, the interrupted duel resumes
 		if loading == null:
 			Poki.gameplay_stop()
 			loading = {t=0.0, ph="in", n=randi() % 20, done=0.0, back=true}
@@ -2061,7 +2192,7 @@ func step(dt: float) -> void:
 		start_leave(F[1], F[0])
 	elif ph == "end" and F[1].st == "leave" and not F[1].flee_done and pT < 7.0:
 		pass
-	elif ph == "end" and pT > 3:
+	elif ph == "end" and not boss_fight and pT > (3.0 if wins.max() >= 2 else 2.15):
 		if (wins[0] >= 2 or wins[1] >= 2) and mp_playing:
 			mp_over(wins)
 		elif wins[0] >= 2 or wins[1] >= 2:
@@ -2115,16 +2246,17 @@ func step(dt: float) -> void:
 	for p in pops:
 		p.t += dt; p.y -= 40 * dt
 	pops = pops.filter(func(p): return p.t < 1.2)
-	_update_proj(dt)
+	if ph == "fight" and cut == null and grab == null and fin == null:
+		_update_proj(dt)
 	_update_arena(dt)
 	for sw in shock: sw.t += dt
 	shock = shock.filter(func(q): return q.t < .6)
 
 func _process(delta: float) -> void:
-	now += delta
 	var dt: float = min(.033, delta)
 	var rdt = dt
 	if not paused:
+		now += delta
 		if slow > 0:
 			slow -= dt; dt *= .3
 		if mp_playing and Net.is_client(): guest_step(rdt)
@@ -2140,22 +2272,22 @@ func _process(delta: float) -> void:
 		if cut != null: zt = 1.45 if cut.stage == "combo" else 1.18
 		elif grab != null: zt = 1.5
 		elif fin != null: zt = 1.4
-		zoom += (zt - zoom) * min(1.0, rdt * 6)
-		lb += ((50.0 if c != null else 0.0) - lb) * min(1.0, rdt * 8)
+		zoom += (zt - zoom) * (1.0 - exp(-rdt * 6))
+		lb += ((50.0 if c != null else 0.0) - lb) * (1.0 - exp(-rdt * 8))
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
-		cine += ((1.0 if in_cine else 0.0) - cine) * min(1.0, rdt * 7)
-		obj_a += ((0.0 if c != null else 1.0) - obj_a) * min(1.0, rdt * 5)
+		cine += ((1.0 if in_cine else 0.0) - cine) * (1.0 - exp(-rdt * 7))
+		obj_a += ((0.0 if c != null else 1.0) - obj_a) * (1.0 - exp(-rdt * 5))
 		var hide_pad: bool = grab != null or fin != null or ph in ["boss_in", "voyage"]
-		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * min(1.0, rdt * 7)
-		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * min(1.0, rdt * 7)
+		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * (1.0 - exp(-rdt * 7))
+		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * (1.0 - exp(-rdt * 7))
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else _mid_x())
 		var hw = W / (2 * zoom)
 		var hh = H / (2 * zoom)
 		var vg: bool = ph == "voyage"
 		if vg: mx = Sea.PLANK_X - 60
-		zx += (clampf(mx if (c != null or vg) else W / 2, hw, W - hw) - zx) * min(1.0, rdt * (2.5 if vg else 8.0))
-		zy += (clampf(GY - 120 if c != null else (H / 2 - 30 if vg else H / 2), hh, H - hh) - zy) * min(1.0, rdt * (2.5 if vg else 8.0))
-		cam_x += (clampf(_mid_x(), 0, W) - cam_x) * min(1.0, rdt * 3)
+		zx += (clampf(mx if (c != null or vg) else W / 2, hw, W - hw) - zx) * (1.0 - exp(-rdt * (2.5 if vg else 8.0)))
+		zy += (clampf(GY - 120 if c != null else (H / 2 - 30 if vg else H / 2), hh, H - hh) - zy) * (1.0 - exp(-rdt * (2.5 if vg else 8.0)))
+		cam_x += (clampf(_mid_x(), 0, W) - cam_x) * (1.0 - exp(-rdt * 3))
 	_upd_day()
 	_apply_camera()
 	_apply_light()
@@ -2167,7 +2299,7 @@ func _process(delta: float) -> void:
 	fx.queue_redraw()
 	overlay.queue_redraw()
 	if loading == null or not loading.get("ship", false): load_sea.visible = false
-	hud.modulate.a = 1.0 - cine
+	hud.modulate.a = (1.0 - cine) * (smoothstep(0, .2, pT) if ph == "intro" else 1.0)
 	hud.queue_redraw()
 	if ui: ui.tick()
 
@@ -2192,10 +2324,9 @@ func _apply_camera() -> void:
 		var piv = Vector2(W / 2, GY)
 		cam = Transform2D(sea.tilt, piv + Vector2(0, sea.heave)) * Transform2D(0, -piv) * cam
 	world.transform = cam
-	var sh = Vector2.ZERO
-	if shake > .3:
-		sh = Vector2((randf() - .5) * shake, (randf() - .5) * shake)
-	var cam_s = Transform2D(0, sh) * cam
+	if not paused:
+		shake_offset = Vector2((randf() - .5) * shake, (randf() - .5) * shake) if shake > .3 else Vector2.ZERO
+	var cam_s = Transform2D(0, shake_offset) * cam
 	fx.transform = cam_s
 	# fighter layer: rendered at the real screen resolution for crisp edges
 	var sc: float = clampf(get_viewport().get_final_transform().get_scale().x, 1.0, 2.0)
@@ -2355,6 +2486,8 @@ func _draw_overlay() -> void:
 ## Summon cinematic (about 3.6 s): the ground cracks open, the rival is lifted and floats away,
 ## the canyon slowly turns burgundy, then the hell loading screen wipes in.
 func boss_summon() -> void:
+	_save_duel()
+	_clear_attacks()
 	Haptics.play("quake")
 	boss_id = boss_plan.get("id", D.BOSS_ID)
 	ph = "boss_in"
@@ -2850,6 +2983,7 @@ func can_revive() -> bool:
 	return not mp_playing and bunty >= D.REVIVE_PRICE and revives < D.REVIVE_MAX and cut == null
 
 func offer_revive() -> void:
+	_clear_attacks()
 	ph = "revive"
 	pT = 0.0
 	msg = ""
@@ -3030,9 +3164,12 @@ func _near_pickable(f):
 			best = p
 	return best
 
+func _can_swap(f) -> bool:
+	return ph == "fight" and not f.boss and f.hp > 0 and f.atk == "" and f.st in ["idle", "walk", "block"] and cut == null and grab == null and fin == null
+
 ## Q next to a rock / snowball / pot / barrel lifts it; Punch throws it.
 func try_pickup(f) -> bool:
-	if f.boss or f.st == "grab" or f.st == "grabbed" or ph != "fight":
+	if not _can_swap(f):
 		return false
 	var p = _near_pickable(f)
 	if p == null:
@@ -3052,7 +3189,7 @@ func try_pickup(f) -> bool:
 
 ## Fighters knocked flying (grab throws, rams, big hits) crash into hazards: cactus, snowman, lantern, crates.
 func _hazard_check(f, o) -> void:
-	if f.st != "hurt" or absf(f.vx) < 240 or f.y < -150 or f.hp <= 0:
+	if ph != "fight" or f.st != "hurt" or absf(f.vx) < 240 or f.y < -150 or f.hp <= 0:
 		return
 	for p in props:
 		if not p.hz or p.broken or p.cd > 0:
@@ -3137,6 +3274,7 @@ func _update_arena(dt: float) -> void:
 	if map == "port" and randf() < dt * .08:
 		flash_t = .1
 		sfx("boom", Vector2(randf() * W, -200), -18.0)
+	if ph != "fight" or cut != null or grab != null or fin != null: return
 	# Frost's ice spikes
 	for s in spikes:
 		s.t += dt
@@ -3219,7 +3357,7 @@ const SPIKE_W := .35
 
 ## Direct damage from boss specials and arena hazards. Blocking halves it; a shield or a revive ignores it.
 func _deal(f, o, dm: float, dir: float, stun: float, kbx: float, kby: float) -> void:
-	if o.shield_t > 0 or o.st == "rise" or o.st == "ult" or o.hidden or o.st == "ko" or cut != null or grab != null or fin != null:
+	if ph != "fight" or o.shield_t > 0 or o.st == "rise" or o.st == "ult" or o.hidden or o.st == "ko" or cut != null or grab != null or fin != null:
 		return
 	if o.st in DEATH_STATES or o.st == "flee":
 		return
@@ -4773,7 +4911,7 @@ func avail_of(f, o) -> Dictionary:
 	return {
 		left=free, right=free, jump=free and f.y >= 0, punch=free or (ring and f.wp == null), kick=free,
 		block=free or ring, special=free and (f.en >= 100 or (f.ch.get("turret", false) and f.tur_cd <= 0 and not has_turret(f))), ultra=free and f.ul >= 100 and not ult_used,
-		grab=free and f.grab_cd <= 0, swap=free and (f.inv.size() > 1 or _near_pickable(f) != null),
+		grab=free and f.grab_cd <= 0, swap=_can_swap(f) and (not f.inv.is_empty() or _near_pickable(f) != null),
 		finish=can_finish(f, o), parry=ring and f.wp == null,
 	}
 

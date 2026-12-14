@@ -9,6 +9,12 @@ Godot 4.3+ port of the HTML fighting game (`../index.html`). One project builds 
 | **Android** | APK, landscape, immersive | `build/android/dust-and-steel.apk` |
 | **macOS / Windows / Linux** | Regular desktop version | `build/…` |
 
+## Duels and movement
+
+The bot estimates where a moving fighter will be at contact. It can step in against a sustained guard, punish a missed strike and retreat when there is room. Reaction time varies with difficulty. The bot gets one chance to react to a visible incoming attack.
+
+Footsteps follow the distance travelled. A change of direction reverses the stride, and the knees absorb landings. Pausing a solo fight freezes the camera, including any impact shake. The menu layout and controls stay the same.
+
 ## Build
 1. Install Godot 4.3+ and its export templates (Editor → Manage Export Templates).
 2. For Android: Java 17 + Android SDK, set in Editor Settings → Export → Android. Godot creates a debug keystore; for Google Play set a release keystore in the Android preset.
@@ -34,6 +40,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/fighter.gd` | fighter state + target pose |
 | `scripts/draw.gd` | procedural fighters, weapons, items |
 | `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
+| `scripts/landscapes.gd` | parallax, windmills, waterfalls and props for Steppe and Grotto |
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot |
 | `scripts/lang.gd` | EN/RU strings |
@@ -83,7 +90,7 @@ or a revive when knocked out: fixed price 50, a 6-second countdown, at most 2 re
 Revive = pillar of light, the fighter stands up with half HP and a short shield.
 
 ## Boss bout is a bonus
-Beating (or losing to) Inferno never counts as a round: the interrupted round with the chosen opponent is replayed.
+A surprise boss leaves the round score unchanged. The original fighters return at neutral spacing with their previous health, energy, ultra meters, inventory and remaining time. A timeout compares the fraction of health remaining. A draw gives neither side a point.
 
 ## Real loading
 The loading screen synthesises every sound and draws every sprite once; the bar shows real progress.
@@ -103,10 +110,11 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 2. Each release: raise `version/code` in `export_presets.cfg`, commit, then push a tag: `git tag v1.5.2 && git push origin v1.5.2`. The version name is taken from the tag. You can also start it by hand from the Actions tab ("Run workflow").
 
 ## Arenas, arena objects and bosses
-- **Arenas:** Canyon, Snow Pass, Bamboo Temple and Storm Port, each with its own light. Pick one on the select screen or leave it on Random.
+- Pick Canyon, Snow Pass, Bamboo Temple, Storm Port, Sunny Beach, Steppe or Grotto. All seven are available in LAN voting. Random avoids repeating the previous random pick during a session.
+- In **Steppe**, hay bales break on impact and return after a delay. In **Grotto**, a collision with the crystals briefly slows the fighter.
 - **Arena objects:**
   - Hazards: cactus, snowman, lantern and crates. A fighter knocked into one takes damage. A grab throws the enemy at the nearest hazard. Snowmen, lanterns and crates break and come back later.
-  - Things to pick up: rock, snowball, pot and barrel. Press Q next to one to pick it up, then Punch to throw it. The bot does this too.
+  - Things to pick up: rock, snowball, pot, coconut and barrel. Press Q next to one to pick it up, then Punch to throw it. The bot does this too.
 - **Bosses:** open them from the **Bosses** button, or meet one at random in the middle of a match.
 
 | Boss | Arena | Mechanics | Defeat |
@@ -250,7 +258,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Ship loading screen**: the sea is a shader (`shaders/sea_load.gdshader`) that moves with the curtain, with a night sky, stars, moon, moon path and foam, so no strip of sea stays over the beach or the deck. The ship sways, leaves a wake, sprays at the bow and has a stern lantern.
 - **Arena objects and dropped items** are drawn in their own layer through the fighters' light shader: they get the map's ambient, shade, rim light and fire glow, plus a slow sheen. The fighters' ground shadows are drawn above that layer.
 
-## Turrets, fighters for Bunty, sea bosses, entrances, co-op vs a boss, nicknames (1.11.0)
+## Turrets, fighters for Bunty, sea bosses, entrances, co-op vs a boss, nicknames (1.12.0)
 - **Gunner** (player side) and **Sentry** (enemy side) set up a **turret** with Special: it unfolds an arm's length ahead and fires bursts of tracers at the enemy. Ammo is shared (24, shown on the HUD bar); when it runs out the turret blinks "out of ammo" and a **magazine floats down from the sky** on an orange parachute. Only its owner can pick it up (+12). Three hits smash the turret; after that the next one is ready 5 s later. The bot sets up its turret from range, walks to its magazines and backs off when hurt. Finishers: two turrets and a hail of tracers.
 - **Fighters for Bunty**: **Panda** (250, slowly heals itself after 3 s out of trouble, up to 75 % HP) and **Raven** (350, a second jump in the air with a flap of feathers). On the select screen a locked fighter shows a padlock and its price; a tap buys it when there is enough Bunty. Both have their own finishers.
 - **Sea bosses**: **Riptide** (Отлив, beach): dives into the sand, chases you as a fin and bursts up; calls a wave that rolls across the beach. Dies by sinking into the sea. **Captain Squall** (Капитан Шквал, ship deck): calls cannon fire on marked spots and throws an anchor on a chain that pulls you to him. Dies by running to the rail and going overboard.
@@ -258,3 +266,15 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Co-op in multiplayer**: in the lobby pick **"Together vs a boss"**, choose fighters, then vote for the boss. Both players fight one boss with **twice its HP**; the boss goes after the nearest player still standing. A fallen player gets up after 9 s with 35 % HP while the partner fights on; both down, or time up, and the boss wins. On the ship a player who falls overboard climbs back aboard. Fighters are `[player 1, boss, player 2]`; the guest steers fighter 2 (`game.coop`, `game.foe()`, `game.foes_of()`).
 - **Profile**: the multiplayer menu has a nickname field (saved, up to 16 letters). Nicknames are exchanged when the players connect and shown in the lobby and over the HUD bars.
 - Tests: `tools/extra_test.gd` (shop, turret, magazines, Panda, Raven, sea bosses, co-op played locally); `tools/net_test.gd -- host coop` / `-- guest coop` plays co-op over the network.
+
+## Checking duel flow
+
+Use a test profile. The game stores settings and match history as it plays.
+From the Godot project folder, run the following checks with a fixed simulation rate.
+
+~~~sh
+godot --headless --fixed-fps 60 --path . -s tools/flow_test.gd
+godot --headless --fixed-fps 60 --path . -s tools/arena_test.gd
+~~~
+
+The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
