@@ -136,9 +136,114 @@ static func lit_props(g, pn: Pen) -> void:
 	for d in g.drops:
 		Art.drop(pn, d, now, 1)
 	pn.tint = Color(0, 0, 0, 0)
+	for q in g.turrets:
+		if q.ph == "set" and q.owner < g.F.size():
+			Art.turret(pn, q, g.F[q.owner].ch, now)
 
-## Glowing cracks spreading across the floor during the boss summon.
+## Riptide's fin and waves, the Captain's cannon fire, anchor chain and rope, and the other bosses' entrances.
+static func _sea_boss_fx(g, pn: Pen, now: float) -> void:
+	for f in g.F:
+		if not f.boss:
+			continue
+		var sc: float = f.ch.get("scale", 1.0)
+		# a fin cutting through the sand (dive, sink) or the surf (entrance)
+		if f.hidden and (f.st == "dive" or f.st == "sink" or (f.st == "enter" and f.bkey == "shark")):
+			var fx0 = Vector2(f.x, GY + 2)
+			var wob: float = sin(now * 12.0) * 2.0
+			pn.poly(PackedVector2Array([fx0 + Vector2(-f.face * 26, 0), fx0 + Vector2(f.face * 6 + wob, -46 * sc), fx0 + Vector2(f.face * 22, 0)]), f.ch.mainD)
+			pn.line(fx0 + Vector2(-f.face * 4, -30 * sc), fx0 + Vector2(f.face * 8 + wob, -44 * sc), f.ch.main, 3)
+			pn.ellipse(fx0, 40, 6, Color("#c8aa6a") if g.map == "beach" and f.st != "enter" else Color(.85, .95, 1, .7))
+		if f.st == "enter":
+			match f.bkey:
+				"boss":
+					if not f.sp.get("hit", false):
+						var mc = Vector2(f.x, GY + f.y - 100 * sc)
+						pn.circ(mc, 90, Color(1, .45, .1, .25))
+						pn.circ(mc, 60, Color(1, .7, .2, .35))
+						for i in 5:
+							var tl = mc + Vector2(60 + i * 30, -50 - i * 26)
+							pn.circ(tl, 30 - i * 5, Color(1, .5 + i * .08, .15, .4 - i * .06))
+				"frost":
+					if f.hidden:
+						var k: float = clampf(f.t / 1.0, 0, 1)
+						var ic = Vector2(f.sp.tx, GY)
+						var hh: float = 230.0 * k
+						pn.poly(PackedVector2Array([ic + Vector2(-60, 0), ic + Vector2(-70, -hh * .6), ic + Vector2(-30, -hh), ic + Vector2(40, -hh * .9), ic + Vector2(70, -hh * .5), ic + Vector2(60, 0)]), Color(.75, .92, 1, .75))
+						pn.line(ic + Vector2(-30, -hh * .8), ic + Vector2(-10, -hh * .2), Color(1, 1, 1, .7), 3)
+				"thunder":
+					if f.y < -2:
+						for d2 in [-1.0, 1.0]:
+							var jp = Vector2(f.x + d2 * 22 * sc + 10, GY + f.y - 160 * sc)
+							pn.tri(jp + Vector2(-9, 0), jp + Vector2(9, 0), jp + Vector2(0, 50 + sin(now * 40.0) * 10), Color(1, .75, .3, .85))
+							pn.tri(jp + Vector2(-5, 0), jp + Vector2(5, 0), jp + Vector2(0, 30), Color(1, 1, .8, .9))
+				"confetti":
+					# the circus cannon at the edge of the arena
+					var cb = Vector2(W - 20, GY)
+					var rec: float = 10.0 if f.sp.get("shot", false) and f.t < .45 else 0.0
+					pn.circ(cb + Vector2(-10, -18), 20, Color("#3a2a4a"))
+					pn.push(Transform2D(-2.6, cb + Vector2(rec, -40)))
+					pn.rrect(-16, -18, 90, 36, 10, Color("#e8443a"))
+					for i in 3:
+						pn.rect(6 + i * 24, -18, 8, 36, Color("#ffd23a"))
+					pn.rect(78, -21, 10, 42, Color("#3a2a4a"))
+					pn.pop()
+				"captain":
+					if not f.sp.get("let_go", false):
+						pn.line(f.sp.anchor, f.hand_pos if f.hand_pos != Vector2.ZERO else Vector2(f.x, GY + f.y - 200), Color("#8a6a3a"), 4)
+		# the anchor's chain, from the Captain's hand to the flying anchor
+		if f.bkey == "captain":
+			for pr in g.proj:
+				if pr.type == "anchor" and pr.owner == f.i:
+					var h0: Vector2 = f.hand_pos
+					var h1 = Vector2(pr.x, pr.y)
+					var n: int = int(h0.distance_to(h1) / 14.0)
+					for i in n:
+						pn.ring(h0.lerp(h1, float(i) / max(1, n)), 4, Color("#3a3e46"), 2)
+	for wv in g.waves:
+		# a curling wave with a foam crest, leaning the way it rolls
+		var b0 = Vector2(wv.x, GY + 2)
+		var dr: float = wv.dir
+		var hh2: float = D.WAVE.h + sin(now * 10.0) * 4.0
+		var body = PackedVector2Array([b0 + Vector2(-dr * 70, 0), b0 + Vector2(-dr * 50, -hh2 * .5), b0 + Vector2(-dr * 10, -hh2), b0 + Vector2(dr * 20, -hh2 * .95), b0 + Vector2(dr * 34, -hh2 * .7), b0 + Vector2(dr * 22, -hh2 * .55), b0 + Vector2(dr * 30, 0)])
+		pn.poly(body, Color(.25, .6, .85, .85))
+		pn.poly(PackedVector2Array([b0 + Vector2(-dr * 50, -hh2 * .5), b0 + Vector2(-dr * 10, -hh2), b0 + Vector2(dr * 20, -hh2 * .95), b0 + Vector2(-dr * 6, -hh2 * .8)]), Color(.55, .82, 1, .9))
+		for i in 5:
+			pn.circ(b0 + Vector2(dr * (-6 + i * 9), -hh2 * (.98 - i * .05) + sin(now * 14.0 + i) * 2), 7 - i * .6, Color(1, 1, 1, .9))
+	for sh in g.shells:
+		if sh.t > 0 and not sh.fired:
+			var k2: float = clampf(sh.t / D.CANNON.warn, 0, 1)
+			pn.ellipse(Vector2(sh.x, GY + 2), D.CANNON.r * (1.5 - k2 * .5), 10, Color(0, 0, 0, .2 + k2 * .3))
+			pn.ring(Vector2(sh.x, GY + 2), D.CANNON.r * (1.5 - k2 * .5), Color(1, .4, .2, .8), 2)
+			pn.line(Vector2(sh.x - 10, GY - 6), Vector2(sh.x + 10, GY + 8), Color(1, .4, .2, .9), 3)
+			pn.line(Vector2(sh.x + 10, GY - 6), Vector2(sh.x - 10, GY + 8), Color(1, .4, .2, .9), 3)
+			if sh.t > D.CANNON.warn - .45:
+				var fall: float = (sh.t - (D.CANNON.warn - .45)) / .45
+				var by = lerpf(-60.0, GY - 14, fall * fall)
+				pn.circ(Vector2(sh.x - 40 * (1.0 - fall), by), 13, Color("#1c1c20"))
+				pn.circ(Vector2(sh.x - 40 * (1.0 - fall) - 4, by - 4), 4, Color(1, 1, 1, .3))
+
+## Glowing cracks spreading across the floor during the boss summon (Inferno), or a swirling portal in the sky /
+## a whirlpool rising from the sea (the other bosses).
 static func _cracks(g, pn: Pen, now: float) -> void:
+	if g.quake.get("kind", "lava") != "lava":
+		var k: float = clampf(g.pT / 1.2, 0, 1)
+		var pc := Vector2(g.quake.cx, 130.0)
+		var tint: Color = g.quake.tint
+		var acc: Color = g.quake.acc
+		for i in 6:
+			var r: float = (150.0 - i * 22.0) * k
+			var rot: float = now * (1.5 + i * .4) * (1.0 if i % 2 == 0 else -1.0)
+			pn.push(Transform2D(rot, pc))
+			pn.ellipse(Vector2.ZERO, r * 1.4, r * .55, Color(tint.darkened(.2 + i * .1), .55 * k))
+			pn.ring(Vector2(r * .3, 0), r * .9, Color(acc, .35 * k), 3, 0.0, PI * 1.2)
+			pn.pop()
+		pn.circ(pc, 22 * k, Color(0, 0, 0, .8 * k))
+		pn.ring(pc, 30 * k + sin(now * 9.0) * 4, Color(acc, .7 * k), 3)
+		if g.quake.kind == "sea":
+			# a column of water climbing from the floor to the whirlpool
+			pn.rect(pc.x - 26 * k, pc.y, 52 * k, GY - pc.y, Color(.55, .8, 1, .25 * k))
+			pn.rect(pc.x - 10 * k, pc.y, 20 * k, GY - pc.y, Color(.85, .95, 1, .35 * k))
+		return
 	var glow = clampf(g.pT / 1.5, 0, 1)
 	for c in g.quake.cracks:
 		var k = clampf((g.pT - c.d) / .7, 0, 1)
@@ -433,7 +538,7 @@ static func overlay(g, pn: Pen) -> void:
 static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	var ci = pn.ci
 	var y = 22.0
-	var o = g.F[1 - f.i]
+	var o = g.foe(f)
 	pn.rrect(x - 4, y - 4, w + 8, 38, 8, Color(.1, .06, .11, .8))
 	var fw = func(v: float) -> float: return w * max(0.0, v) / f.hpmax
 	var ox = func(v: float) -> float: return x if dir > 0 else x + w - fw.call(v)
@@ -462,6 +567,7 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	text(ci, Vector2(x + w * .75 + 6 if dir > 0 else x + w - w * .75 - 6, y + 28), ut, 11, Color("#ffb09c"), al, 0, Color.BLACK, ThemeDB.fallback_font)
 	var nx = x if dir > 0 else x + w
 	var nm: String = Lang.t("n_" + f.ch.key) + (" II" if f.alt else "")
+	if f.nick != "": nm = f.nick + " · " + nm
 	text(ci, Vector2(nx + 2, y + 50), nm, 20, Color("#1b0f1c"), al)
 	text(ci, Vector2(nx, y + 48), nm, 20, Color("#fff3e4"), al)
 	var tags = []
@@ -475,8 +581,12 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 			if it.type == "gloves": s += " " + str(int(ceil(it.t))) + Lang.t("sec")
 			tags.append(("▸" if i == f.cur else "") + s)
 	if f.boots > 0 and not f.boss: tags.append(Lang.t("boots_t", {n=int(ceil(f.boots))}))
+	if f.ch.get("turret", false):
+		var tt: String = Lang.t("ammo", {n=f.ammo, m=D.TURRET.ammo})
+		if f.tur_cd > 0: tt += " · " + Lang.t("tur_wait") + " " + str(int(ceil(f.tur_cd)))
+		tags.append(tt)
 	tags.append(Lang.t("grab_cd", {n=int(ceil(f.grab_cd))}) if f.grab_cd > 0 else Lang.t("grab_ready"))
-	var name_w = bold().get_string_size(Lang.t("n_" + f.ch.key), HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x + 12
+	var name_w = bold().get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x + 12
 	var tx = x + name_w if dir > 0 else x + w - name_w
 	var tag_s = " · ".join(PackedStringArray(tags))
 	text(ci, Vector2(tx, y + 49), tag_s, 12, Color("#ffcf6b"), al, 0, Color.BLACK, ThemeDB.fallback_font)
@@ -488,7 +598,7 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 		elif g.no_block: bits.append(Lang.t("noblock_tag"))
 		if bits.size() > 0:
 			text(ci, Vector2(x + w, y + 66), " · ".join(PackedStringArray(bits)), 12, Color("#8ffff0"), 1, 0, Color.BLACK, ThemeDB.fallback_font)
-	for i in 2:
+	for i in (0 if g.coop else 2):
 		var px: float = W / 2 + (-1 if dir > 0 else 1) * (16 + i * 20)
 		pn.push(Transform2D(.785, Vector2(px, y + 60)))
 		pn.rect(-6, -6, 12, 12, Color("#ffcf6b") if g.wins[f.i] > i else Color(.1, .06, .11, .6))
@@ -502,12 +612,42 @@ static func hud_bars(g, pn: Pen) -> void:
 		return
 	_bar(g, pn, 40, 360, g.F[0], 1)
 	_bar(g, pn, 560, 360, g.F[1], -1)
+	if g.coop and g.F.size() > 2:
+		_coop_bar(g, pn, 40, 92, 260, g.F[2])
+		var dn = g.coop_down.get("0", -1.0)
+		if dn >= 0: _down_tag(g, pn, Vector2(40 + 180, 30), dn)
 	pn.rrect(W / 2 - 40, 14, 80, 52, 12, Color(.1, .06, .11, .87))
 	pn.outline(Pen.rrect_pts(W / 2 - 40, 14, 80, 52, 12), Color(1, .81, .42, .53), 2)
 	text(ci, Vector2(W / 2, 40), str(int(ceil(g.timer))), 32, Color("#ff8f7a") if (g.timer < 10 and g.ph == "fight") else Color("#fff3e4"))
-	if not g.mp_playing:
+	if not g.mp_playing and not g.coop:
 		_coin(pn, Vector2(48, 112), 8)
 		text(ci, Vector2(60, 112), Lang.t("balance", {n=g.bunty}), 13, Color("#ffd24a"), -1, 5, Color(.12, .05, .03))
+
+## Co-op: player 2's smaller bar under player 1's.
+static func _coop_bar(g, pn: Pen, x: float, y: float, w: float, f) -> void:
+	var ci = pn.ci
+	pn.rrect(x - 4, y - 4, w + 8, 34, 8, Color(.1, .06, .11, .8))
+	var fw: float = w * max(0.0, f.lag) / f.hpmax
+	pn.rect(x, y, fw, 10, Color(1, .95, .89, .6))
+	var hw: float = w * max(0.0, f.hp) / f.hpmax
+	var low: bool = f.hp < f.hpmax * .3
+	if hw > 0:
+		pn.rect(x, y, hw, 10, Color("#c21a28") if low else f.ch.bar[0])
+	pn.rect(x, y + 13, w * .5, 4, Color(1, 1, 1, .13))
+	pn.rect(x, y + 13, w * .5 * f.en / 100.0, 4, Color("#2fd1b8"))
+	var nm: String = Lang.t("n_" + f.ch.key) + (" II" if f.alt else "")
+	if f.nick != "": nm = f.nick + " · " + nm
+	text(ci, Vector2(x, y + 36), nm, 15, Color("#fff3e4"), -1, 3, Color(.1, .05, .08))
+	if f.ch.get("turret", false):
+		text(ci, Vector2(x + w * .5 + 6, y + 19), Lang.t("ammo", {n=f.ammo, m=D.TURRET.ammo}), 11, Color("#ffcf6b"), -1, 0, Color.BLACK, ThemeDB.fallback_font)
+	var dn = g.coop_down.get(str(f.i), -1.0)
+	if dn >= 0: _down_tag(g, pn, Vector2(x + w * .5, y + 6), dn)
+
+## Co-op: seconds until a fallen player gets up.
+static func _down_tag(g, pn: Pen, p: Vector2, t: float) -> void:
+	var left: int = int(ceil(max(0.0, g.COOP_UP - t)))
+	var pul: float = .6 + .4 * absf(sin(g.now * 6.0))
+	text(pn.ci, p, "✚ " + str(left), 16, Color(1, .55, .5, pul), 0, 3, Color(.2, 0, 0))
 
 static func _hud(g, pn: Pen) -> void:
 	var ci = pn.ci
@@ -536,9 +676,9 @@ static func _calls(g, pn: Pen) -> void:
 	for c in g.calls:
 		var k: float = min(1.0, c.t / .15)
 		var a: float = max(0.0, 1 - (c.t - 1.1) / .25) if c.t > 1.1 else 1.0
-		var left: bool = c.side == 0
+		var left: bool = c.side != 1
 		var x: float = 40 - (1 - k) * 200 if left else W - 40 + (1 - k) * 200
-		ci.draw_set_transform_matrix(Transform2D(Vector2(1, 0), Vector2(-.2, 1), Vector2(x, 124)))
+		ci.draw_set_transform_matrix(Transform2D(Vector2(1, 0), Vector2(-.2, 1), Vector2(x, 124 + (48 if c.side == 2 else 0))))
 		var w = bold().get_string_size(c.txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x + 28
 		var bx = 0.0 if left else -w
 		ci.draw_rect(Rect2(bx, -20, w, 40), Color(.08, .03, .04, .87 * a))
@@ -1533,6 +1673,7 @@ static func _boss_fx(g, pn: Pen, now: float) -> void:
 				pn.polyline(pts, Color(1, 1, 1), 3)
 			"ring":
 				pn.ring(q.a, 30 + (1 - a) * 160, Color(q.c, a), q.w * a + 1)
+	_sea_boss_fx(g, pn, now)
 	for b in g.boxes:
 		var hop = 0.0 if b.ph != "walk" else -absf(sin(b.t * 14.0)) * 7.0
 		var bp = Vector2(b.x, GY + b.y + hop)
@@ -1556,8 +1697,8 @@ static func _boss_fx(g, pn: Pen, now: float) -> void:
 		for s2 in [-1.0, 1.0]:
 			pn.line(p0 + Vector2(s2 * 10, 4), p0 + Vector2(s2 * 10 + leg * s2, 12), Color("#3b7a3e"), 3)
 	# finisher prompt over a low-HP enemy
-	if g.can_finish(g.F[g.me()], g.F[1 - g.me()]):
-		var e = g.F[1 - g.me()]
+	if g.can_finish(g.F[g.me()], g.foe(g.F[g.me()])):
+		var e = g.foe(g.F[g.me()])
 		var pulse = .6 + .4 * sin(now * 10.0)
 		var hp2 = Vector2(e.x, GY + e.y - 250)
 		pn.circ(hp2 + Vector2(0, -26), 14 * pulse + 4, Color(.9, .1, .1, .35))

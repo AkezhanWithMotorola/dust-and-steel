@@ -25,6 +25,14 @@ static var CHARS: Array = [
 	{key="mantis", g="m", side=0, org=true, head="mantis", tail="", main=Color("#7fd04a"), mainD=Color("#4f9a2a"), leg=Color("#3e7a2a"), legD=Color("#24501a"), skin=Color("#c8f08a"), acc=Color("#ff4fa0"), bar=[Color("#d8ff9a"), Color("#7fd04a")], hp=82.0, dm=0.8, spd=1.55, jmp=1.15, wp="", aspd=1.65},
 	{key="volt", g="m", side=1, fl=Color("#7fdcff"), org=false, head="volt", tail="", main=Color("#2f3d6e"), mainD=Color("#1c2648"), leg=Color("#232c50"), legD=Color("#141a33"), skin=Color("#4a5c9a"), acc=Color("#7fe8ff"), bar=[Color("#c8f6ff"), Color("#3fa8e0")], hp=88.0, dm=0.95, spd=1.15, jmp=1.55, wp="", zap=true},
 	{key="knight", g="m", side=1, fl=Color("#ffd27a"), org=false, head="knight", tail="", main=Color("#9aa4b2"), mainD=Color("#646e7c"), leg=Color("#4a5260"), legD=Color("#2c323c"), skin=Color("#b8c0cc"), acc=Color("#d8323a"), bar=[Color("#e6ecf4"), Color("#9aa4b2")], hp=118.0, dm=1.0, spd=0.86, jmp=0.85, wp="crossbow"},
+	# --- 1.11 (ids 14-17): turret gunners for both sides, and two fighters bought with Bunty
+	# Gunner / Sentry: Special sets up a turret that fires at the enemy until the ammo runs out; magazines then drop from the sky.
+	{key="gunner", g="m", side=0, org=true, head="goggles", tail="", main=Color("#7a8a3c"), mainD=Color("#55622a"), leg=Color("#4a4030"), legD=Color("#2e281e"), skin=Color("#e8b88a"), acc=Color("#ffb02a"), bar=[Color("#e2ec9a"), Color("#7a8a3c")], hp=96.0, dm=0.9, spd=0.95, jmp=0.95, wp="", turret=true},
+	{key="sentry", g="m", side=1, fl=Color("#ff8a5a"), org=false, head="sentry", tail="", main=Color("#5a6470"), mainD=Color("#3a424c"), leg=Color("#2e343c"), legD=Color("#1c2026"), skin=Color("#7a8490"), acc=Color("#ff6a3a"), bar=[Color("#ffc0a0"), Color("#d85a3a")], hp=98.0, dm=0.9, spd=0.92, jmp=0.9, wp="", turret=true},
+	# Panda: a heavy brawler that heals itself back up when it is left alone for a moment.
+	{key="panda", g="m", side=0, org=true, head="panda", tail="", main=Color("#f4f1ea"), mainD=Color("#c8c2b6"), leg=Color("#2a2a2e"), legD=Color("#18181c"), skin=Color("#2a2a2e"), acc=Color("#6ad86a"), bar=[Color("#e8ffe0"), Color("#4aa84a")], hp=128.0, dm=1.12, spd=0.84, jmp=0.88, wp="", regen=true, price=250},
+	# Raven: light and quick, jumps a second time in the air.
+	{key="raven", g="f", side=0, org=true, head="raven", tail="raven", main=Color("#2c2a3e"), mainD=Color("#1a1828"), leg=Color("#3a3450"), legD=Color("#221e32"), skin=Color("#4a4462"), acc=Color("#a87aff"), bar=[Color("#dcc8ff"), Color("#7a4ad8")], hp=86.0, dm=0.98, spd=1.28, jmp=1.18, wp="", djump=true, price=350},
 ]
 
 const ATK := {
@@ -66,9 +74,9 @@ static var BOSS: Dictionary = {key="boss", g="n", side=2, fl=Color("#ff8a1a"), o
 	arena="hell", tint=Color("#7a1e2c"), death="flee"}
 
 ## Three more bosses, each with its own arena, mechanics and death.
-const BOSS_IDS := [100, 101, 102, 103, 104, 105]
+const BOSS_IDS := [100, 101, 102, 103, 104, 105, 106, 107]
 ## Bosses that can burst into a regular match (Hamilion only lives in the Bosses menu).
-const BOSS_RANDOM := [100, 101, 102, 103, 105]
+const BOSS_RANDOM := [100, 101, 102, 103, 105, 106, 107]
 static var BOSS2: Array = [
 	# Frost: ice golem. Ice spikes along the ground (jump), frontal ice armour, shatters when beaten.
 	{key="frost", g="m", side=2, fl=Color("#e8fdff"), org=false, head="golem", tail="",
@@ -96,6 +104,17 @@ static var BOSS2: Array = [
 		main=Color("#e8443a"), mainD=Color("#a8282a"), leg=Color("#3a72d8"), legD=Color("#22489a"), skin=Color("#fbe6d4"),
 		acc=Color("#ffd23a"), bar=[Color("#ffe98a"), Color("#ff4a9a")], hp=210.0, dm=1.7, spd=1.2, jmp=1.15, wp="", scale=1.2,
 		arena="circus", tint=Color("#6a2a7a"), death="deflate"},
+	# Riptide: a shark man of the beach. Dives into the sand and comes up under you as a fin, rolls a wave across
+	# the shore (jump it), slides back into the sea when beaten.
+	{key="shark", g="m", side=2, fl=Color("#bff4ff"), org=true, head="shark", tail="shark",
+		main=Color("#5a7f9a"), mainD=Color("#3a5a72"), leg=Color("#2e4658"), legD=Color("#1c2e3c"), skin=Color("#e8f0f4"),
+		acc=Color("#4ae0ff"), bar=[Color("#c8f6ff"), Color("#2a8ab8")], hp=220.0, dm=1.8, spd=1.1, jmp=1.0, wp="", scale=1.32,
+		arena="beach", tint=Color("#1e5a6e"), death="sink"},
+	# Captain Squall: rules the ship. Calls cannon fire on the deck, throws an anchor on a chain, goes overboard when beaten.
+	{key="captain", g="m", side=2, fl=Color("#ffd27a"), org=true, head="pirate", tail="coat",
+		main=Color("#2a3a6a"), mainD=Color("#1a2448"), leg=Color("#3a2a22"), legD=Color("#22180f"), skin=Color("#e0a878"),
+		acc=Color("#ffc23a"), bar=[Color("#ffe6a0"), Color("#c8902a")], hp=230.0, dm=1.8, spd=1.0, jmp=.95, wp="", scale=1.28,
+		arena="ship", tint=Color("#2a3a5a"), death="plunge"},
 ]
 const MIMIC_FORMS := ["boss", "frost", "shade", "thunder"]
 const MIMIC_ID := {"boss": 100, "frost": 101, "shade": 102, "thunder": 103}
@@ -104,7 +123,7 @@ const MIMIC_ID := {"boss": 100, "frost": 101, "shade": 102, "thunder": 103}
 const FIN_HP := .25
 const FIN_ROUND := 2
 const FIN_T := 2.0
-const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight"]
+const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven"]
 
 static func roster(side: int) -> Array:
 	var out = []
@@ -133,10 +152,18 @@ const THROW := {
 	"shuriken": {n=3, dm=7.0, v=800.0, g=120.0},
 	"bomb": {n=2, dm=24.0, v=0.0, g=1300.0, r=125.0},
 	"laser": {n=1, dm=6.0, v=1250.0, g=0.0, stun=.25},
+	"bullet": {n=1, dm=2.5, v=1250.0, g=0.0, stun=.12},
+	"anchor": {n=1, dm=14.0, v=900.0, g=0.0, stun=.5},
 }
 ## Confetti's wind-up teeth box: hops towards the target and bites; any strike smashes it.
 const TEETH := {v=150.0, dm=9.0, life=5.5, r=42.0}
 const THROW_A := {d=.38, a0=.17, a1=.2, r=0.0, dm=0.0, kb=0.0}
+## Gunner / Sentry turret: set up with Special, fires bursts at the enemy, eats the owner's ammo. Three strikes smash it.
+const TURRET := {ammo=24, mag=12, burst=3, gap=.1, cd=.95, dm=2.5, v=1250.0, hp=3, range=620.0, redo=5.0, mag_every=2.5}
+## Captain's cannon fire (marked spots, like Thunder's lightning) and anchor; Riptide's wave and fin.
+const CANNON := {warn=1.0, r=50.0, dm=13.0}
+const WAVE := {v=430.0, dm=12.0, h=70.0}
+const FIN := {v=520.0, dm=16.0, life=2.2}
 const BOSS_DROPS := ["knives", "shuriken", "bomb", "shuriken", "knives", "bomb"]
 
 ## Hell map palette (same keys as TODS so the rest of the code just works).
@@ -231,3 +258,6 @@ const REVIVE_MAX := 2          # per match
 const REVIVE_WAIT := 6.0       # countdown, seconds
 const WP_PRICE := {"stick": 20, "dagger": 30, "club": 35, "sword": 50, "crossbow": 45}
 const REWARD := {round=15, match=40, boss=60, dodge=5}
+## Fighters bought with Bunty (CHARS entries with a price): locked until bought, saved in settings.
+static func price(id: int) -> int:
+	return int(CHARS[id].get("price", 0)) if id >= 0 and id < CHARS.size() else 0

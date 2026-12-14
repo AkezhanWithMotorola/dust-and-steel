@@ -43,7 +43,7 @@ func _run() -> void:
 	game.diff = 1     # tests use normal difficulty whatever the player picked
 	root.get_node("Lang").set_lang("ru")
 	var tiger = _id("tiger"); var mantis = _id("mantis"); var volt = _id("volt"); var knight = _id("knight")
-	check(D.roster(0).size() == 7 and D.roster(1).size() == 7, "7 fighters per side: " + str(D.roster(0)) + " / " + str(D.roster(1)))
+	check(D.roster(0).size() >= 7 and D.roster(1).size() >= 7, "7+ fighters per side: " + str(D.roster(0)) + " / " + str(D.roster(1)))
 	game.bunty = 300
 	game.ui._on_go()
 	game.ui._pick(0, mantis)
@@ -80,7 +80,8 @@ func _run() -> void:
 	var df = game.F[0].A.d
 	check(dm_ < df * .7, "Mantis punch is faster (%.2f s vs %.2f s)" % [dm_, df])
 	check(D.CHARS[mantis].spd > 1.4, "Mantis walks fast (spd %.2f)" % D.CHARS[mantis].spd)
-	# Tiger berserk
+	# Tiger berserk (the bot must not block these two punches: they compare damage)
+	game.no_block = true
 	_pair(tiger, 5)
 	var t = game.F[0]
 	var r_full = game.rage(t)
@@ -101,6 +102,7 @@ func _run() -> void:
 	await until(func(): return game.F[0].atk == "", 60)
 	var full_dmg = e0 - game.F[1].hp
 	check(low_dmg > full_dmg * 1.6, "berserk punch hits harder (%.1f vs %.1f)" % [low_dmg, full_dmg])
+	game.no_block = false
 	# Volt: high jump and lightning
 	_pair(0, volt)
 	var v = game.F[1]

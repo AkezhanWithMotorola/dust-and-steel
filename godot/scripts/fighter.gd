@@ -102,6 +102,13 @@ var grab_k := 0.0           # grab: -1..1, the free fist winding up (<0) and pun
 var thr_pop := 0.0
 var milk_t := 0.0           # coconut milk running down the head          # a tucked-away throwable popping back into the hand
 var grab_up := 0.0          # 0..1: how far up a grabber has to reach for a bigger victim
+var ammo := 0               # Gunner / Sentry: rounds left for the turret
+var tur_cd := 0.0           # until a new turret can be set up
+var mag_t := 0.0            # next magazine from the sky while ammo is low
+var regen_t := 0.0          # Panda: time since the last hit taken
+var regen_hp := 0.0
+var air_j := false          # Raven: second jump used
+var nick := ""              # multiplayer nickname shown over the HUD bar
 
 func _init(side: int, char_id: int) -> void:
 	i = side
@@ -114,6 +121,8 @@ func _init(side: int, char_id: int) -> void:
 		ch0 = ch.duplicate(true)
 	hpmax = ch.hp
 	hp = hpmax
+	if ch.get("turret", false):
+		ammo = D.TURRET.ammo
 	lag = hpmax
 	x = 660.0 if side == 1 else 300.0
 	face = -1.0 if side == 1 else 1.0
@@ -388,6 +397,9 @@ func target(grab_crush: bool) -> Dictionary:
 			a = CMB_POSE[cmb]
 			if cmb == "hammer" and t < A.a0:
 				return mix(b, {lean=-.2, fUa=2.9, fFa=3.2, bUa=2.8, bFa=3.1, bTh=-.1, bSh=-.2, fTh=.35, fSh=.1}, min(1.0, t / (A.a0 * .8)))
+		elif atk == "d":
+			# kneels and plants the turret on the ground in front
+			a = {lean=.62, fUa=1.15, fFa=.7, bUa=.8, bFa=.9, fTh=1.25, fSh=-.55, bTh=.45, bSh=-1.15}
 		elif atk == "p":
 			a = _punch_pose(combo % 2 == 1, av)
 		elif atk == "k":

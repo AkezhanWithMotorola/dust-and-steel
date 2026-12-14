@@ -27,8 +27,10 @@ var target_ip := ""
 var rooms := {}            # ip -> {port, t}
 # lobby
 var stage := "pick"        # pick, vote, play
+var mode := "duel"         # duel: 1 vs 1 on a voted arena; coop: both players against a voted boss
 var picks := [-1, -1]      # fighter id chosen by player 1 / player 2
-var votes := ["", ""]      # arena voted by player 1 / player 2
+var votes := ["", ""]      # arena (duel) or boss id (co-op) voted by player 1 / player 2
+var nicks := ["", ""]      # player 1 / player 2 nicknames (profile)
 var result := ""           # last match result line, shown in the lobby
 # in-match traffic (latest only: old snapshots and inputs are worthless)
 var snap = null            # host -> guest
@@ -83,6 +85,7 @@ func host() -> bool:
 		return false
 	peer.peer_disconnected.connect(_on_peer_gone)
 	role = "host"
+	mode = "duel"
 	_reset_lobby()
 	_disco = PacketPeerUDP.new()
 	_disco.set_broadcast_enabled(true)
@@ -150,6 +153,7 @@ func leave() -> void:
 	snap = null
 	guest_in = null
 	guest_loaded = false
+	nicks = ["", ""]
 	changed.emit()
 
 func _reset_lobby() -> void:
@@ -159,6 +163,23 @@ func _reset_lobby() -> void:
 	guest_loaded = false
 	snap = null
 	guest_in = null
+
+## Duel or co-op. Either player may switch; the arena / boss votes start over.
+func set_mode(m: String) -> void:
+	if m == mode or stage == "play":
+		return
+	mode = m
+	votes = ["", ""]
+	send({t="mode", m=m})
+	changed.emit()
+
+## My nickname (from the profile), shown to the other player and over my HUD bar.
+func my_nick() -> String:
+	return str(Save.get_value("nick", "")).strip_edges().left(16)
+
+func _send_nick() -> void:
+	nicks[me()] = my_nick()
+	send({t="nick", n=nicks[me()]})
 
 ## Back to the fighter choice after a match (both sides call it).
 func new_lobby(res: String) -> void:
@@ -190,10 +211,16 @@ func vote(m: String) -> void:
 func _lobby_step() -> void:
 	if stage == "pick" and picks[0] >= 0 and picks[1] >= 0:
 		stage = "vote"
+	for i in 2:
+		# a vote cast just before the mode switched does not count
+		if votes[i] != "" and votes[i].is_valid_int() != (mode == "coop"): votes[i] = ""
 	if is_host() and stage == "vote" and votes[0] != "" and votes[1] != "":
 		stage = "play"
 		var m: String = votes[0] if votes[0] == votes[1] else votes[randi() % 2]
-		message.emit({t="host_start", map=m})
+		if mode == "coop":
+			message.emit({t="host_start", map="", boss=int(m)})
+		else:
+			message.emit({t="host_start", map=m})
 	changed.emit()
 
 # ---------------------------------------------------------------- traffic
@@ -222,6 +249,7 @@ func _process(dt: float) -> void:
 		if st == MultiplayerPeer.CONNECTION_CONNECTED:
 			connected = true
 			send({t="hello", v=MAGIC})
+			_send_nick()
 			changed.emit()
 		elif st == MultiplayerPeer.CONNECTION_DISCONNECTED or Time.get_ticks_msec() - _try_t > CONNECT_WAIT * 1000:
 			_next_port()
@@ -245,6 +273,8 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 				connected = true
 				_reset_lobby()
 				send({t="welcome", v=MAGIC})
+				send({t="mode", m=mode})
+				_send_nick()
 				changed.emit()
 		"welcome":
 			changed.emit()
@@ -256,6 +286,14 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 		"vote":
 			votes[o] = str(m.m)
 			_lobby_step()
+		"mode":
+			if stage != "play" and str(m.m) in ["duel", "coop"]:
+				mode = str(m.m)
+				votes = ["", ""]
+				changed.emit()
+		"nick":
+			nicks[o] = str(m.n).strip_edges().left(16)
+			changed.emit()
 		"snap":
 			snap = m
 			snaps_in += 1

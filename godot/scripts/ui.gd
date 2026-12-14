@@ -35,6 +35,8 @@ var rosters = [null, null]
 var portraits: Array = []
 var pause_line = ""
 var shop_btns: Array = []   # [button, weapon type]
+var price_lbls: Array = []  # [description label, fighter id] of fighters sold for Bunty
+var flash_l: Label
 var bal_l: Label
 var _texts: Array = []   # [node, key] pairs refreshed on language change
 var _pads = [
@@ -261,10 +263,12 @@ func _build_select() -> void:
 		v.add_child(h)
 		var grp = ButtonGroup.new()
 		var btns = []
+		var n: int = D.roster(side).size()
+		var bw: float = min(112.0, floor((860.0 - 6.0 * (n - 1)) / n))
 		for id in D.CHARS.size():
 			if D.CHARS[id].side != side:
 				continue
-			btns.append(_roster_button(h, grp, side, id))
+			btns.append(_roster_button(h, grp, side, id, bw))
 		rosters[side] = btns
 	# shop: buy a weapon for the arena with Bunty
 	var shop = HBoxContainer.new()
@@ -287,6 +291,9 @@ func _build_select() -> void:
 			_refresh())
 		shop.add_child(b)
 		shop_btns.append([b, t])
+	flash_l = _label(v, "", 13, Color("#ffd24a"))
+	flash_l.text = ""
+	flash_l.custom_minimum_size = Vector2(0, 0)
 	# arena choice
 	var mrow = HBoxContainer.new()
 	mrow.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -309,7 +316,7 @@ func _build_select() -> void:
 	_button(row, "bosses", func():
 		_fade_to(bossm))
 	_button(row, "random", func():
-		var r0 = D.roster(0)
+		var r0 = D.roster(0).filter(func(i): return game.owns(i))
 		var r1 = D.roster(1)
 		_pick(0, r0[randi() % r0.size()])
 		_pick(1, r1[randi() % r1.size()]))
@@ -333,7 +340,7 @@ func _build_bosses() -> void:
 	for id in D.BOSS_IDS:
 		var ch: Dictionary = D.char_of(id)
 		var b = Button.new()
-		b.custom_minimum_size = Vector2(cw, 318)
+		b.custom_minimum_size = Vector2(cw, 352)
 		b.add_theme_stylebox_override("normal", _sb(ch.tint.darkened(.8), ch.acc.darkened(.3), 14))
 		b.add_theme_stylebox_override("hover", _sb(ch.tint.darkened(.65), ch.acc, 14, 3))
 		b.pressed.connect(func():
@@ -346,7 +353,7 @@ func _build_bosses() -> void:
 		bv.add_theme_constant_override("separation", 2)
 		b.add_child(bv)
 		var pic = Control.new()
-		pic.custom_minimum_size = Vector2(cw, 128)
+		pic.custom_minimum_size = Vector2(cw, 118)
 		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pic.draw.connect(func():
 			var f = Fighter.new(1, id)
@@ -355,21 +362,22 @@ func _build_bosses() -> void:
 			f.anim = 1.1
 			var k = .4
 			var pn = Pen.new(pic)
-			pn.circ(Vector2(cw / 2, 80), 50, Color(ch.acc, .16))
-			pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(cw / 2, 124 - D.GY * k)))
+			pn.circ(Vector2(cw / 2, 72), 48, Color(ch.acc, .16))
+			pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(cw / 2, 114 - D.GY * k)))
 			Art.fighter(pn, f, false)
 			pn.pop())
 		bv.add_child(pic)
 		portraits.append(pic)
-		var n = _label(bv, "n_" + ch.key, 18, ch.acc.lightened(.3))
+		var n = _label(bv, "n_" + ch.key, 17 if D.BOSS_IDS.size() > 6 else 18, ch.acc.lightened(.3))
 		n.add_theme_font_override("font", Render.bold())
 		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var d = _label(bv, "d_" + ch.key, 12, Color("#f3d9c4"))
+		var d = _label(bv, "d_" + ch.key, 11, Color("#f3d9c4"))
 		d.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var ar = _label(bv, "arena_" + ch.arena, 11, Color("#ffcf6b"))
 		ar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var m = _label(bv, "m_" + ch.key, 11, Color("#c9a9c9"))
+		var m = _label(bv, "m_" + ch.key, 10, Color("#c9a9c9"))
 		m.custom_minimum_size = Vector2(cw - 8, 0)
+		m.max_lines_visible = 7
 		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var row = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -377,16 +385,37 @@ func _build_bosses() -> void:
 	_button(row, "back", func():
 		_fade_to(sel))
 
-func _roster_button(parent: Control, grp: ButtonGroup, side: int, id: int) -> Button:
+func _roster_button(parent: Control, grp: ButtonGroup, side: int, id: int, bw := 112.0) -> Button:
 	var b = Button.new()
 	b.toggle_mode = true
 	b.button_group = grp
-	b.custom_minimum_size = Vector2(112, 146)
+	b.custom_minimum_size = Vector2(bw, 146)
 	b.add_theme_stylebox_override("normal", _sb(Color("#23122c"), Color("#6b3a73"), 14))
 	b.add_theme_stylebox_override("pressed", _sb(Color("#ff7b2240"), Color("#ffcf6b"), 14, 3))
 	b.add_theme_stylebox_override("hover_pressed", _sb(Color("#ff7b2250"), Color("#ffcf6b"), 14, 3))
 	b.button_pressed = game.sel[side] == id
 	b.pressed.connect(func():
+		if not game.owns(id):
+			# a locked fighter: the press buys it when there is enough Bunty
+			b.set_pressed_no_signal(false)
+			if game.buy_char(id):
+				Sfx.play("coin")
+				Haptics.play("select")
+				_pick(side, id)
+				game.pop(480, 300, Lang.t("char_bought", {n=Lang.t("n_" + D.CHARS[id].key)}), Color("#ffd24a"))
+				_flash(Lang.t("char_bought", {n=Lang.t("n_" + D.CHARS[id].key)}))
+			else:
+				Sfx.play("blk")
+				_flash(Lang.t("char_need"))
+				var tw = b.create_tween()
+				tw.tween_property(b, "position:x", b.position.x + 6, .05)
+				tw.tween_property(b, "position:x", b.position.x - 6, .05)
+				tw.tween_property(b, "position:x", b.position.x, .05)
+			for q in rosters[side]: q.set_pressed_no_signal(false)
+			var idx2 = D.roster(side).find(game.sel[side])
+			if idx2 >= 0: rosters[side][idx2].set_pressed_no_signal(true)
+			_refresh()
+			return
 		Sfx.play("up")
 		Haptics.play("select")
 		_pick(side, id))
@@ -397,30 +426,35 @@ func _roster_button(parent: Control, grp: ButtonGroup, side: int, id: int) -> Bu
 	v.add_theme_constant_override("separation", 0)
 	b.add_child(v)
 	var pic = Control.new()
-	pic.custom_minimum_size = Vector2(112, 74)
+	pic.custom_minimum_size = Vector2(bw, 74)
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pic.draw.connect(_draw_portrait.bind(pic, side, id))
 	v.add_child(pic)
 	portraits.append(pic)
-	var n = _label(v, "n_" + D.CHARS[id].key, 15, Color("#ffcf6b"))
+	var n = _label(v, "n_" + D.CHARS[id].key, 15 if bw >= 100 else 13, Color("#ffcf6b"))
 	n.add_theme_font_override("font", Render.bold())
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var st = Control.new()
-	st.custom_minimum_size = Vector2(112, 8)
+	st.custom_minimum_size = Vector2(bw, 8)
 	st.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ch: Dictionary = D.CHARS[id]
 	st.draw.connect(func():
 		var vals = [ch.dm / 1.35, ch.spd / 1.35, ch.hp / 140.0]
 		var cols = [Color("#ff7b22"), Color("#2fd1b8"), Color("#ffcf6b")]
+		var sw: float = (bw - 28.0) / 3.0
 		for i in 3:
-			var x = 14.0 + i * 30
-			st.draw_rect(Rect2(x, 1, 26, 5), Color(1, 1, 1, .11))
-			st.draw_rect(Rect2(x, 1, 26 * clampf(vals[i], .12, 1.0), 5), cols[i]))
+			var x = 10.0 + i * (sw + 4)
+			st.draw_rect(Rect2(x, 1, sw, 5), Color(1, 1, 1, .11))
+			st.draw_rect(Rect2(x, 1, sw * clampf(vals[i], .12, 1.0), 5), cols[i]))
 	v.add_child(st)
-	var d = _label(v, "d_" + ch.key, 10, Color("#c9a9c9"))
-	d.custom_minimum_size = Vector2(108, 28)
+	var d = _label(v, "d_" + ch.key, 10 if bw >= 100 else 9, Color("#c9a9c9"))
+	d.custom_minimum_size = Vector2(bw - 4, 28)
+	d.max_lines_visible = 3
 	d.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if D.price(id) > 0:
+		d.name = "Desc%d" % id
+		price_lbls.append([d, id])
 	return b
 
 func _draw_portrait(c: Control, side: int, id: int) -> void:
@@ -430,11 +464,22 @@ func _draw_portrait(c: Control, side: int, id: int) -> void:
 	f.anim = 1.1
 	f.wp = null
 	f.gl = null
-	var k = .44
+	var cw: float = max(c.size.x, c.custom_minimum_size.x)
+	var k = .44 * min(1.0, cw / 100.0)
 	var pn = Pen.new(c)
-	pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(56, 72 - D.GY * k)))
+	var locked: bool = not game.owns(id)
+	if locked:
+		pn.alpha = .35
+	pn.push(Transform2D(0, Vector2(k, k), 0, Vector2(cw / 2, 72 - D.GY * k)))
 	Art.fighter(pn, f, false)
 	pn.pop()
+	pn.alpha = 1.0
+	if locked:
+		# a padlock over the portrait
+		var lc = Vector2(cw / 2, 40)
+		pn.ring(lc + Vector2(0, -8), 8, Color("#ffd24a"), 3, PI, TAU)
+		pn.rrect(lc.x - 11, lc.y - 8, 22, 18, 3, Color("#ffd24a"))
+		pn.circ(lc + Vector2(0, 0), 3, Color("#3a2a10"))
 
 func _build_pause() -> void:
 	pause = _overlay()
@@ -570,12 +615,27 @@ func _refresh() -> void:
 			b.text = game.iname({type=t}) + " · " + Lang.bunty(D.WP_PRICE[t])
 			b.disabled = game.bunty < D.WP_PRICE[t]
 		b.set_pressed_no_signal(game.buy == t)
+	for e in price_lbls:
+		var dl: Label = e[0]
+		var cid: int = e[1]
+		dl.text = Lang.t("d_" + D.CHARS[cid].key) if game.owns(cid) else Lang.t("char_buy", {b=Lang.bunty(D.price(cid))})
+		dl.add_theme_color_override("font_color", Color("#c9a9c9") if game.owns(cid) else (Color("#ffd24a") if game.bunty >= D.price(cid) else Color("#ff8f7a")))
 	var pl: Label = pause.find_child("PauseLine", true, false)
 	if pl: pl.text = Lang.t("pause_line", a)
 	var bp: Label = bossm.find_child("BossPick", true, false)
 	if bp: bp.text = Lang.t("boss_pick", a)
 	DisplayServer.window_set_title(Lang.t("title"))
 	for p in portraits: p.queue_redraw()
+
+## A short line on the fighter screen (bought, not enough Bunty) that fades out.
+func _flash(txt: String) -> void:
+	if flash_l == null:
+		return
+	flash_l.text = txt
+	flash_l.modulate.a = 1.0
+	var tw = flash_l.create_tween()
+	tw.tween_interval(1.6)
+	tw.tween_property(flash_l, "modulate:a", 0.0, .6)
 
 func _fade_to(target: Control) -> void:
 	for c in [menu, sel, bossm, pause, mp]:
@@ -621,6 +681,8 @@ func _on_go() -> void:
 	_fade_to(sel)
 
 func _on_fight() -> void:
+	if not game.owns(game.sel[0]):
+		_pick(0, 0)
 	game.ph = "intro"
 	result_mode = false
 	game.start_match()
@@ -716,9 +778,35 @@ func _mp_menu() -> void:
 		Net.browse()
 	_btn(r, "mp_create", create, true)
 	_btn(r, "mp_join", join, true)
+	_mp_profile()
 	_btn(_row(mp_box), "back", func():
 		Net.leave()
 		show_menu())
+
+## Profile: the nickname the other player sees in the lobby and over my HUD bar.
+func _mp_profile() -> void:
+	_txt(mp_box, Lang.t("mp_profile"), 15, Color("#ffcf6b"))
+	var r = _row(mp_box)
+	var nl = _label(r, "", 14, Color("#c9a9c9"))
+	nl.text = Lang.t("mp_nick")
+	nl.custom_minimum_size = Vector2(120, 0)
+	var le = LineEdit.new()
+	le.custom_minimum_size = Vector2(280, 40)
+	le.max_length = 16
+	le.placeholder_text = Lang.t("mp_nick_hint")
+	le.text = Net.my_nick()
+	r.add_child(le)
+	var note = _txt(mp_box, "", 12, Color("#8ffff0"))
+	var save = func(_x = null):
+		var n: String = le.text.strip_edges().left(16)
+		Save.set_value("nick", n)
+		le.text = n
+		note.text = Lang.t("mp_nick_saved", {n=n if n != "" else "—"})
+		Sfx.play("up")
+		Haptics.play("select")
+		le.release_focus()
+	le.text_submitted.connect(save)
+	_btn(r, "mp_nick_save", save)
 
 func _mp_hosting() -> void:
 	var ips = Net.local_ips()
@@ -761,17 +849,74 @@ func _mp_lobby() -> void:
 	var other: int = 1 - me
 	if Net.result != "":
 		_txt(mp_box, Net.result, 20, Color("#ffcf6b"))
-	_txt(mp_box, Lang.t("mp_you_are", {n=me + 1}), 13, Color("#c9a9c9"))
+	var nk = func(i: int) -> String: return Net.nicks[i] if Net.nicks[i] != "" else Lang.t("mp_player", {n=i + 1, f=""}).trim_suffix(": ").strip_edges()
+	_txt(mp_box, Lang.t("mp_you_are", {n=me + 1}) + "   ·   " + Lang.t("mp_vs", {a=nk.call(0), b=nk.call(1)}), 14, Color("#ffe9a8"))
+	var coop: bool = Net.mode == "coop"
 	if Net.stage == "pick":
+		var mr = _row(mp_box, 6)
+		var ml = _label(mr, "", 14, Color("#c9a9c9"))
+		ml.text = Lang.t("mp_mode")
+		ml.custom_minimum_size = Vector2(90, 0)
+		for m in ["duel", "coop"]:
+			var mb = Button.new()
+			mb.toggle_mode = true
+			mb.button_pressed = Net.mode == m
+			mb.custom_minimum_size = Vector2(200, 40)
+			mb.text = Lang.t("mp_" + m)
+			mb.pressed.connect(func():
+				Sfx.play("up")
+				Haptics.play("select")
+				Net.set_mode(m))
+			mr.add_child(mb)
+		if coop:
+			_txt(mp_box, Lang.t("mp_coop_rule"), 12, Color("#8f7a99"))
 		_txt(mp_box, Lang.t("mp_pick"), 16)
 		for side in 2:
 			var r = _row(mp_box, 6)
-			for id in D.roster(side):
-				_mp_fighter_button(r, id, Net.picks[me] == id)
+			var ids: Array = D.roster(side)
+			var bw: float = min(112.0, floor((820.0 - 6.0 * (ids.size() - 1)) / ids.size()))
+			for id in ids:
+				_mp_fighter_button(r, id, Net.picks[me] == id, bw)
 		var st = Lang.t("mp_you", {n=_pname(Net.picks[me])}) + "   ·   " + Lang.t("mp_player", {n=other + 1, f=_pname(Net.picks[other])})
 		_txt(mp_box, st, 14, Color("#8ffff0"))
 		if Net.picks[me] >= 0 and Net.picks[other] < 0:
 			_txt(mp_box, Lang.t("mp_wait_pick", {n=other + 1}), 14, Color("#ffcf6b"))
+	elif Net.stage == "vote" and coop:
+		_txt(mp_box, Lang.t("mp_fighters", {a=_pname(Net.picks[0]), b=_pname(Net.picks[1])}), 14, Color("#8ffff0"))
+		_txt(mp_box, Lang.t("mp_pick_boss"), 16)
+		var r = _row(mp_box, 6)
+		var bw: float = min(120.0, floor((860.0 - 6.0 * (D.BOSS_IDS.size() - 1)) / D.BOSS_IDS.size()))
+		for id in D.BOSS_IDS:
+			var v := str(id)
+			var b = Button.new()
+			b.toggle_mode = true
+			b.button_pressed = Net.votes[me] == v
+			b.custom_minimum_size = Vector2(bw, 96)
+			b.add_theme_stylebox_override("normal", _sb(Color("#23122c"), Color("#6b3a73"), 12))
+			b.add_theme_stylebox_override("pressed", _sb(Color("#ff7b2240"), Color("#ffcf6b"), 12, 3))
+			b.pressed.connect(func():
+				Sfx.play("up")
+				Haptics.play("select")
+				Net.vote(v))
+			r.add_child(b)
+			var bx = VBoxContainer.new()
+			bx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			bx.add_theme_constant_override("separation", 0)
+			b.add_child(bx)
+			var pic = Control.new()
+			pic.custom_minimum_size = Vector2(bw, 70)
+			pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pic.draw.connect(_draw_portrait.bind(pic, 1, id))
+			bx.add_child(pic)
+			var nl = _label(bx, "", 12, Color("#ffcf6b"))
+			nl.text = Lang.t("n_" + D.char_of(id).key) + (" ★" if Net.votes[other] == v else "")
+			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var bn = func(v: String) -> String: return Lang.t("n_" + D.char_of(int(v)).key) if v != "" else "…"
+		_txt(mp_box, Lang.t("mp_boss_votes", {a=bn.call(Net.votes[me]), n=other + 1, b=bn.call(Net.votes[other])}), 14, Color("#8ffff0"))
+		_txt(mp_box, Lang.t("mp_vote_rule"), 12, Color("#8f7a99"))
+		if Net.votes[me] != "" and Net.votes[other] == "":
+			_txt(mp_box, Lang.t("mp_wait_vote", {n=other + 1}), 14, Color("#ffcf6b"))
 	elif Net.stage == "vote":
 		_txt(mp_box, Lang.t("mp_fighters", {a=_pname(Net.picks[0]), b=_pname(Net.picks[1])}), 14, Color("#8ffff0"))
 		_txt(mp_box, Lang.t("mp_vote"), 16)
@@ -802,11 +947,12 @@ func _mp_lobby() -> void:
 		mp_view = "menu"
 		show_menu())
 
-func _mp_fighter_button(parent: Control, id: int, on: bool) -> void:
+func _mp_fighter_button(parent: Control, id: int, on: bool, bw := 112.0) -> void:
 	var b = Button.new()
 	b.toggle_mode = true
 	b.button_pressed = on
-	b.custom_minimum_size = Vector2(112, 96)
+	b.disabled = not game.owns(id)
+	b.custom_minimum_size = Vector2(bw, 96)
 	b.add_theme_stylebox_override("normal", _sb(Color("#23122c"), Color("#6b3a73"), 12))
 	b.add_theme_stylebox_override("pressed", _sb(Color("#ff7b2240"), Color("#ffcf6b"), 12, 3))
 	b.pressed.connect(func():
@@ -820,7 +966,7 @@ func _mp_fighter_button(parent: Control, id: int, on: bool) -> void:
 	v.add_theme_constant_override("separation", 0)
 	b.add_child(v)
 	var pic = Control.new()
-	pic.custom_minimum_size = Vector2(112, 70)
+	pic.custom_minimum_size = Vector2(bw, 70)
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pic.draw.connect(_draw_portrait.bind(pic, D.CHARS[id].side, id))
 	v.add_child(pic)

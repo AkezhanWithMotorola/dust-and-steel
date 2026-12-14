@@ -124,7 +124,7 @@ func _eggs(dt: float) -> void:
 
 func _egg_hit(f, e: Dictionary) -> void:
 	e["hit"] = true
-	var o = g.F[1 - f.i]
+	var o = g.foe(f)
 	f.hp -= 5.0
 	f.flash = .1
 	f.yolk_t = 4.0
@@ -329,7 +329,7 @@ func _fish(dt: float) -> void:
 func slip(f, dir: float, slapped: bool) -> void:
 	if f.boss:
 		return
-	var o = g.F[1 - f.i]
+	var o = g.foe(f)
 	f.atk = ""
 	g.set_st(f, "hurt")
 	f.hurt_v = "low"
@@ -363,7 +363,7 @@ func _overboard(dt: float) -> void:
 			f.overboard = true
 			f.atk = ""
 			falling.append({f=f, t=0.0, vy=max(f.vy, -150.0), vx=signf(f.x - 480.0) * max(absf(f.vx), 140.0)})
-			g.callout(g.F[1 - f.i], Lang.t("ship_over"), Color("#8ad8ff"))
+			g.callout(g.foe(f), Lang.t("ship_over"), Color("#8ad8ff"))
 			if f.i == 0: Haptics.play("overboard")
 	for q in falling:
 		var f = q.f
@@ -379,7 +379,9 @@ func _overboard(dt: float) -> void:
 			splash(f.x, 3)
 			g.shake = max(g.shake, 14.0)
 			f.hp = 0.0
-			if g.ph == "fight":
+			if g.ph == "fight" and g.coop:
+				pass   # co-op: the partner fights on, this one climbs back aboard later (game.gd _coop_step)
+			elif g.ph == "fight":
 				var w = 1 - f.i
 				g.set_st(g.F[w], "idle")
 				g.end_round(w, Lang.t("ship_drown", {p=g.pname(f)}))
