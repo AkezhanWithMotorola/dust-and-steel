@@ -362,7 +362,7 @@ static func _parry_ring(g, pn: Pen) -> void:
 		pn.ring(p, 26, Color(1, 1, 1, .67), 4, a0, a0 + TAU / 24)
 	var col = Color("#ff5a3a") if c.lock == c.n else (Color("#7dff8a") if in_win else Color("#ffcf6b"))
 	pn.ring(p, r, col, 7 if in_win else 4)
-	if d.i == 0:
+	if d.i == g.me():
 		text(pn.ci, p - Vector2(0, r + 14), Lang.t("ring_hit"), 18, Color("#fff3e4"), 0, 4)
 
 # =============================== overlay ===============================
@@ -428,7 +428,7 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	var tx = x + name_w if dir > 0 else x + w - name_w
 	var tag_s = " · ".join(PackedStringArray(tags))
 	text(ci, Vector2(tx, y + 49), tag_s, 12, Color("#ffcf6b"), al, 0, Color.BLACK, ThemeDB.fallback_font)
-	if f.i == 1:
+	if f.i == 1 and not g.mp_playing:
 		var bits = []
 		var pct: int = g.brain.read_pct()
 		if pct >= 0: bits.append(Lang.t("reads", {n=pct}))
@@ -451,8 +451,9 @@ static func _hud(g, pn: Pen) -> void:
 		pn.rrect(W / 2 - 40, 14, 80, 52, 12, Color(.1, .06, .11, .87))
 		pn.outline(Pen.rrect_pts(W / 2 - 40, 14, 80, 52, 12), Color(1, .81, .42, .53), 2)
 		text(ci, Vector2(W / 2, 40), str(int(ceil(g.timer))), 32, Color("#ff8f7a") if (g.timer < 10 and g.ph == "fight") else Color("#fff3e4"))
-		_coin(pn, Vector2(48, 112), 8)
-		text(ci, Vector2(60, 112), Lang.t("balance", {n=g.bunty}), 13, Color("#ffd24a"), -1, 5, Color(.12, .05, .03))
+		if not g.mp_playing:
+			_coin(pn, Vector2(48, 112), 8)
+			text(ci, Vector2(60, 112), Lang.t("balance", {n=g.bunty}), 13, Color("#ffd24a"), -1, 5, Color(.12, .05, .03))
 	if g.ph == "revive":
 		_revive_panel(g, pn)
 	if g.msg != "" and g.msg_t < 2.6:
@@ -1249,8 +1250,9 @@ static func _arena(g, pn: Pen, now: float) -> void:
 
 ## Spikes, lightning bolts and the ejected pilot drawn above the fighters.
 static func _boss_fx(g, pn: Pen, now: float) -> void:
+	var me = g.F[g.me()]
 	for p in g.props:
-		if not p.hz and not p.taken and absf(g.F[0].x - p.x) < 64 and g.ph == "fight" and g.F[0].y >= 0:
+		if not p.hz and not p.taken and absf(me.x - p.x) < 64 and g.ph == "fight" and me.y >= 0:
 			text(pn.ci, Vector2(p.x, GY - 214), Lang.t("pick_hint"), 15, Color("#ffe9a8"), 0, 4, Color(.1, .05, .05, .85))
 	for s in g.spikes:
 		var up = s.t - .35
@@ -1300,8 +1302,8 @@ static func _boss_fx(g, pn: Pen, now: float) -> void:
 		for s2 in [-1.0, 1.0]:
 			pn.line(p0 + Vector2(s2 * 10, 4), p0 + Vector2(s2 * 10 + leg * s2, 12), Color("#3b7a3e"), 3)
 	# finisher prompt over a low-HP enemy
-	if g.can_finish(g.F[0], g.F[1]):
-		var e = g.F[1]
+	if g.can_finish(g.F[g.me()], g.F[1 - g.me()]):
+		var e = g.F[1 - g.me()]
 		var pulse = .6 + .4 * sin(now * 10.0)
 		var hp2 = Vector2(e.x, GY + e.y - 250)
 		pn.circ(hp2 + Vector2(0, -26), 14 * pulse + 4, Color(.9, .1, .1, .35))

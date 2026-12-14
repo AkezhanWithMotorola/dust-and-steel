@@ -39,6 +39,8 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
+| `scripts/net.gd` | LAN multiplayer: room on port 83, room discovery, lobby (picks, votes), messages |
+| `scripts/netsync.gd` | multiplayer payloads: arena XML, host snapshots, player 2 input |
 | `shaders/` | fighter lighting, impact blur |
 
 
@@ -179,3 +181,31 @@ It works on phones (amplitude on Android 8+) and on gamepads. The menu has a "Vi
 | Ship | Your flag flies | Black flag, torn sail |
 
 Test: `godot --fixed-fps 60 --path . -s tools/sea_test.gd`
+
+## Multiplayer over the local network (1.6.0)
+
+`scripts/net.gd` (autoload `Net`) and `scripts/netsync.gd`. Two players on one Wi-Fi network, each on their own device.
+
+**Flow.** Main menu → **Multiplayer** → **Create room** or **Join room**.
+- *Create room* (player 1) opens UDP port **83** and announces the room on the network (UDP broadcast, port 8384). The card shows the device's address.
+- *Join room* (player 2) lists the rooms it hears, or takes player 1's address typed by hand.
+- Both choose a fighter; the game waits until player 2 has chosen too. Then both vote for the arena: the same vote picks that arena, different votes pick one of the two at random.
+- After the match both return to the fighter choice for a rematch. Leaving (pause → Menu) ends the room for both.
+
+**Who sends what.** Player 1's copy (the host, port 83) runs the whole match; player 2's copy only sends input and draws what it receives.
+- Host → player 2, once per match: the arena as XML (`NetSync.map_xml`: arena id, time of day, both fighters, every arena object with typed attributes).
+- Host → player 2, every frame (`NetSync.snapshot`, ZSTD-compressed, about 2–4 KB): player 1's movement (X/Y, speed, facing) and pressed buttons (`p1`), the buttons player 2 may use right now (`avail`: punch, kick, block, special, ultra, grab, swap, finisher, ultra parry…), the bots' movements (`bots`: gulls, eggs, chicks, fish, Hamilion's lizard, Thunder's pilot), both fighters, particles, projectiles, the sea and the round state, plus the sounds and arena-wide vibrations of that frame.
+- Player 2 → host, every frame (`NetSync.guest_input`): its movement on X/Y, the buttons held, and a press counter per button, so a press is never lost with a dropped packet.
+- Reliable messages: hello/welcome, fighter picks, votes, start (with the XML), loaded, match over, bye.
+
+**Ports.** Ports below 1024 need admin rights on Android, Linux and macOS. When port 83 cannot be opened the room uses **8383** and says so; player 2 finds it by the broadcast, and when typing an address it tries 83 first, then 8383. On Windows port 83 opens normally. The browser build has no UDP sockets, so the Multiplayer button is hidden there.
+
+**What changes in a multiplayer match.** No bot, no surprise bosses, no revives, no Bunty rewards, no bot learning. Both fighters can parry each other's strikes and the ultra combo (the rings show for whoever is being hit). Pause only opens the card with Menu: the other player keeps playing. Player 2 feels its own hits, the hits it takes, the enemy's wind-up and each beat of an enemy combo, plus waves, quakes and KOs.
+
+**Android.** The APK now asks for `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` and `CHANGE_WIFI_MULTICAST_STATE`.
+
+Test (two copies, real time, no `--fixed-fps`):
+```
+godot --headless --path . -s tools/net_test.gd -- host &
+godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type 127.0.0.1, "drop" to both for a host leaving mid-fight
+```

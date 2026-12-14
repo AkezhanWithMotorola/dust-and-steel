@@ -14,6 +14,10 @@ var menu: Control
 var sel: Control
 var bossm: Control
 var pause: Control
+var mp: Control              # multiplayer screens
+var mp_box: VBoxContainer
+var mp_view = "menu"         # menu, join (the rest follows Net's state)
+var mp_ip = ""
 var pause_btn: Button
 var pad: Node2D
 var rev_box: HBoxContainer
@@ -55,6 +59,8 @@ func _ready() -> void:
 	_build_pause()
 	_build_pad()
 	_build_revive()
+	_build_mp()
+	Net.changed.connect(_mp_rebuild)
 	Lang.changed.connect(_refresh)
 	_refresh()
 	show_menu()
@@ -217,9 +223,16 @@ func _build_menu() -> void:
 	hbox.add_child(hchk)
 	c1.add_child(hbox)
 	_texts.append([hchk, "haptics"])
-	var gb = CenterContainer.new()
+	var gb = HBoxContainer.new()
+	gb.alignment = BoxContainer.ALIGNMENT_CENTER
+	gb.add_theme_constant_override("separation", 12)
 	v.add_child(gb)
 	go_b = _button(gb, "", _on_go, true)
+	var open_mp = func():
+		mp_view = "menu"
+		Net.err = ""
+		show_mp()
+	_button(gb, "mp", open_mp, true).visible = Net.supported()
 	var mh = HBoxContainer.new()
 	mh.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(mh)
@@ -476,8 +489,9 @@ func _build_revive() -> void:
 	rev_no.add_theme_font_size_override("font_size", 20)
 
 func _draw_pad() -> void:
-	var f = game.F[0]
+	var f = game.F[game.me()]
 	var c = game.cut
+	var av: Dictionary = game.my_avail()
 	for p in _pads:
 		var on = Input.is_action_pressed(p.a)
 		var fill = Color(1, 1, 1, .25 if on else .11)
@@ -485,13 +499,13 @@ func _draw_pad() -> void:
 		if p.a == "swap": fill = Color(1, .81, .42, .2); ring = Color("#ffcf6b")
 		if p.a == "punch": fill = Color(1, .48, .13, .33 if not on else .5); ring = Color("#ffb25c")
 		if p.a == "kick": fill = Color(.88, .35, .31, .33 if not on else .5); ring = Color("#ff9b8f")
-		if p.a == "special" and f.en >= 100: fill = Color(.18, .82, .72, .4); ring = Color("#8ffff0")
-		if p.a == "grab" and f.grab_cd <= 0: fill = Color(1, .6, .55, .3); ring = Color("#ff9b8f")
-		if game.can_finish(f, game.F[1]) and (p.a == "punch" or p.a == "block"):
+		if p.a == "special" and av.get("special", false): fill = Color(.18, .82, .72, .4); ring = Color("#8ffff0")
+		if p.a == "grab" and av.get("grab", false): fill = Color(1, .6, .55, .3); ring = Color("#ff9b8f")
+		if av.get("finish", false) and (p.a == "punch" or p.a == "block"):
 			var pl = .5 + .5 * sin(game.now * 10.0)
 			fill = Color(.9, .1, .1, .45 + .3 * pl); ring = Color("#ffd0d0")
 		if p.a == "ultra":
-			if f.ul >= 100 and not game.ult_used: fill = Color(1, .24, .18, .53); ring = Color("#ffcf6b")
+			if av.get("ultra", false): fill = Color(1, .24, .18, .53); ring = Color("#ffcf6b")
 			else: fill = Color(1, 1, 1, .05); ring = Color(1, 1, 1, .12)
 		if c != null and c.stage == "combo" and c.d == f:
 			if p.a == "block": fill = Color(1, 1, 1, .4); ring = Color.WHITE
@@ -561,7 +575,7 @@ func _refresh() -> void:
 	for p in portraits: p.queue_redraw()
 
 func _fade_to(target: Control) -> void:
-	for c in [menu, sel, bossm, pause]:
+	for c in [menu, sel, bossm, pause, mp]:
 		if c != target: c.visible = false
 	if target:
 		target.visible = true
@@ -619,3 +633,188 @@ func tick() -> void:
 	rev_box.visible = rv
 	if pad.visible:
 		pad.queue_redraw()
+
+# ---------------------------------------------------------------- multiplayer
+func _build_mp() -> void:
+	mp = _overlay()
+	mp.visible = false
+	var v = _card(mp, 860)
+	mp_box = VBoxContainer.new()
+	mp_box.add_theme_constant_override("separation", 8)
+	mp_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(mp_box)
+
+func show_mp() -> void:
+	_mp_rebuild()
+	_fade_to(mp)
+
+func show_mp_lost() -> void:
+	mp_view = "menu"
+	Net.err = "lost"
+	show_mp()
+
+func _row(parent: Control, sep := 10) -> HBoxContainer:
+	var h = HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", sep)
+	parent.add_child(h)
+	return h
+
+func _txt(parent: Control, txt: String, size := 14, col := Color("#f3d9c4")) -> Label:
+	var l = _label(parent, "", size, col)
+	l.text = txt
+	l.custom_minimum_size = Vector2(780, 0)
+	return l
+
+func _btn(parent: Control, key: String, cb: Callable, big := false) -> Button:
+	var b = _button(parent, "", cb, big)
+	b.text = Lang.t(key)
+	return b
+
+## Rebuilds the multiplayer card from Net's state: menu, open room, room list, connecting, lobby.
+func _mp_rebuild() -> void:
+	if mp_box == null:
+		return
+	for c in mp_box.get_children():
+		mp_box.remove_child(c)
+		c.queue_free()
+	var t = _title(mp_box, "")
+	t.text = Lang.t("mp_title")
+	if Net.connected:
+		_mp_lobby()
+	elif Net.is_host():
+		_mp_hosting()
+	elif Net.is_client():
+		_txt(mp_box, Lang.t("mp_connecting", {ip=Net.target_ip, port=Net.port}))
+		_btn(_row(mp_box), "mp_cancel", func(): Net.leave())
+	elif mp_view == "join":
+		_mp_join()
+	else:
+		_mp_menu()
+
+func _mp_menu() -> void:
+	match Net.err:
+		"port": _txt(mp_box, Lang.t("mp_err_port"), 14, Color("#ff9b8f"))
+		"connect": _txt(mp_box, Lang.t("mp_err_connect", {ip=Net.target_ip}), 14, Color("#ff9b8f"))
+		"lost": _txt(mp_box, Lang.t("mp_err_lost"), 14, Color("#ff9b8f"))
+	_txt(mp_box, Lang.t("mp_intro"), 13, Color("#c9a9c9"))
+	var r = _row(mp_box, 14)
+	var create = func():
+		Net.host()
+		_mp_rebuild()
+	var join = func():
+		mp_view = "join"
+		Net.browse()
+	_btn(r, "mp_create", create, true)
+	_btn(r, "mp_join", join, true)
+	_btn(_row(mp_box), "back", func():
+		Net.leave()
+		show_menu())
+
+func _mp_hosting() -> void:
+	var ips = Net.local_ips()
+	var ip_s = ", ".join(PackedStringArray(ips)) if ips.size() > 0 else "—"
+	_txt(mp_box, Lang.t("mp_hosting", {port=Net.port, ip=ip_s}), 16, Color("#8ffff0"))
+	if Net.port != Net.PORT:
+		_txt(mp_box, Lang.t("mp_port_fallback", {port=Net.port}), 12, Color("#ffcf6b"))
+	_txt(mp_box, Lang.t("mp_wait_guest"), 14)
+	_btn(_row(mp_box), "mp_cancel", func(): Net.leave())
+
+func _mp_join() -> void:
+	_txt(mp_box, Lang.t("mp_rooms"), 14, Color("#c9a9c9"))
+	if Net.rooms.is_empty():
+		_txt(mp_box, Lang.t("mp_searching"), 13, Color("#8f7a99"))
+	for ip in Net.rooms:
+		var port: int = Net.rooms[ip].port
+		var b = _button(_row(mp_box), "", func(): Net.join(ip, port))
+		b.text = Lang.t("mp_room", {ip=ip, port=port})
+	var r = _row(mp_box)
+	var le = LineEdit.new()
+	le.custom_minimum_size = Vector2(360, 40)
+	le.placeholder_text = Lang.t("mp_ip_hint")
+	le.text = mp_ip
+	le.text_changed.connect(func(x): mp_ip = x)
+	le.text_submitted.connect(func(x):
+		if x.strip_edges() != "":
+			Net.join(x))
+	r.add_child(le)
+	_btn(r, "mp_connect", func():
+		if mp_ip.strip_edges() != "": Net.join(mp_ip))
+	_btn(_row(mp_box), "back", func():
+		mp_view = "menu"
+		Net.leave())
+
+func _pname(id: int) -> String:
+	return Lang.t("n_" + D.CHARS[id].key) if id >= 0 else "…"
+
+func _mp_lobby() -> void:
+	var me: int = Net.me()
+	var other: int = 1 - me
+	if Net.result != "":
+		_txt(mp_box, Net.result, 20, Color("#ffcf6b"))
+	_txt(mp_box, Lang.t("mp_you_are", {n=me + 1}), 13, Color("#c9a9c9"))
+	if Net.stage == "pick":
+		_txt(mp_box, Lang.t("mp_pick"), 16)
+		for side in 2:
+			var r = _row(mp_box, 6)
+			for id in D.roster(side):
+				_mp_fighter_button(r, id, Net.picks[me] == id)
+		var st = Lang.t("mp_you", {n=_pname(Net.picks[me])}) + "   ·   " + Lang.t("mp_player", {n=other + 1, f=_pname(Net.picks[other])})
+		_txt(mp_box, st, 14, Color("#8ffff0"))
+		if Net.picks[me] >= 0 and Net.picks[other] < 0:
+			_txt(mp_box, Lang.t("mp_wait_pick", {n=other + 1}), 14, Color("#ffcf6b"))
+	elif Net.stage == "vote":
+		_txt(mp_box, Lang.t("mp_fighters", {a=_pname(Net.picks[0]), b=_pname(Net.picks[1])}), 14, Color("#8ffff0"))
+		_txt(mp_box, Lang.t("mp_vote"), 16)
+		var r = _row(mp_box, 6)
+		for m in D.MAP_IDS:
+			var b = Button.new()
+			b.toggle_mode = true
+			b.button_pressed = Net.votes[me] == m
+			b.custom_minimum_size = Vector2(120, 44)
+			b.text = Lang.t("map_" + m)
+			if Net.votes[other] == m:
+				b.text += " ★"
+			b.pressed.connect(func():
+				Sfx.play("up")
+				Haptics.play("select")
+				Net.vote(m))
+			r.add_child(b)
+		var mv = Lang.t("map_" + Net.votes[me]) if Net.votes[me] != "" else "…"
+		var ov = Lang.t("map_" + Net.votes[other]) if Net.votes[other] != "" else "…"
+		_txt(mp_box, Lang.t("mp_votes", {a=mv, n=other + 1, b=ov}), 14, Color("#8ffff0"))
+		_txt(mp_box, Lang.t("mp_vote_rule"), 12, Color("#8f7a99"))
+		if Net.votes[me] != "" and Net.votes[other] == "":
+			_txt(mp_box, Lang.t("mp_wait_vote", {n=other + 1}), 14, Color("#ffcf6b"))
+	else:
+		_txt(mp_box, Lang.t("mp_starting"), 16, Color("#ffcf6b"))
+	_btn(_row(mp_box), "mp_leave", func():
+		Net.leave()
+		mp_view = "menu"
+		show_menu())
+
+func _mp_fighter_button(parent: Control, id: int, on: bool) -> void:
+	var b = Button.new()
+	b.toggle_mode = true
+	b.button_pressed = on
+	b.custom_minimum_size = Vector2(112, 96)
+	b.add_theme_stylebox_override("normal", _sb(Color("#23122c"), Color("#6b3a73"), 12))
+	b.add_theme_stylebox_override("pressed", _sb(Color("#ff7b2240"), Color("#ffcf6b"), 12, 3))
+	b.pressed.connect(func():
+		Sfx.play("up")
+		Haptics.play("select")
+		Net.pick(id))
+	parent.add_child(b)
+	var v = VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.add_theme_constant_override("separation", 0)
+	b.add_child(v)
+	var pic = Control.new()
+	pic.custom_minimum_size = Vector2(112, 70)
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.draw.connect(_draw_portrait.bind(pic, D.CHARS[id].side, id))
+	v.add_child(pic)
+	var n = _label(v, "", 13, Color("#ffcf6b"))
+	n.text = _pname(id)
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE

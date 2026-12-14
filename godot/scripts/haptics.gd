@@ -50,6 +50,7 @@ var _wait = 0.0
 var _busy_until = 0.0       # stops cheap patterns from drowning important ones
 var _prio = 0
 var played: Array = []      # names, for tests
+var tap: Callable           # sees every pattern asked for (multiplayer forwards some to player 2)
 
 const PRIO := {"ko": 3, "finisher": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
 	"hurt_heavy": 2, "boom": 2, "quake": 2, "combo": 1, "hurt": 1, "foe_beat1": 1, "foe_beat2": 1, "foe_beat_named": 1, "grab": 1, "parry": 1, "slip": 1, "revive": 2}
@@ -68,6 +69,8 @@ func set_enabled(on: bool) -> void:
 func play(name: String) -> void:
 	if not PATTERNS.has(name):
 		return
+	if tap.is_valid():
+		tap.call(name)
 	var now = Time.get_ticks_msec() / 1000.0
 	var p: int = PRIO.get(name, 0)
 	if now < _busy_until and p < _prio:

@@ -24,6 +24,7 @@ Lang="*res://scripts/lang.gd"
 Sfx="*res://scripts/audio.gd"
 Poki="*res://scripts/poki.gd"
 Haptics="*res://scripts/haptics.gd"
+Net="*res://scripts/net.gd"
 
 [display]
 

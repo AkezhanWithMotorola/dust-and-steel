@@ -9,6 +9,7 @@ const Render := preload("res://scripts/render.gd")
 const Brain := preload("res://scripts/ai.gd")
 const UI := preload("res://scripts/ui.gd")
 const Sea := preload("res://scripts/sea.gd")
+const NetSync := preload("res://scripts/netsync.gd")
 
 const W := D.W
 const H := D.H
@@ -115,6 +116,16 @@ var block_was = false
 var move_was = 0
 var now = 0.0
 var T = {}                # blended time-of-day palette
+# multiplayer (net.gd): the host runs the match, the guest draws the host's snapshots
+var mp_playing = false     # a multiplayer match is running
+var sfx_out: Array = []    # host: sounds of this frame, for the guest
+var hap_out: Array = []    # host: arena-wide vibrations of this frame, for the guest
+var net_cnt = {}           # host: player 2's press counters already used
+var avail = {}             # guest: the buttons the host says player 2 may use
+var _cl = {}               # guest: last frame's numbers, to feel hits and enemy attacks
+var _cl_cnt = {}           # guest: press counters sent to the host
+var _cl_seq = 0
+var _cl_loaded = false
 var day = {}              # sun/moon positions etc.
 
 func _ready() -> void:
@@ -136,6 +147,9 @@ func _ready() -> void:
 	fworld.add_child(warm_node)
 	warm_node.draw.connect(_draw_warm)
 	F = [Fighter.new(0, sel[0]), Fighter.new(1, sel[1])]
+	Haptics.tap = func(n: String) -> void:
+		if Net.is_host() and mp_playing and n in HAP_SHARED: hap_out.append(n)
+	Net.message.connect(_on_net)
 	ui = UI.new()
 	ui.game = self
 	add_child(ui)
@@ -204,6 +218,18 @@ func _build_layers() -> void:
 # ======================= helpers =======================
 func sfx(k: String, src = null, db := 0.0) -> void:
 	Sfx.play(k, src, db)
+	if mp_playing and Net.is_host():
+		var at = src
+		if src is Dictionary: at = {x=src.x, y=src.y}
+		sfx_out.append([k, NetSync.enc(at, F), db])
+
+## A fighter steered by a person: the player, and in multiplayer both fighters.
+func human(f) -> bool:
+	return f.i == 0 or mp_playing
+
+## Which fighter this device controls: 0, or 1 for player 2 in multiplayer.
+func me() -> int:
+	return Net.me() if mp_playing else 0
 
 func pname(f) -> String:
 	return Lang.t("n_" + f.ch.key)
@@ -388,12 +414,12 @@ func do_hit(f, o) -> void:
 		pop(o.x, GY + o.y - 200, Lang.t("block_broken"), Color("#ffcf6b"))
 		sparks(hx, hy, Color("#ffb25c"), 22, -f.face, 4)
 	# the player's timed bare-handed punch parries a bot strike
-	if not blocking and f.i == 1 and o.i == 0 and o.wp == null and o.atk == "" and o.st != "hurt" and o.st != "ko" and clk - o.last_p < .15 and f.atk != "s":
+	if not blocking and f.i != o.i and human(o) and o.wp == null and o.atk == "" and o.st != "hurt" and o.st != "ko" and clk - o.last_p < .15 and f.atk != "s":
 		do_parry(o, f, hx, hy)
 		return
 	# bot's rage parry; the player cancels it by pressing Block just before the hit
-	var blocked_par: bool = f.i == 0 and clk - f.last_b < .3
-	if not blocking and o.rage() and o.i == 1 and blocked_par:
+	var blocked_par: bool = human(f) and clk - f.last_b < .3
+	if not blocking and o.rage() and (o.i == 1 or mp_playing) and blocked_par:
 		callout(f, Lang.t("c_parry_blocked"), Color("#8ffff0"))
 	if not blocking and o.rage() and not blocked_par and o.atk == "" and o.st != "hurt" and f.atk != "s" and randf() < .35:
 		do_parry(o, f, hx, hy)
@@ -911,25 +937,25 @@ func cut_step(dt: float, pp: bool, bs: bool) -> void:
 				d.atk = ""
 				set_st(d, "hurt")
 				d.stun = 9.0
-				if d.wp == null and d.i == 0: say("ult_parry", {}, "warn")
+				if d.wp == null and human(d): say("ult_parry", {}, "warn")
 				else: say("ult_shout", {}, "ult")
-				if d.wp != null and d.i == 0:
+				if d.wp != null and human(d):
 					pop(d.x, GY - 210, Lang.t("cant_parry"), Color("#ffb09c"))
 		return
 	c.t2 += dt
-	if bs and d.i == 0 and c.n < CHT.size() and absf(c.t2 - CHT[c.n]) < PW:
+	if bs and human(d) and c.n < CHT.size() and absf(c.t2 - CHT[c.n]) < PW:
 		break_cut(c)
 		return
 	if d.wp == null and c.n < CHT.size():
 		var hit: float = CHT[c.n]
 		var in_win = absf(c.t2 - hit) < PW
-		if d.i == 0 and pp and c.lock != c.n:
+		if human(d) and pp and c.lock != c.n:
 			if in_win:
 				parry_succeed(c)
 				return
 			c.lock = c.n
 			pop(d.x, GY - 200, Lang.t("too_early"), Color("#ffb09c"))
-		if d.i == 1:
+		if not human(d):
 			if c.ai_par == -1:
 				c.ai_par = randi() % CHT.size() if randf() < DIFF[diff].par else -2
 			if c.ai_par == c.n and c.t2 >= hit - .04:
@@ -1266,6 +1292,11 @@ func end_round(w: int, why: String) -> void:
 func toggle_pause() -> void:
 	if ph == "menu" or ph == "over" or ph == "sel" or loading != null:
 		return
+	if mp_playing:
+		# the other player keeps playing: the pause card only offers to leave
+		if ui.pause.visible: ui.hide_all()
+		else: ui.show_pause()
+		return
 	paused = not paused
 	if paused:
 		Poki.gameplay_stop()
@@ -1275,6 +1306,9 @@ func toggle_pause() -> void:
 		ui.hide_all()
 
 func quit_to_menu() -> void:
+	if mp_playing or Net.role != "":
+		mp_playing = false
+		Net.leave()
 	paused = false
 	Poki.gameplay_stop()
 	ph = "menu"; cut = null; grab = null; fin = null; fin_fx = []; drops = []
@@ -1318,7 +1352,7 @@ func step(dt: float) -> void:
 		elif L.ph == "hold":
 			# leaves only when every sound is synthesised and every sprite drawn once;
 			# the "ready" chime is the audible proof that loading has finished
-			if L.t >= 1.2 and load_progress() >= 1.0:
+			if L.t >= 1.2 and load_progress() >= 1.0 and (not mp_playing or Net.guest_loaded):
 				L.ph = "out"; L.t = 0.0; L.done = 1.0
 				Sfx.play("ready")
 		elif L.t >= .6:
@@ -1331,7 +1365,7 @@ func step(dt: float) -> void:
 	var fight = ph == "fight"
 	if tod_mode == "cycle" and ph != "menu" and ph != "over" and ph != "sel":
 		day_p += dt / 40.0
-	if fight and cut == null:
+	if fight and cut == null and not mp_playing:
 		if F[1].st == "block":
 			b_blk += dt; b_cont += dt
 		else:
@@ -1341,6 +1375,7 @@ func step(dt: float) -> void:
 			pop(F[1].x, GY - 200, Lang.t("block_strike"), Color("#ff8f7a"))
 	var none = _empty_input()
 	var raw = _read_input()
+	var raw2 = NetSync.host_input(Net.guest_in, net_cnt) if mp_playing else none
 	var cut_combo: bool = cut != null and cut.stage == "combo"
 	var pi = raw
 	if not fight or cut_combo or (cut != null and cut.a == F[0]):
@@ -1348,7 +1383,7 @@ func step(dt: float) -> void:
 	# learning: log the player's choices
 	var a = F[0]
 	var b = F[1]
-	if fight and cut == null and a.st != "hurt" and a.st != "ko":
+	if fight and cut == null and a.st != "hurt" and a.st != "ko" and not mp_playing:
 		var dist = Brain.dist_bucket(absf(a.x - b.x))
 		var ev = ""
 		if pi.gb and a.grab_cd <= 0: ev = "g"
@@ -1367,8 +1402,14 @@ func step(dt: float) -> void:
 	block_was = pi.b
 	if raw.pp: a.last_p = clk
 	if raw.bs: a.last_b = clk
+	if raw2.pp: b.last_p = clk
+	if raw2.bs: b.last_b = clk
 	clk += dt
-	var ii = ai_input(b, a, dt) if (fight and not cut_combo and grab == null) else none
+	var ii = none
+	if mp_playing:
+		if fight and not cut_combo and grab == null and not (cut != null and cut.a == b): ii = raw2
+	elif fight and not cut_combo and grab == null:
+		ii = ai_input(b, a, dt)
 	if grab != null:
 		pi = none
 		grab_step(dt)
@@ -1376,7 +1417,8 @@ func step(dt: float) -> void:
 		pi = none
 		_fin_step(dt)
 	if cut != null:
-		cut_step(dt, raw.pp, raw.bs)
+		var cr = raw2 if (mp_playing and cut.d == b) else raw
+		cut_step(dt, cr.pp, cr.bs)
 	upd(a, b, pi, dt)
 	upd(b, a, ii, dt)
 	var dx: float = b.x - a.x
@@ -1485,7 +1527,9 @@ func step(dt: float) -> void:
 	elif ph == "end" and F[1].st == "leave" and not F[1].flee_done and pT < 7.0:
 		pass
 	elif ph == "end" and pT > 3:
-		if wins[0] >= 2 or wins[1] >= 2:
+		if (wins[0] >= 2 or wins[1] >= 2) and mp_playing:
+			mp_over(wins)
+		elif wins[0] >= 2 or wins[1] >= 2:
 			ph = "over"
 			Poki.gameplay_stop()
 			var won: bool = wins[0] >= 2
@@ -1541,8 +1585,10 @@ func _process(delta: float) -> void:
 	if not paused:
 		if slow > 0:
 			slow -= dt; dt *= .3
-		if hitstop > 0: hitstop -= dt
+		if mp_playing and Net.is_client(): guest_step(rdt)
+		elif hitstop > 0: hitstop -= dt
 		else: step(dt)
+		if mp_playing and Net.is_host(): _send_snap()
 		shake *= exp(-rdt * 12)
 		white = max(0.0, white - rdt)
 		blur.t = max(0.0, blur.t - rdt)
@@ -2000,6 +2046,8 @@ func _ambient() -> void:
 
 # ======================= Bunty, revive =======================
 func add_bunty(n: int, f = null) -> void:
+	if mp_playing:
+		return
 	bunty += n
 	Save.set_value("bunty", bunty)
 	if f != null:
@@ -2007,7 +2055,7 @@ func add_bunty(n: int, f = null) -> void:
 	sfx("coin", f)
 
 func can_revive() -> bool:
-	return bunty >= D.REVIVE_PRICE and revives < D.REVIVE_MAX and cut == null
+	return not mp_playing and bunty >= D.REVIVE_PRICE and revives < D.REVIVE_MAX and cut == null
 
 func offer_revive() -> void:
 	ph = "revive"
@@ -2965,3 +3013,147 @@ func _arena_mood(w: int) -> void:
 	elif after != before and absi(after) >= 2 and (after > before) == (after > 0): key = "mood_up_" if after > 0 else "mood_down_"
 	if key != "" and Lang.t(key + map) != key + map:
 		callout(F[0], Lang.t(key + map), Color("#ffe27a") if key == "mood_up_" else Color("#9fb4d8"))
+
+# ======================= multiplayer =======================
+## Vibrations that belong to the whole arena, so player 2 feels them too (the rest it works out from its own hits).
+const HAP_SHARED := ["wave", "sway", "quake", "ko", "ult", "finisher", "boom"]
+
+func _on_net(m: Dictionary) -> void:
+	match m.get("t", ""):
+		"host_start":
+			start_mp(str(m.map))
+		"start":
+			if Net.is_client(): guest_start(str(m.xml))
+		"over":
+			if Net.is_client() and mp_playing: mp_over(m.wins)
+		"lost":
+			if mp_playing:
+				mp_playing = false
+				quit_to_menu()
+			ui.show_mp_lost()
+
+## Host: both players chose their fighters and voted. Sets the match up and sends the arena as XML.
+func start_mp(map_id: String) -> void:
+	mp_playing = true
+	paused = false
+	wins = [0, 0]
+	round_n = 1
+	revives = 0
+	pending_wp = ""
+	sel = Net.picks.duplicate()
+	_queue_warm()
+	day_p = 0.0
+	boss_mode = false
+	match_map = map_id
+	sea.new_match()
+	start_round()
+	boss_seen = true
+	boss_plan = {}
+	net_cnt = {}
+	sfx_out = []; hap_out = []
+	loading = {t=0.0, ph="in", n=randi() % 20, done=0.0}
+	ui.hide_all()
+	Net.send({t="start", xml=NetSync.map_xml(self)})
+
+## Guest: the host's arena arrived. Prepares the same match and loads it; from here the host's snapshots drive it.
+func guest_start(xml: String) -> void:
+	var m = NetSync.parse_map(xml)
+	mp_playing = true
+	paused = false
+	wins = [0, 0]
+	round_n = m.round
+	pending_wp = ""
+	sel = m.sel
+	tod_mode = m.tod
+	day_p = m.day
+	boss_mode = false
+	match_map = m.id
+	_queue_warm()
+	sea.new_match()
+	start_round()
+	props = m.props
+	boss_seen = true
+	boss_plan = {}
+	_cl = {}; _cl_cnt = {}; _cl_seq = 0; _cl_loaded = false
+	held = {}; prev = {}
+	loading = {t=0.0, ph="in", n=randi() % 20, done=0.0}
+	ui.hide_all()
+
+## Guest frame: draw the host's latest snapshot, send my movement and buttons, feel what happened.
+func guest_step(_dt: float) -> void:
+	var s = Net.snap
+	if s != null:
+		Net.snap = null
+		NetSync.apply(self, s)
+		for e in s.sfx:
+			Sfx.play(e[0], NetSync.dec(e[1], F), e[2])
+		for n in s.hap:
+			Haptics.play(n)
+		_guest_feel()
+	if loading != null:
+		_load_assets()
+		if not _cl_loaded and load_progress() >= 1.0:
+			_cl_loaded = true
+			Net.send({t="loaded"})
+	var was = prev.duplicate()
+	_read_input()
+	for a in NetSync.BUTTONS:
+		if held.get(a, false) and not was.get(a, false):
+			_cl_cnt[a] = int(_cl_cnt.get(a, 0)) + 1
+	_cl_seq += 1
+	Net.send(NetSync.guest_input(self, held, _cl_cnt, _cl_seq), false)
+
+## Guest haptics: my hits and the hits I take, the enemy's wind-up and each beat of its combo.
+func _guest_feel() -> void:
+	var mine = F[1]
+	var foe = F[0]
+	if not _cl.is_empty() and ph in ["fight", "end", "rise"]:
+		var took: float = _cl.hp - mine.hp
+		var dealt: float = _cl.fhp - foe.hp
+		if took > .5: Haptics.play("hurt_heavy" if took >= 13 else "hurt")
+		elif dealt > .5: Haptics.play("hit_heavy" if dealt >= 13 else "hit")
+		elif mine.st == "block" and mine.hp < _cl.hp: Haptics.play("block")
+		if foe.atk != "" and _cl.fatk == "" and foe.combo == 0: Haptics.play("foe_swing")
+		if foe.beat_done and not _cl.fbeat and foe.combo >= 1:
+			Haptics.play("foe_beat_named" if foe.cmb != "" else ("foe_beat2" if foe.combo >= 2 else "foe_beat1"))
+	_cl = {hp=mine.hp, fhp=foe.hp, fatk=foe.atk, fbeat=foe.beat_done}
+
+func _send_snap() -> void:
+	if not Net.active():
+		return
+	Net.send(NetSync.snapshot(self), false)
+	sfx_out = []
+	hap_out = []
+
+## The buttons a fighter can use right now (the host tells player 2).
+func avail_of(f, o) -> Dictionary:
+	var free: bool = ph == "fight" and not (f.st in ["ko", "hurt", "ult", "flee"]) and grab == null and fin == null
+	var ring: bool = cut != null and cut.stage == "combo" and cut.d == f
+	return {
+		left=free, right=free, jump=free and f.y >= 0, punch=free or (ring and f.wp == null), kick=free,
+		block=free or ring, special=free and f.en >= 100, ultra=free and f.ul >= 100 and not ult_used,
+		grab=free and f.grab_cd <= 0, swap=free and (f.inv.size() > 1 or _near_pickable(f) != null),
+		finish=can_finish(f, o), parry=ring and f.wp == null,
+	}
+
+## Buttons of the fighter on this device.
+func my_avail() -> Dictionary:
+	if mp_playing and Net.is_client():
+		return avail
+	return avail_of(F[me()], F[1 - me()])
+
+## End of a multiplayer match: the result from this player's side, then back to the lobby for a rematch.
+func mp_over(w: Array) -> void:
+	if Net.is_host():
+		_send_snap()
+		Net.send({t="over", wins=w})
+	mp_playing = false
+	ph = "over"
+	wins = w
+	var i := Net.me()
+	var won: bool = w[i] >= 2
+	Haptics.play("win_match" if won else "lose_match")
+	var res = Lang.t("mp_won" if won else "mp_lost", {s="%d:%d" % [w[i], w[1 - i]]})
+	reset_fighters()
+	Net.new_lobby(res)
+	ui.show_mp()
