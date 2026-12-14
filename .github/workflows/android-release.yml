@@ -1,117 +1,223 @@
-# Builds a signed Android APK and publishes it as a GitHub release.
-#
-# Run it by pushing a version tag:   git tag v1.5.2 && git push origin v1.5.2
-# or by hand from the Actions tab ("Run workflow", give a tag name).
-#
-# Needs three repository secrets (Settings → Secrets and variables → Actions):
-#   ANDROID_KEYSTORE_BASE64   the release keystore, base64:  base64 -i signing/dust-gd.keystore | pbcopy  (macOS)
-#   ANDROID_KEY_ALIAS         the key alias, e.g. dust-gd
-#   ANDROID_KEY_PASSWORD      the keystore / key password
-# Bump version/code in godot/export_presets.cfg before each release: Android refuses to update to a lower or equal code.
 name: Android release
+run-name: Android ${{ github.event.release.tag_name || inputs.tag || github.ref_name }} · ${{ github.event_name }}
 
 on:
+  release:
+    types: [published]
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create, e.g. v1.5.2"
+        description: "Version tag, for example v1.12.0"
         required: true
+        type: string
+      publish:
+        description: "Publish the signed APK (turn off to test without changing Releases)"
+        type: boolean
+        default: true
+
+# The Releases page can generate a tag push and a release event for the same version.
+concurrency:
+  group: android-release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
   GODOT_VERSION: "4.3"
-  GODOT_URL: https://github.com/godotengine/godot/releases/download/4.3-stable
 
 jobs:
-  apk:
+  prepare:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.version.outputs.ref }}
+      name: ${{ steps.version.outputs.name }}
+      file: ${{ steps.version.outputs.file }}
+      code: ${{ steps.version.outputs.code }}
+      skip: ${{ steps.version.outputs.skip }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Work out the tag and version
-        id: v
-        run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Check signing secrets
+      - name: Resolve the source and check for an existing APK
+        id: version
         env:
-          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$KS" ] || [ -z "$ALIAS" ] || [ -z "$PASS" ]; then
-            echo "::error::Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD in the repository secrets."
+          set -euo pipefail
+          git check-ref-format "refs/tags/$TAG"
+          VERSION="${TAG##*/}"
+          if [[ "$VERSION" == v[0-9]* ]]; then VERSION="${VERSION#v}"; fi
+          if [[ ! "$VERSION" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,95}$ || "$TAG" == -* ]]; then
+            echo "::error::Use a version tag such as v1.12.0 or v1.12.0-rc.1"
             exit 1
           fi
+          FILE="dust-and-steel-$VERSION.apk"
+          REF="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # An existing tag always wins over the branch selected in the Actions UI.
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>err; then
+              REF="refs/tags/$TAG"
+            elif ! grep -q 'HTTP 404' err; then
+              cat err >&2
+              exit 1
+            fi
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          # The last manually signed update used code 15. A run keeps its number on retry.
+          echo "code=$((15 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          if [[ "$PUBLISH" == true ]] && gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$FILE"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "$FILE is already published." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - uses: actions/setup-java@v4
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.prepare.outputs.name }}
+      CODE: ${{ needs.prepare.outputs.code }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Cache Godot and its Android templates
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: cache
-        uses: actions/cache@v4
         with:
           path: ~/godot
-          key: godot-${{ env.GODOT_VERSION }}-android
+          key: godot-${{ env.GODOT_VERSION }}-linux-android-verified-v1
 
-      - name: Download Godot and Android templates
+      - name: Install Godot and Android templates
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ~/godot && cd ~/godot
-          curl -fsSL -o godot.zip "$GODOT_URL/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          unzip -q godot.zip && rm godot.zip
-          mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 godot
-          curl -fsSL -o tpl.tpz "$GODOT_URL/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          unzip -q tpl.tpz 'templates/android_debug.apk' 'templates/android_release.apk' && rm tpl.tpz
+          set -euo pipefail
+          mkdir -p ~/godot
+          cd ~/godot
+          BASE="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable"
+          curl -fsSL --retry 4 -o editor.zip "${BASE}_linux.x86_64.zip"
+          curl -fsSL --retry 4 -o templates.tpz "${BASE}_export_templates.tpz"
+          sha512sum --check <<'SUMS'
+          fd52bb4ba8acc30ca5accd1c566d470ad7282f891ccc0995dfafabcf92bcf76280ce182bf9d80ebd885f3ed2165d01e1fc3f2928436b15498dfbd98656c2a45a  editor.zip
+          476366caf0fd45a8f24136cf9cf1dc0bc2b96f7c82d53e5f82200b55aefd07b286d283fd6f1ce29e0de70648c5a51d3b12f96c6d4fafd4e8c4878ecda6406d6a  templates.tpz
+          SUMS
+          unzip -qo editor.zip
+          mv "Godot_v$GODOT_VERSION-stable_linux.x86_64" godot
+          unzip -qo templates.tpz templates/android_debug.apk templates/android_release.apk
+          rm editor.zip templates.tpz
 
-      - name: Point Godot at the Android SDK, JDK and templates
+      - name: Configure the Android preset and export a release build
         working-directory: godot
         run: |
+          set -euo pipefail
           mkdir -p ~/.config/godot
-          cat > ~/.config/godot/editor_settings-${GODOT_VERSION}.tres <<EOT
+          cat > ~/.config/godot/editor_settings-"$GODOT_VERSION".tres <<EOT
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOT
-          sed -i -E \
-            -e "s#^custom_template/debug=.*#custom_template/debug=\"$HOME/godot/templates/android_debug.apk\"#" \
-            -e "s#^custom_template/release=.*#custom_template/release=\"$HOME/godot/templates/android_release.apk\"#" \
-            -e "s#^version/name=.*#version/name=\"${{ steps.v.outputs.version }}\"#" \
-            export_presets.cfg
+          sed -i '/^\[preset\.2\.options\]/,/^\[preset\.3\]/ {
+            s|^custom_template/debug=.*|custom_template/debug="'"$HOME"'/godot/templates/android_debug.apk"|
+            s|^custom_template/release=.*|custom_template/release="'"$HOME"'/godot/templates/android_release.apk"|
+            s|^version/name=.*|version/name="'"$VERSION"'"|
+            s|^version/code=.*|version/code='"$CODE"'|
+            s|^package/signed=.*|package/signed=false|
+          }' export_presets.cfg
+          ~/godot/godot --headless --path . --import
+          ~/godot/godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.apk"
+          test -s "$RUNNER_TEMP/unsigned.apk"
+          echo "Exported $VERSION (code $CODE) from $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build the signed APK
-        working-directory: godot
-        env:
-          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEY_ALIAS }}
-          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          echo "$KS" | base64 -d > "$RUNNER_TEMP/release.keystore"
-          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/release.keystore"
-          ~/godot/godot --headless --path . --import >/dev/null 2>&1 || true
-          mkdir -p build/android
-          OUT="build/android/dust-and-steel-${{ steps.v.outputs.version }}.apk"
-          ~/godot/godot --headless --path . --export-release "Android" "$OUT"
-          rm -f build/android/*.idsig "$RUNNER_TEMP/release.keystore"
-          test -s "$OUT"
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$OUT"
-          echo "APK=godot/$OUT" >> "$GITHUB_ENV"
-
-      - name: Publish the release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          tag_name: ${{ steps.v.outputs.tag }}
-          name: Dust and Steel ${{ steps.v.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          generate_release_notes: true
-          files: ${{ env.APK }}
+          name: android-unsigned-${{ github.run_id }}
+          path: ${{ runner.temp }}/unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  sign:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.name }}
+      CODE: ${{ needs.prepare.outputs.code }}
+      FILE: ${{ needs.prepare.outputs.file }}
+    steps:
+      # Never execute project code on the signing runner.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: android-unsigned-${{ github.run_id }}
+      - name: Check the package and align the APK
+        run: |
+          set -euo pipefail
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          echo "$TOOLS" >> "$GITHUB_PATH"
+          "$TOOLS/aapt" dump badging unsigned.apk > metadata.txt
+          grep -F "package: name='com.dustandsteel.game' versionCode='$CODE' versionName='$VERSION'" metadata.txt
+          if grep -q '^application-debuggable' metadata.txt; then exit 1; fi
+          "$TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
+
+      - name: Sign with the release key and verify the certificate
+        id: sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE" || -z "$ALIAS" || -z "$PASS" ]]; then
+            if [[ "$PUBLISH" == false ]]; then
+              echo "Signing secrets not configured. Verified the unsigned package only." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::Android signing secrets missing. No unsigned APK will be published."
+            exit 1
+          fi
+          umask 077
+          KEY="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$KEY"
+          apksigner sign --ks "$KEY" --ks-key-alias "$ALIAS" --ks-pass env:PASS --key-pass env:PASS --out "$FILE" aligned.apk
+          apksigner verify --verbose --print-certs "$FILE" > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f2a0f9aa1b4b9f7f15946eff109ec27f27d02113315c6b3c9eddd5a15808f3dc' signature.txt
+          zipalign -c -p 4 "$FILE"
+          sha256sum "$FILE" >> "$GITHUB_STEP_SUMMARY"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Attach to the existing release or publish the new version
+        if: env.PUBLISH == 'true' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets > release.json; then
+            if jq -e --arg file "$FILE" '.assets | any(.name == $file)' release.json >/dev/null; then
+              echo "$FILE already exists. Leaving it untouched."
+              exit 0
+            fi
+            gh release upload "$TAG" "$FILE"
+          else
+            gh release create "$TAG" "$FILE" --target "$GITHUB_SHA" --title "Dust and Steel $VERSION" --generate-notes
+          fi
+          SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
+          jq -e --arg file "$FILE" --arg digest "sha256:$SHA" '.assets | any(.name == $file and .digest == $digest)' release.json
+          jq -r .html_url release.json >> "$GITHUB_STEP_SUMMARY"
