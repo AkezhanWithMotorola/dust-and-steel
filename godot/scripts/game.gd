@@ -122,9 +122,11 @@ var hud: Node2D            # health bars, timer, balance
 var cine = 0.0             # 0..1, smoothed: how much a cutscene has taken over the screen
 var obj_a = 1.0            # 0..1, smoothed: arena objects fade out during an ultra, grab or finisher
 var _fin_hap = 0.0         # last finisher impact felt (real seconds)
-var side_ab = 1.0          # which side player 2 is on (+1 right of player 1), kept while both stand
+var pad_a = 1.0            # touch buttons: fade out for a grab, finisher or cinematic, but stay for an ultra (parry, breaker)
 var dim = 0.0              # smoothed darkening behind the ultra combo
 var last_fall = -1         # the last knockout fall style, so the next one differs
+var last_corner = -1       # the last corner finisher, so the next one differs
+var corner_force = -1      # tests: force one corner finisher
 var mp_playing = false     # a multiplayer match is running
 var sfx_out: Array = []    # host: sounds of this frame, for the guest
 var hap_out: Array = []    # host: arena-wide vibrations of this frame, for the guest
@@ -570,6 +572,7 @@ func _corner_press(f, o) -> void:
 		start_corner(f, o)
 
 const CORNER_T := 2.55
+const CORNER_KINDS := 5
 
 ## Corner finisher: a flurry against the wall, then the attacker drags the victim out to the open middle and slams it.
 ## It knocks out only a victim that was already low; otherwise the fight goes on from the centre.
@@ -582,28 +585,31 @@ func start_corner(f, o) -> void:
 	set_st(f, "fin"); set_st(o, "fin_d")
 	f.pose_ovr = FP.guard
 	o.pose_ovr = VP.daze
-	fin = {a=f, d=o, t=0.0, kind="corner", ev={}, x0=f.x, dx0=o.x, lethal=o.hp <= o.hpmax * D.FIN_HP, hp0=o.hp}
+	# five different corner finishers, never the same one twice in a row
+	var cv: int = corner_force if corner_force >= 0 else randi() % CORNER_KINDS
+	if corner_force < 0 and cv == last_corner: cv = (cv + 1 + randi() % (CORNER_KINDS - 1)) % CORNER_KINDS
+	last_corner = cv
+	fin = {a=f, d=o, t=0.0, kind="corner", ev={}, x0=f.x, dx0=o.x, lethal=o.hp <= o.hpmax * D.FIN_HP, hp0=o.hp,
+		cv=cv, fc=f.face, cx=clampf(480.0 - f.face * 40.0, 160, 800)}
 	slow = .2
 	white = .2
 	sfx("ult", f)
 	callout(f, Lang.t("fin_corner"), Color("#ff9b6b"))
 
-## Keeps the two bodies apart. Which side each one is on is remembered while both are on the ground, so a fighter
-## pinned against a wall can never be walked through; jumping over is the only way to swap sides. When one of them
-## is against the wall the other takes the whole push.
+## Keeps the two bodies apart, each on the side it is on now. The middle point is kept off the walls, so when one
+## fighter is pinned the other takes the whole push and can never squeeze past it.
 func _separate(a, b) -> void:
 	var dx: float = b.x - a.x
-	var level: bool = absf(a.y - b.y) < 70
-	if not level or absf(dx) >= 46:
-		if absf(dx) > .5: side_ab = signf(dx)
+	if absf(dx) >= 46 or absf(a.y - b.y) >= 70:
 		return
 	if a.st == "ko" or b.st == "ko" or b.st == "flee" or b.st == "float" or fin != null or b.hidden or grab != null or a.overboard or b.overboard:
 		return
 	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
 	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
+	var s: float = signf(dx) if absf(dx) > .01 else (1.0 if a.x < (lo + hi) / 2 else -1.0)
 	var mid: float = clampf((a.x + b.x) / 2, lo + 23, hi - 23)
-	a.x = mid - side_ab * 23
-	b.x = mid + side_ab * 23
+	a.x = mid - s * 23
+	b.x = mid + s * 23
 
 ## A different fall each time: on the back, face down, spinning, knees first or bouncing.
 ## Knees first needs the ground under the feet, so a fighter thrown through the air never gets it.
@@ -658,6 +664,11 @@ func knock_out(f, o) -> void:
 func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.overboard:
 		return   # sea.gd moves a fighter that fell over the side
+	# safety net: whatever took the last hit point, a fighter at zero is down and takes no more input
+	if f.hp <= 0 and ph == "fight" and cut == null and grab == null and fin == null and not (f.st in ["ko", "flee", "rise"]) and not (f.st in DEATH_STATES):
+		knock_out(o, f)
+	if f.st == "ko" or f.st in DEATH_STATES:
+		I = _empty_input()
 	f.t += dt; f.anim += dt; f.flash -= dt
 	f.boots = max(0.0, f.boots - dt)
 	if f.land_t > 0: f.land_t -= dt
@@ -846,8 +857,10 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			f.flee_done = true
 	elif f.st == "hurt":
 		if f.t > f.stun and gr: set_st(f, "idle")
-	elif f.st == "grab" or f.st == "grabbed":
+	elif f.st == "grab":
 		f.vx = 0.0; f.vy = 0.0; f.y = 0.0
+	elif f.st == "grabbed":
+		f.vx = 0.0; f.vy = 0.0   # the height is set by grab_step (a big grabber lifts the victim)
 	elif f.st == "ult":
 		f.vx = 0.0
 	elif f.st == "win":
@@ -1003,7 +1016,7 @@ func start_grab(f, o) -> void:
 	o.vx = 0.0; o.vy = 0.0
 	f.face = 1.0 if o.x > f.x else -1.0
 	o.face = -f.face
-	f.x = clampf(o.x - f.face * 58, 50, 910)
+	f.x = clampf(o.x - f.face * _grab_gap(f, o), 50, 910)
 	grab = {a=f, d=o, t=0.0, ph="seize", hit=false}
 	sfx("blk", o)
 	callout(f, Lang.t("c_grab"), Color("#ff9b8f"))
@@ -1015,9 +1028,15 @@ func grab_step(dt: float) -> void:
 	g.t += dt
 	a.face = 1.0 if d.x > a.x else -1.0
 	d.face = -a.face
-	a.x = clampf(d.x - a.face * 58, 50, 910)
+	a.x = clampf(d.x - a.face * _grab_gap(a, d), 50, 910)
+	# a bigger grabber lifts the victim off its feet by the collar; a smaller one reaches up
+	var sa: float = _size(a)
+	var sd: float = _size(d)
+	a.grab_up = clampf((sd - sa) * 3.0, 0, 1)
+	var lift: float = -maxf(0.0, sa - sd) * 140.0 * clampf(g.t / .3 if g.ph == "seize" else 1.0, 0, 1)
+	d.y = lift; d.vy = 0.0
 	var hx: float = d.x
-	var hy = GY - 118
+	var hy = GY + d.y - 118 * sd
 	if g.ph == "seize":
 		if g.t >= .35:
 			g.ph = "crush"; g.t = 0.0
@@ -1044,8 +1063,10 @@ func grab_step(dt: float) -> void:
 			set_st(d, "hurt")
 			var aim = _grab_aim(a)
 			d.hurt_v = "low"; d.stun = 1.0; d.vx = a.face * 420; d.vy = -260
-			if aim != 0.0:
-				d.x = a.x + aim * 30
+			a.grab_up = 0.0
+			# always thrown forward, never over the shoulder: the two never swap sides (no mirrored turn-around);
+			# a hazard ahead gets a harder throw into it
+			if aim == a.face:
 				d.vx = aim * 620; d.vy = -300
 			set_st(a, "idle")
 			sfx("thud", d); shake = 10
@@ -1103,6 +1124,7 @@ func cut_step(dt: float, pp: bool, bs: bool) -> void:
 				d.hp -= 3
 				say("ult_blocked")
 				cut = null
+				if d.hp <= 0: knock_out(a, d)
 			else:
 				c.stage = "combo"
 				d.atk = ""
@@ -1383,7 +1405,6 @@ func reset_fighters() -> void:
 	map = match_map if ph != "menu" and ph != "sel" else "canyon"
 	boss_fight = false
 	F = [Fighter.new(0, sel[0]), Fighter.new(1, sel[1])]
-	side_ab = 1.0
 	if F[0].id == F[1].id: F[1].make_alt()   # mirror match in multiplayer: player 2 wears the second costume
 
 func start_round() -> void:
@@ -1645,7 +1666,7 @@ func step(dt: float) -> void:
 			d.life -= dt
 			var bag: bool = d.type != "boots"
 			for f in F:
-				if not f.boss and (not bag or f.inv.size() < 4) and not (f.st in ["ko", "hurt", "ult", "flee"]) and f.atk == "" and f.y > -20 and absf(f.x - d.x) < 38:
+				if not f.boss and (not bag or f.inv.size() < 4) and not (f.st in ["ko", "hurt", "ult", "flee", "fin", "fin_d", "grab", "grabbed", "win", "leave"]) and f.atk == "" and f.y > -20 and absf(f.x - d.x) < 38:
 					if bag:
 						var item = {type="gloves", t=D.ITEM_DUR} if d.type == "gloves" else {type=d.type, hits=0}
 						if D.THROW.has(d.type): item["n"] = D.THROW[d.type].n
@@ -1808,6 +1829,8 @@ func _process(delta: float) -> void:
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
 		cine += ((1.0 if in_cine else 0.0) - cine) * min(1.0, rdt * 7)
 		obj_a += ((0.0 if c != null else 1.0) - obj_a) * min(1.0, rdt * 5)
+		var hide_pad: bool = grab != null or fin != null or ph in ["boss_in", "voyage"]
+		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * min(1.0, rdt * 7)
 		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * min(1.0, rdt * 7)
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else (F[0].x + F[1].x) / 2)
 		var hw = W / (2 * zoom)
@@ -2510,6 +2533,15 @@ func _hazard_check(f, o) -> void:
 		return
 
 ## Grab throws aim at the nearest hazard within reach, so the grab is a way to use the arena.
+## How big a fighter is drawn: bosses are scaled up.
+func _size(f) -> float:
+	return float(f.ch.get("scale", 1.3)) if f.boss else 1.0
+
+## Distance between the grabber's feet and the victim's: an arm's length plus both bodies, so nobody's head
+## ends up in the other one's chest.
+func _grab_gap(a, d) -> float:
+	return 40.0 * _size(a) + 32.0 * _size(d)
+
 func _grab_aim(a) -> float:
 	var best = 0.0
 	var bd = 340.0
@@ -2517,7 +2549,7 @@ func _grab_aim(a) -> float:
 		if not p.hz or p.broken:
 			continue
 		var dd = absf(p.x - a.x)
-		if dd < bd and dd > 30:
+		if dd < bd and dd > 30 and signf(p.x - a.x) == a.face:   # only what lies ahead: throws go forward
 			bd = dd
 			best = signf(p.x - a.x)
 	return best
@@ -3250,8 +3282,235 @@ func _fin_step(dt: float) -> void:
 		_fin_kill(a, d)
 
 func _corner_step(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
-	var fc: float = F2.get("fc", a.face)
-	F2["fc"] = fc
+	# the cutscene places both bodies itself: no drifting, no falling between the keyframes
+	a.vx = 0.0; d.vx = 0.0; a.vy = 0.0; d.vy = 0.0
+	match int(F2.cv):
+		1: _cv_bounce(F2, a, d, t, dt, E)
+		2: _cv_suplex(F2, a, d, t, dt, E)
+		3: _cv_swing(F2, a, d, t, dt, E)
+		4: _cv_wallrun(F2, a, d, t, dt, E)
+		_: _cv_drag(F2, a, d, t, dt, E)
+
+## One blow of a corner finisher: poses, sparks, sound; it only hurts when the victim will survive the finisher.
+func _cz_hit(F2: Dictionary, a, d, dm: float, pa, pd, snd: String, at: Vector2) -> void:
+	if pa != null: a.pose_ovr = pa
+	if pd != null: d.pose_ovr = pd
+	sparks(at.x, at.y, Color("#fff2b0"), 12, -float(F2.fc))
+	_fx("ring", at, Vector2.ZERO, .25, Color(1, .9, .6), 4)
+	sfx(snd, d)
+	shake = max(shake, 7.0)
+	if not F2.lethal:
+		d.hp = max(1.0, d.hp - dm * a.ch.dm)
+
+## The victim crashes down in the open: dust, a ring, a heavy thud.
+func _cz_land(F2: Dictionary, a, d, dm: float) -> void:
+	d.y = 0.0; d.koA = 0.0
+	d.pose_ovr = VP.kneel
+	d.face = 1.0 if a.x > d.x else -1.0
+	shake = 16.0; white = max(white, .2)
+	sfx("boom", d); puff(d.x, 14)
+	_fx("ring", Vector2(d.x, GY), Vector2.ZERO, .6, Color(1, .8, .5), 8)
+	if not F2.lethal:
+		d.hp = max(1.0, d.hp - dm * a.ch.dm)
+
+const KNEE := {lean=.15, fUa=1.3, fFa=1.9, bUa=1.1, bFa=1.8, bTh=-.3, bSh=-.6, fTh=1.9, fSh=.4}
+
+## 1. Wall bounce: a kick into the wall, the victim bounces off it into an uppercut that sends it spinning over the
+## attacker's head into the open; a ground pound finishes it.
+func _cv_bounce(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
+	var fc: float = F2.fc
+	var wx: float = F2.dx0
+	var cx: float = F2.cx
+	if t < .85:
+		a.x = lerpf(a.x, wx - fc * (72.0 if t < .4 else 100.0), min(1.0, dt * 10))
+	if E.call("kick", .35):
+		_cz_hit(F2, a, d, 3.0, FP.kick, VP.hit, "k", Vector2(wx - fc * 10, GY - 90))
+		chunks(wx + fc * 26, GY - 100, Color(.55, .5, .45), 4)
+		shake = 10.0
+		callout(a, Lang.t("fin_cv1"), Color("#ff9b6b"))
+	if t >= .35 and t < .85:
+		d.x = lerpf(wx + fc * 4, wx - fc * 28, smoothstep(.45, .7, t))
+	if E.call("bounce", .5):
+		d.pose_ovr = VP.jolt
+		sfx("thud", d)
+	if E.call("crouch", .7):
+		a.pose_ovr = FP.crouch
+	if E.call("up", .85):
+		_cz_hit(F2, a, d, 4.0, FP.up, VP.limp, "p", Vector2(d.x, GY - 150))
+		F2["lx"] = d.x
+		sfx("whoosh", a)
+	if t >= .85 and t < 1.75:
+		var k: float = (t - .85) / .9
+		d.x = lerpf(F2.lx, cx, k)
+		d.y = -sin(k * PI) * 270.0
+		d.koA = k * TAU
+		if k > .5:
+			a.face = -fc
+	if E.call("land", 1.75):
+		_cz_land(F2, a, d, 5.0)
+	if E.call("taunt", 1.95):
+		a.pose_ovr = FP.howl
+		sfx("whoosh", a)
+	if E.call("pound", 2.15):
+		a.pose_ovr = FP.slam
+		shake = 14.0
+		sfx("boom", a); puff(a.x, 10)
+		_fx("ring", Vector2(a.x, GY), Vector2.ZERO, .5, Color(1, .8, .5), 8)
+	if E.call("shock", 2.3):
+		_cz_hit(F2, a, d, 6.0, null, VP.jolt, "thud", Vector2(d.x, GY - 50))
+		chunks(d.x, GY - 10, Color(.55, .5, .45), 5)
+
+## 2. Suplex: a clinch, two knees, then a backwards throw over the attacker's head into the open and an elbow drop.
+func _cv_suplex(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
+	var fc: float = F2.fc
+	var wx: float = F2.dx0
+	if t < .95:
+		a.x = lerpf(a.x, wx - fc * 56, min(1.0, dt * 10))
+	if E.call("clinch", .35):
+		a.pose_ovr = FP.cast
+		d.pose_ovr = VP.daze
+		sfx("blk", d)
+		callout(a, Lang.t("fin_cv2"), Color("#ff9b6b"))
+	for i in 2:
+		if E.call("knee" + str(i), .55 + i * .2):
+			_cz_hit(F2, a, d, 2.5, KNEE, VP.hit, "k", Vector2(d.x - fc * 14, GY - 75))
+		if E.call("hold" + str(i), .65 + i * .2):
+			a.pose_ovr = FP.cast
+	if E.call("heave", .95):
+		F2["ax0"] = a.x
+		d.pose_ovr = VP.limp
+		sfx("whoosh", a)
+	if t >= .95 and t < 1.55:
+		var k: float = smoothstep(.95, 1.55, t)
+		a.x = lerpf(F2.ax0, F2.ax0 - fc * 150, k)   # steps back into the open while heaving
+		var th: float = k * PI
+		d.x = a.x + fc * 56 * cos(th)
+		d.y = -sin(th) * 150.0
+		d.koA = k * PI
+		a.pose_ovr = FP.up if k < .5 else FP.howl
+	if E.call("slam", 1.55):
+		d.x = a.x - fc * 56
+		_cz_land(F2, a, d, 6.0)
+	if E.call("hop", 1.8):
+		F2["ax1"] = a.x
+		a.face = -fc
+		a.pose_ovr = FP.wing
+		sfx("whoosh", a)
+	if t >= 1.8 and t < 2.25:
+		var k2: float = (t - 1.8) / .45
+		a.x = lerpf(F2.ax1, d.x + fc * 26, k2)
+		a.y = -sin(k2 * PI) * 170.0
+		if k2 > .5: a.pose_ovr = FP.dive
+	if E.call("drop", 2.25):
+		a.y = 0.0
+		a.x = d.x + fc * 30
+		_cz_hit(F2, a, d, 5.0, FP.crouch, VP.jolt, "boom", Vector2(d.x, GY - 30))
+		shake = 16.0
+		puff(d.x, 10)
+
+## 3. Carousel: grabs an arm, smacks the victim into the wall, swings it round faster and faster while walking out
+## of the corner, then lets go and it flies into the middle.
+func _cv_swing(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
+	var fc: float = F2.fc
+	var wx: float = F2.dx0
+	var cx: float = F2.cx
+	if t < .5:
+		a.x = lerpf(a.x, wx - fc * 70, min(1.0, dt * 10))
+	if E.call("grab", .35):
+		_cz_hit(F2, a, d, 2.0, FP.punch, VP.jolt, "blk", Vector2(d.x - fc * 20, GY - 110))
+		callout(a, Lang.t("fin_cv3"), Color("#ff9b6b"))
+		F2["px"] = a.x
+	if t >= .5 and t < 1.7:
+		var k: float = (t - .5) / 1.2
+		var ph: float = k * k * 2.5 * TAU   # speeds up
+		a.x = lerpf(F2.px, cx + fc * 60, k * .6)
+		d.x = clampf(a.x + fc * 72 * cos(ph), 55, 905)
+		d.y = -30.0 - 35.0 * absf(sin(ph)) * k
+		if absf(d.x - a.x) > 2: a.face = 1.0 if d.x > a.x else -1.0
+		d.face = -a.face
+		a.pose_ovr = FP.cast
+		d.pose_ovr = VP.limp
+		if E.call("w" + str(int(ph / PI)), 0.0): sfx("whoosh", a)
+		if randf() < dt * 10: puff(a.x, 1)
+	if E.call("smack", .62):
+		_cz_hit(F2, a, d, 3.0, null, VP.hit, "thud", Vector2(d.x + fc * 20, GY - 110))
+		chunks(d.x + fc * 26, GY - 100, Color(.55, .5, .45), 4)
+	if E.call("release", 1.7):
+		F2["rx"] = d.x; F2["ry"] = d.y
+		a.face = -fc
+		F2["tx"] = clampf(a.x - fc * 200, 80, 880)
+		a.pose_ovr = FP.punch
+		sfx("whoosh", a)
+	if t >= 1.7 and t < 2.1:
+		var k2: float = (t - 1.7) / .4
+		d.x = lerpf(F2.rx, F2.tx, k2)
+		d.y = lerpf(F2.ry, 0.0, k2) - sin(k2 * PI) * 80.0
+		d.koA = k2 * TAU
+	if E.call("land", 2.1):
+		_cz_land(F2, a, d, 7.0)
+	if E.call("taunt", 2.25):
+		a.pose_ovr = FP.howl
+
+## 4. Wall run: two jabs, then the attacker runs up the wall over the victim, flips off it and drop-kicks the victim
+## out into the open; a dash and a last slash finish it.
+func _cv_wallrun(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
+	var fc: float = F2.fc
+	var wx: float = F2.dx0
+	var cx: float = F2.cx
+	if t < .65:
+		a.x = lerpf(a.x, wx - fc * 68, min(1.0, dt * 10))
+	for i in 2:
+		if E.call("jab" + str(i), .35 + i * .15):
+			_cz_hit(F2, a, d, 2.5, [FP.punch, FP.punch2][i], VP.hit if i == 0 else VP.jolt, "p", Vector2(d.x - fc * 10, GY - 120))
+	if E.call("run", .65):
+		F2["ax0"] = a.x
+		callout(a, Lang.t("fin_cv4"), Color("#ff9b6b"))
+		sfx("whoosh", a)
+	if t >= .65 and t < .95:
+		var k: float = (t - .65) / .3
+		a.x = lerpf(F2.ax0, wx + fc * 4, sin(k * PI / 2))
+		a.y = -230.0 * pow(k, .8)
+		var rp: float = t * 30.0
+		a.pose_ovr = {lean=.6, fUa=-.9, fFa=-.3, bUa=-1.1, bFa=-.5, bTh=sin(rp) * .7, bSh=sin(rp) * .6 - .5, fTh=-sin(rp) * .7 + .3, fSh=-sin(rp) * .6 - .4}
+	if t >= .95 and t < 1.25:
+		var k2: float = (t - .95) / .3
+		a.face = -fc   # turned round on the wall: kicks off it
+		a.koA = k2 * TAU
+		a.x = lerpf(wx + fc * 4, wx - fc * 30, k2)
+		a.y = lerpf(-230.0, -70.0, k2)
+		a.pose_ovr = FP.crouch
+		if E.call("flip", .95): sfx("whoosh", a)
+	if E.call("kick", 1.25):
+		a.koA = 0.0
+		_cz_hit(F2, a, d, 5.0, FP.kick, VP.limp, "k", Vector2(d.x, GY - 130))
+		shake = 14.0; white = max(white, .15)
+		F2["lx"] = d.x
+	if t >= 1.25 and t < 1.85:
+		var k3: float = (t - 1.25) / .6
+		d.x = lerpf(F2.lx, cx, k3)
+		d.y = -sin(k3 * PI) * 120.0
+		d.koA = k3 * TAU
+		d.face = fc
+		a.y = minf(0.0, lerpf(-70.0, 0.0, k3 * 2.5))
+		a.x = wx - fc * (30.0 + k3 * 60.0)
+	if E.call("land", 1.85):
+		_cz_land(F2, a, d, 4.0)
+	if E.call("dash", 1.95):
+		F2["ax2"] = a.x
+		a.pose_ovr = FP.dash
+		sfx("whoosh", a)
+	if t >= 1.95 and t < 2.25:
+		a.x = lerpf(F2.ax2, d.x + fc * 60, smoothstep(1.95, 2.25, t))
+		a.y = 0.0
+		if randf() < dt * 20: puff(a.x, 1)
+	if E.call("slash", 2.3):
+		_cz_hit(F2, a, d, 5.0, FP.slash, VP.jolt, "p", Vector2(d.x, GY - 110))
+		_fx("slash", Vector2(d.x - 45, GY - 160), Vector2(d.x + 45, GY - 70), .3, Color("#fff2b0"), 4)
+		white = max(white, .2)
+
+## 0. Drag: a flurry against the wall, then the victim is dragged out of the corner and slammed down over the shoulder.
+func _cv_drag(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> void:
+	var fc: float = F2.fc
 	var dpos = Vector2(d.x, GY + d.y - 110)
 	# 1. a flurry while the victim is stuck against the wall
 	if t >= .3 and t < 1.25:
@@ -3289,10 +3548,10 @@ func _corner_step(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> voi
 	# 3. swings it round over the shoulder and slams it down in the open
 	if E.call("lift", 2.0):
 		a.pose_ovr = FP.up
-		d.y = -150.0
-		d.vy = 0.0
 		d.x = a.x
 		sfx("whoosh", a)
+	if t >= 2.0 and t < 2.2:
+		d.y = -150.0 + smoothstep(2.0, 2.2, t) * 40.0
 	if E.call("slam", 2.2):
 		a.pose_ovr = FP.slam
 		d.y = 0.0
@@ -3308,6 +3567,7 @@ func _corner_step(F2: Dictionary, a, d, t: float, dt: float, E: Callable) -> voi
 func _corner_end(a, d, hp0: float) -> void:
 	a.pose_ovr = null
 	d.pose_ovr = null
+	a.koA = 0.0; d.koA = 0.0
 	fin = null
 	d.atk = ""
 	set_st(d, "hurt")
@@ -3325,6 +3585,7 @@ func _corner_end(a, d, hp0: float) -> void:
 func _fin_kill(a, d) -> void:
 	if human(a) or human(d): Haptics.play("fin_kill")
 	a.hidden = false
+	a.koA = 0.0
 	a.pose_ovr = null
 	d.pose_ovr = null
 	fin = null

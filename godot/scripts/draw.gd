@@ -16,6 +16,8 @@ static func pose_mix(a: Dictionary, b: Dictionary, k: float) -> Dictionary:
 	return o
 
 ## Draws the weapon held at `pos`, pointing along `ang`.
+const STOW_ST := ["grab", "grabbed", "fin", "fin_d"]
+
 static func weapon(pn: Pen, type: String, pos: Vector2, ang: float) -> void:
 	pn.push(Transform2D(ang, pos))
 	var L: float = D.WP[type].len
@@ -230,6 +232,10 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 				tp.append(hip + Vector2(-fc * i * 11, i * 4 + sin(f.anim * 9 + i) * 4))
 			pn.polyline(tp, pl.acc, 5)
 
+	# grabs and finishers are bare-handed: the weapon goes on the back, hilt over the shoulder
+	var stow: bool = f.wp != null and f.st in STOW_ST
+	if stow and not ghost:
+		weapon(pn, f.wp.type, sh + Vector2(-fc * 10, -16), Vector2(-fc * .55, 1).angle())
 	leg.call(P.bTh, P.bSh, pl.legD, pl.mainD)
 	arm.call(P.bUa, P.bFa, pl.mainD, pl.skin if pl.org else pl.mainD, "")
 	pn.line(hip, neck, C.call(pl.main), 28)
@@ -294,7 +300,7 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		pn.line(sh + Vector2(-fc * 8, -4), hip + Vector2(fc * 10, -6), Color(bandc, .9), 5)
 
 	leg.call(P.fTh, P.fSh, pl.leg, pl.main)
-	var hand: Vector2 = arm.call(P.fUa, P.fFa, pl.main, pl.skin if pl.org else pl.main, f.wp.type if f.wp != null else "")
+	var hand: Vector2 = arm.call(P.fUa, P.fFa, pl.main, pl.skin if pl.org else pl.main, f.wp.type if f.wp != null and not stow else "")
 	if f.bkey == "confetti" and not ghost:
 		if f.st == "blast":
 			toy_blaster(pn, hand, fc, f.t)

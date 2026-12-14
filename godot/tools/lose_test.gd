@@ -41,7 +41,8 @@ func _run() -> void:
 	# ---- revive offer shows real buttons; "yes" revives
 	game.F[0].hp = 0.0
 	await until(func(): return game.ph == "revive", 300)
-	await frames(30)
+	await until(func(): return game.ui.rev_box.visible, 300)   # the knockout slow-motion runs first
+	await frames(5)
 	check(game.ui.rev_box.visible and game.ui.rev_yes.text.contains("50"), "revive buttons shown: '" + game.ui.rev_yes.text + "' / '" + game.ui.rev_no.text + "'")
 	_shot("u_revive_buttons")
 	game.ui.rev_yes.pressed.emit()
@@ -53,7 +54,7 @@ func _run() -> void:
 	game.ai.cd = 99.0
 	game.F[0].hp = 0.0
 	await until(func(): return game.ph == "revive", 300)
-	await frames(30)
+	await until(func(): return game.ui.rev_box.visible, 300)
 	game.ui.rev_no.pressed.emit()
 	await frames(3)
 	check(game.ph == "end" and game.wins[1] == 1, "give-up button ends the round, wins=" + str(game.wins))

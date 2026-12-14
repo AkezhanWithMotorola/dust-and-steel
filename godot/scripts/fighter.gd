@@ -97,6 +97,7 @@ var overboard = false    # ship: fell into the sea
 var cpress = 0            # hits taken while pinned against a wall (corner finisher)
 var cpress_t = -9.0
 var alt = false          # mirror match: player 2's second costume (other colours, a headband)
+var grab_up := 0.0          # 0..1: how far up a grabber has to reach for a bigger victim
 
 func _init(side: int, char_id: int) -> void:
 	i = side
@@ -274,10 +275,18 @@ func target(grab_crush: bool) -> Dictionary:
 	if st == "win" and absf(vx) < 1:
 		return _win_pose()
 	if st == "grab":
-		return {lean=.3, fUa=1.5, fFa=1.45, bUa=.9, bFa=1.9, bTh=-.25, bSh=-.5, fTh=.5, fSh=.1}
+		# upright, front hand on the victim's collar (raised to reach a bigger one), back fist cocked
+		var gu: float = grab_up
+		var sq: float = sin(anim * 40.0) * .05 if grab_crush else 0.0
+		return {lean=.06 - gu * .08, fUa=1.78 + gu * .45 + sq, fFa=1.62 + gu * .5, bUa=-.35, bFa=1.9, bTh=-.3, bSh=-.55, fTh=.42, fSh=.08}
 	if st == "grabbed":
+		# held by the collar: leans away, both hands clawing at the wrist; the legs dangle when lifted
 		var sh2 = sin(anim * 40.0) * .08 if grab_crush else 0.0
-		return {lean=-.15 + sh2, fUa=-.5 + sh2, fFa=-.9, bUa=-1.3, bFa=-.5 - sh2, bTh=-.15, bSh=-.3, fTh=.35, fSh=.15}
+		var lift: bool = y < -6
+		var lg = {bTh=.15 + sh2, bSh=-.15, fTh=.4 - sh2, fSh=.1} if lift else {bTh=-.25, bSh=-.45, fTh=.3, fSh=.1}
+		var r = {lean=-.18 + sh2, fUa=1.45 + sh2, fFa=2.5, bUa=1.2 - sh2, bFa=2.35}
+		r.merge(lg, true)
+		return r
 	if st == "ult":
 		return {lean=-.25 + sin(anim * 30.0) * .03, fUa=-.6, fFa=.5, bUa=-.8, bFa=.2, bTh=-.55, bSh=-1.0, fTh=.8, fSh=.1}
 	if air:

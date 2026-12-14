@@ -631,9 +631,10 @@ func tick() -> void:
 	var cine_ph: bool = game.ph in ["boss_in", "voyage"] and game.loading == null
 	var show_a: float = 1.0 - game.cine
 	pause_btn.visible = (playing or cine_ph) and not game.paused and show_a > .02
-	pad.visible = touch and (playing or cine_ph) and not game.paused and show_a > .02
 	pause_btn.modulate.a = show_a
-	pad.modulate.a = show_a
+	# the pad stays up during an ultra: the parry and the breaker need its buttons
+	pad.visible = touch and (playing or cine_ph) and not game.paused and game.pad_a > .02
+	pad.modulate.a = game.pad_a
 	var rv: bool = game.ph == "revive" and game.pT > .3 and not game.paused
 	if rv and not rev_box.visible:
 		rev_yes.text = Lang.t("revive_yes", {b=Lang.bunty(D.REVIVE_PRICE)})
