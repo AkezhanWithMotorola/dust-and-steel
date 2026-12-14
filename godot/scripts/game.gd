@@ -600,16 +600,17 @@ func start_corner(f, o) -> void:
 ## fighter is pinned the other takes the whole push and can never squeeze past it.
 func _separate(a, b) -> void:
 	var dx: float = b.x - a.x
-	if absf(dx) >= 46 or absf(a.y - b.y) >= 70:
+	var hw: float = 23.0 * (_size(a) + _size(b)) / 2.0   # half the gap: bosses are drawn bigger
+	if absf(dx) >= hw * 2.0 or absf(a.y - b.y) >= 70:
 		return
 	if a.st == "ko" or b.st == "ko" or b.st == "flee" or b.st == "float" or fin != null or b.hidden or grab != null or a.overboard or b.overboard:
 		return
 	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
 	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
 	var s: float = signf(dx) if absf(dx) > .01 else (1.0 if a.x < (lo + hi) / 2 else -1.0)
-	var mid: float = clampf((a.x + b.x) / 2, lo + 23, hi - 23)
-	a.x = mid - s * 23
-	b.x = mid + s * 23
+	var mid: float = clampf((a.x + b.x) / 2, lo + hw, hi - hw)
+	a.x = mid - s * hw
+	b.x = mid + s * hw
 
 ## A different fall each time: on the back, face down, spinning, knees first or bouncing.
 ## Knees first needs the ground under the feet, so a fighter thrown through the air never gets it.
@@ -1215,7 +1216,8 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		start_throw(f)
 		callout(f, Lang.t("i_zap"), f.ch.acc)
 		return I
-	if f.boss and _kind(f) != "boss" and _boss_special(f, o, d):
+	# Hamilion copying Inferno still has to change back: its own turn comes first whatever form it wears
+	if f.boss and (_kind(f) != "boss" or f.bkey == "chameleon") and _boss_special(f, o, d):
 		return I
 	# Inferno leaps straight at the player; the landing spot is marked, the player has to move away
 	if _kind(f) == "boss" and f.leap_cd <= 0 and f.y >= 0 and f.atk == "" and (f.st == "idle" or f.st == "walk") and d > 110 and o.st != "ko" and o.st != "rise":
@@ -3274,6 +3276,13 @@ func _fin_step(dt: float) -> void:
 					sfx("sword", d); d.pose_ovr = VP.jolt if i % 2 == 0 else VP.hit
 			if E.call("flash", 1.5):
 				white = .35; sparks(d.x, GY - 110, Color("#ff6a7d"), 40, 1.0, 6.3); d.pose_ovr = VP.kneel
+	# nobody is knocked out of the arena by a finisher (the fox's burst launches the victim sideways)
+	var lo: float = Sea.DECK_L + 14 if map == "ship" else 45.0
+	var hi: float = Sea.DECK_R - 14 if map == "ship" else 915.0
+	for q in [a, d]:
+		if q.x < lo or q.x > hi:
+			q.x = clampf(q.x, lo, hi)
+			if q == d: d.vx = 0.0
 	if F2.kind == "corner":
 		if t >= CORNER_T:
 			if F2.lethal: _fin_kill(a, d)
