@@ -342,7 +342,7 @@ static func mood(g, pn: Pen, now: float) -> void:
 					pn.ellipse(Vector2(x, y), 4, 2.5, Color(1, .75, .85, .85), now + k)
 
 ## Ship loading screen: night-blue sea, a rocking ship, sea tips.
-static func loading(g, pn: Pen, text_fn: Callable) -> void:
+static func loading(g, pn: Pen, text_fn: Callable, tip_fn: Callable, meter: Callable) -> void:
 	var Ld: Dictionary = g.loading
 	var e = func(t: float) -> float: return t * t * (3 - 2 * t)
 	var k = 1.0
@@ -397,23 +397,17 @@ static func loading(g, pn: Pen, text_fn: Callable) -> void:
 	pn.ellipse(bow + Vector2(6, 12), 22, 4, Color(.9, .97, 1, .45))
 	for q in 3:
 		gull(pn, Vector2(fposmod(now * 90 + q * 300, W + 100) - 50, 120 + q * 20), 1.0, now + q)
-	text_fn.call(ci, Vector2(W / 2, 352 + top), Lang.t("ship_tip", {n=Ld.n + 1}), 15, Color(.65, .82, .95, a), 0, 0)
-	var tip: String = Lang.arr("ship_tips")[Ld.n % Lang.arr("ship_tips").size()]
+	# A dark band keeps the rolling foam behind the navigation line and tips.
+	pn.rect(0, 323, W, 217, Color("#071b32", .72))
+	for side in [-1, 1]:
+		pn.line(Vector2(480 + side * 95, 352), Vector2(480 + side * 278, 352), Color("#6390ad"), 1)
+		pn.circ(Vector2(480 + side * 95, 352), 3, Color("#ffcf81"))
+	text_fn.call(ci, Vector2(W / 2, 352 + top), Lang.t("ship_tip", {n=Ld.n + 1}), 15, Color("#ffcf81", a), 0, 0)
+	var tips = Lang.arr("ship_tips")
+	tip_fn.call(pn, tips[Ld.n % tips.size()], 401, Color.WHITE)
 	var font = ThemeDB.fallback_font
-	var lines = []
-	var line = ""
-	for w in tip.split(" "):
-		var t2 = (line + " " + w) if line != "" else w
-		if font.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x > W - 220:
-			lines.append(line); line = w
-		else:
-			line = t2
-	lines.append(line)
-	for i in lines.size():
-		text_fn.call(ci, Vector2(W / 2, 384 + i * 26 + top), lines[i], 18, Color(1, 1, 1, a), 0, 0, Color.BLACK, font)
 	var p: float = min(1.0, Ld.done)
-	pn.rrect(W / 2 - 150, H - 74, 300, 8, 4, Color(1, 1, 1, .2))
-	pn.rrect(W / 2 - 150, H - 74, 300 * p, 8, 4, Color("#8ad8ff"))
+	meter.call(pn, p, 462, Color("#8ad8ff"))
 	var lt = Lang.t("load_assets", {n=int(p * 100)}) if p < 1.0 else Lang.t("load_ready")
 	text_fn.call(ci, Vector2(W / 2, H - 52 + top), lt, 13, Color(.65, .82, .95, a), 0, 0, Color.BLACK, font)
 	pn.alpha = 1.0

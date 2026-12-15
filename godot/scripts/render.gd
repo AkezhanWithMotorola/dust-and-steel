@@ -573,6 +573,7 @@ static func _spar_step(g, pn: Pen, a: float) -> void:
 	var ids = [int(g.sel[0]), int(g.sel[1])]
 	if _spar == null or _spar.ids != ids:
 		var fa = FT.new(0, ids[0]); var fb = FT.new(1, ids[1])
+		if ids[0] == ids[1]: fb.make_alt()
 		fa.x = -130.0; fb.x = 130.0
 		for f in [fa, fb]:
 			f.inv = []; f.cur = -1; f.equip()
@@ -661,8 +662,8 @@ static func _spar_step(g, pn: Pen, a: float) -> void:
 		var s0 = -1.0 if SF[0].x <= SF[1].x else 1.0
 		SF[0].x = mid + s0 * 40; SF[1].x = mid - s0 * 40
 	# draw: stage shadow, the two fighters, hit sparks
-	var sc = .58
-	var floor_y = 372.0
+	var sc = .74
+	var floor_y = 345.0
 	var cx = W / 2
 	pn.ellipse(Vector2(cx, floor_y + 4), 220, 16, Color(0, 0, 0, .07 * a))
 	for f in SF:
@@ -694,13 +695,82 @@ static func _spar_atk(f, k: String, c: int) -> void:
 	f.st = "atk"
 	f.vx = f.face * (70.0 if k == "p" else 30.0)
 
+# A cut-paper panorama. Draw the arena's actual props behind the sparring pair
+# without updating the match, consuming random numbers or moving the camera.
+static func _paper_stage(g, pn: Pen) -> void:
+	var place: String = g.match_map
+	var palette: Dictionary = D.TODS.sunset if place == "canyon" else D.MAPS[place]
+	var sky: Color = PAPER.lerp(palette.sky[0], .36)
+	var ridge: Color = PAPER.lerp(palette.far, .62)
+	var sun := Vector2(480, 242)
+	pn.rect(58, 133, 844, 226, sky)
+	pn.circ(sun, 104, Color(PAPER, .2))
+	pn.circ(sun, 91, Color(PAPER, .36))
+	pn.circ(sun, 76, Color("#fff1c0"))
+	for i in 9:
+		var x := 94.0 + fposmod(117 * i + g.now * (4 + i % 3), 700)
+		var y := 155.0 + i * 36 % 83
+		pn.line(Vector2(x, y), Vector2(x + 42 + 19 * (i % 3), y), Color(PAPER, .46), 3)
+	for layer in 3:
+		var points := PackedVector2Array([Vector2(58, 359)])
+		for i in 41:
+			var x := 58.0 + i * 21.1
+			var y := 273.0 + 32 * layer - absf(x - 480) * .115
+			y += sin(i * .45 + layer * 3) * 13 + sin(i * 1.47) * 5
+			points.append(Vector2(x, y))
+		points.append(Vector2(902, 359))
+		pn.poly(points, ridge.lerp(INK, .17 * layer))
+	if place == "steppe":
+		Landscapes._mill(pn, Vector2(258, 322), .65, g.now * .4, .6)
+	if place in ["port", "beach"]:
+		SeaDraw.lighthouse(pn, Vector2(724, 333), .6, 0.0, g.now)
+	pn.rect(58, 340, 844, 19, ridge)
+	if g.map == place:
+		pn.push(Transform2D(0, Vector2(.79, .79), 0, Vector2(101, 344 - GY * .79)))
+		_arena(g, pn, g.now, 1)
+		pn.pop()
+		pn.tint = Color.TRANSPARENT
+	pn.rect(58, 357, 844, 3, INK)
+
+static func _load_meter(pn: Pen, progress: float, y: float, col: Color) -> void:
+	var p := clampf(progress, 0, 1)
+	for i in 24:
+		var x := 264 + i * 18
+		pn.rect(x, y, 15, 7, Color(col, .18))
+		var fill := clampf(p * 24 - i, 0, 1)
+		if fill > 0: pn.rect(x, y, 15 * fill, 7, col)
+	for side in [-1, 1]:
+		pn.push(Transform2D(PI / 4, Vector2(479 + side * 232, y + 3.5)))
+		pn.rect(-4, -4, 8, 8, col)
+		pn.pop()
+
+static func _tip(pn: Pen, tip: String, y: float, col: Color) -> void:
+	var font := ThemeDB.fallback_font
+	var lines := PackedStringArray()
+	var line := ""
+	# Aim for two similar lines instead of leaving a single word below a long tip.
+	var width := font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+	var limit := W - 188.0
+	var first := minf(limit, width * .5 + 54.0) if width > limit else limit
+	for word in tip.split(" "):
+		var next := word if line.is_empty() else line + " " + word
+		if font.get_string_size(next, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x > (first if lines.is_empty() else limit):
+			lines.append(line)
+			line = word
+		else:
+			line = next
+	lines.append(line)
+	for i in lines.size():
+		var pos := Vector2(W / 2, y + (i - (lines.size() - 1) * .5) * 23)
+		text(pn.ci, pn.M * pos, lines[i], 17, Color(col, pn.alpha), 0, 0, Color.BLACK, font)
+
 static func _loading(g, pn: Pen) -> void:
 	var Ld: Dictionary = g.loading
 	if Ld.get("boss", false):
 		_loading_boss(g, pn)
 		return
 	if Ld.get("ship", false):
-		SeaDraw.loading(g, pn, text)
+		SeaDraw.loading(g, pn, text, _tip, _load_meter)
 		return
 	var ci = pn.ci
 	var e = func(t: float) -> float: return t * t * (3 - 2 * t)
@@ -710,7 +780,7 @@ static func _loading(g, pn: Pen) -> void:
 	if Ld.ph == "in":
 		k = e.call(min(1.0, Ld.t / .55)); cr = W * k
 	elif Ld.ph == "out":
-		k = e.call(min(1.0, Ld.t / .55)); cl = W * k
+		k = smoothstep(.13, .55, Ld.t); cl = W * k
 	if cl >= cr:
 		return
 	pn.rect(cl, 0, cr - cl, H, PAPER)
@@ -721,42 +791,33 @@ static func _loading(g, pn: Pen) -> void:
 		pn.rect(40, 40, W - 80, H - 80, PAPER)
 		pn.outline(PackedVector2Array([Vector2(40, 40), Vector2(W - 40, 40), Vector2(W - 40, H - 40), Vector2(40, H - 40)]), INK, 3)
 	var a = 1.0
-	if Ld.ph == "in": a = clampf((Ld.t - .5) / .3, 0, 1)
-	elif Ld.ph == "out": a = max(0.0, 1 - k * 3)
+	if Ld.ph == "in": a = smoothstep(.55, .82, Ld.t)
+	elif Ld.ph == "out": a = 1.0 - smoothstep(0.0, .13, Ld.t)
 	if a <= 0:
 		return
 	pn.alpha = a
-	text(ci, Vector2(W / 2, 98), Lang.t("tip_n", {n=Ld.n + 1}), 15, Color(.42, .39, .34, a), 0, 0)
-	_spar_step(g, pn, a)
-	var tip: String = Lang.arr("tips")[Ld.n].format(g.names())
-	var font = ThemeDB.fallback_font
-	var words = tip.split(" ")
-	var line = ""
-	var lines = []
-	for w in words:
-		var t2 = (line + " " + w) if line != "" else w
-		if font.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x > W - 200:
-			lines.append(line); line = w
-		else:
-			line = t2
-	lines.append(line)
-	for i in lines.size():
-		text(ci, Vector2(W / 2, 404 + i * 25), lines[i], 17, Color(INK, a), 0, 0, Color.BLACK, font)
-	var p: float = min(1.0, Ld.done)
-	pn.rect(W / 2 - 150, H - 86, 300, 8, Color("#ded5c4"))
-	pn.rect(W / 2 - 150, H - 86, 300 * p, 8, INK)
-	var lt = Lang.t("load_assets", {n=int(p * 100)}) if p < 1.0 else Lang.t("load_ready")
-	text(ci, Vector2(W / 2, H - 64), lt, 13, Color(.42, .39, .34, a), 0, 0, Color.BLACK, font)
-	# VS strip with the selected fighters' names in their colours
 	var c0: Dictionary = D.CHARS[g.sel[0]]
 	var c1: Dictionary = D.CHARS[g.sel[1]]
-	var vs_y = 68.0
-	var sub = Lang.t("boss_back", g.names()) if Ld.get("back", false) else ""
-	text(ci, Vector2(W / 2 - 48, vs_y), Lang.t("n_" + c0.key), 24, Color(c0.acc.darkened(.3), a), 1)
-	text(ci, Vector2(W / 2, vs_y), Lang.t("vs"), 13, Color(.42, .39, .34, a), 0)
-	text(ci, Vector2(W / 2 + 48, vs_y), Lang.t("n_" + c1.key), 24, Color(c1.acc.darkened(.3), a), -1)
-	if sub != "":
-		text(ci, Vector2(W / 2, 376), sub, 13, Color(.42, .39, .34, a), 0, 0, Color.BLACK, font)
+	var arena := Lang.t("map_" + g.match_map).to_upper()
+	var subtitle := Lang.t("boss_back", g.names()) if Ld.get("back", false) else arena
+	text(ci, Vector2(480, 68), subtitle, 16, Color(INK, .76 * a))
+	for side in [-1, 1]:
+		var x: float = 480 + side * 182
+		var fighter: Dictionary = c0 if side < 0 else c1
+		var accent: Color = fighter.acc
+		pn.push(Transform2D(0, Vector2(x, 104)))
+		pn.poly([Vector2(-136, -20), Vector2(150, -20), Vector2(136, 20), Vector2(-150, 20)], INK)
+		pn.line(Vector2(side * 129 - 5, 12), Vector2(side * 129 + 5, -12), accent, 5, false)
+		pn.pop()
+		text(ci, Vector2(x, 102), Lang.t("n_" + fighter.key), 25, Color(accent.lightened(.26), a))
+	text(ci, Vector2(480, 103), Lang.t("vs"), 13, Color(INK, a))
+	_paper_stage(g, pn)
+	_spar_step(g, pn, a)
+	text(ci, Vector2(480, 378), Lang.t("tip_n", {n=Ld.n + 1}), 13, Color("#91432c", a))
+	_tip(pn, Lang.arr("tips")[Ld.n].format(g.names()), 412, INK)
+	_load_meter(pn, Ld.done, 448, INK)
+	var lt := Lang.t("load_assets", {n=int(Ld.done * 100)}) if Ld.done < 1 else Lang.t("load_ready")
+	text(ci, Vector2(480, 474), lt, 14, Color(INK, .8 * a))
 	pn.alpha = 1.0
 
 # =============================== hell map ===============================
@@ -871,7 +932,7 @@ static func _loading_boss(g, pn: Pen) -> void:
 	if Ld.ph == "in":
 		k = e.call(min(1.0, Ld.t / .55)); cr = W * k
 	elif Ld.ph == "out":
-		k = e.call(min(1.0, Ld.t / .55)); cl = W * k
+		k = smoothstep(.13, .55, Ld.t); cl = W * k
 	if cl >= cr:
 		return
 	var bch: Dictionary = D.char_of(g.boss_id)
@@ -898,8 +959,8 @@ static func _loading_boss(g, pn: Pen) -> void:
 			var y = H - 50 - fmod(now * (40 + (i % 5) * 18) + i * 57, H - 110)
 			pn.circ(Vector2(x, y), 1.5 + (i % 3), Color(GL.lightened((i % 4) * .1), .7))
 	var a = 1.0
-	if Ld.ph == "in": a = clampf((Ld.t - .5) / .3, 0, 1)
-	elif Ld.ph == "out": a = max(0.0, 1 - k * 3)
+	if Ld.ph == "in": a = smoothstep(.55, .82, Ld.t)
+	elif Ld.ph == "out": a = 1.0 - smoothstep(0.0, .13, Ld.t)
 	if a <= 0:
 		return
 	pn.alpha = a
@@ -912,7 +973,7 @@ static func _loading_boss(g, pn: Pen) -> void:
 	if bch.key == "confetti":
 		_confetti_intro(g, pn, Ld, GL, a)
 		text(ci, Vector2(W / 2, 118), Lang.t("n_" + bch.key) + " · " + Lang.t("d_" + bch.key), 16, Color(GL, a), 0, 0)
-		_boss_tip(g, pn, Ld, bch, BG, GL, a)
+		_boss_tip(g, pn, Ld, bch, GL, a)
 		return
 	_boss_f.pose = _boss_f.target(false)
 	var pulse = .8 + .2 * sin(now * 3)
@@ -920,32 +981,24 @@ static func _loading_boss(g, pn: Pen) -> void:
 		pn.circ(Vector2(W / 2, 255), 150 - i * 18, Color(GL.lightened(i * .04), .07 * pulse))
 	for i in 5:
 		pn.ellipse(Vector2(W / 2, 360), 190 - i * 30, 28 - i * 4, Color(GL, .12 * pulse))
-	var sc = .72
+	for i in 12:
+		var angle: float = now * .14 + TAU * i / 12
+		pn.ring(Vector2(480, 252), 110, Color(GL, .52), 2, angle, angle + .32)
+		if i % 3 == 0:
+			pn.circ(Vector2(480, 252) + Vector2.from_angle(angle) * 110, 4, GL)
+	var sc = .83
 	pn.push(Transform2D(0, Vector2(sc, sc), 0, Vector2(W / 2, 362 - D.GY * sc)))
 	Art.fighter(pn, _boss_f, false)
 	pn.pop()
 	text(ci, Vector2(W / 2, 118), Lang.t("n_" + bch.key) + " · " + Lang.t("d_" + bch.key), 16, Color(GL, a), 0, 0)
-	_boss_tip(g, pn, Ld, bch, BG, GL, a)
+	_boss_tip(g, pn, Ld, bch, GL, a)
 
 ## Boss loading screen footer: the how-to-beat-it tip and the progress bar.
-static func _boss_tip(g, pn: Pen, Ld: Dictionary, bch: Dictionary, BG: Color, GL: Color, a: float) -> void:
+static func _boss_tip(g, pn: Pen, Ld: Dictionary, bch: Dictionary, GL: Color, a: float) -> void:
 	var ci = pn.ci
 	var font = ThemeDB.fallback_font
-	var words = Lang.t("btip_" + bch.key).split(" ")
-	var line = ""
-	var lines = []
-	for w in words:
-		var t2 = (line + " " + w) if line != "" else w
-		if font.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x > W - 200:
-			lines.append(line); line = w
-		else:
-			line = t2
-	lines.append(line)
-	for i in lines.size():
-		text(ci, Vector2(W / 2, 404 + i * 25), lines[i], 17, Color(1, .9, .8, a), 0, 0, Color.BLACK, font)
-	var p: float = min(1.0, Ld.done)
-	pn.rect(W / 2 - 150, H - 86, 300, 8, BG.lightened(.1))
-	pn.rect(W / 2 - 150, H - 86, 300 * p, 8, GL)
+	_tip(pn, Lang.t("btip_" + bch.key), 409, Color("#ffe6cc"))
+	_load_meter(pn, Ld.done, 448, GL)
 	var la = g.names()
 	la["a"] = Lang.t("arena_" + bch.arena)
 	text(ci, Vector2(W / 2, H - 64), Lang.t("boss_load", la), 13, Color(GL.lightened(.3), a * .8), 0, 0, Color.BLACK, font)
