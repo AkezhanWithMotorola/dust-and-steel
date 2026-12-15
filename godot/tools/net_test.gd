@@ -215,6 +215,10 @@ func _guest() -> void:
 	if not await until(func(): return "применена" in net.bot_note, 300):
 		return fail("the trained model never arrived: " + net.bot_note)
 	say("bot: " + net.bot_note)
+	var bn = game.brain.net
+	if bn == null or bn.sizes != game.brain.LAYERS or bn.n_params() != bn.copy().n_params():
+		return fail("the bot's neural network did not come with the model")
+	say("bot network after the match: %s, %d weights, trained on %d samples" % [bn.sizes, bn.n_params(), bn.samples])
 	say("bot watched %d moves, learned %d answers" % [game.brain.watched, game.brain.lessons])
 	await frames(30)
 	net.leave()

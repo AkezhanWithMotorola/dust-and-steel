@@ -232,11 +232,14 @@ func _run() -> void:
 		if b2.form != "": _shot("y_cham_" + b2.form)
 	print("   forms seen: ", forms.keys(), " heads: ", heads.keys())
 	check(forms.size() >= 2 and heads.size() >= 2, "Hamilion changes form and look")
-	# boss specials while copying
+	# boss specials while copying (start both standing: the bot may have grabbed during the form changes)
+	await until(func(): return game.grab == null and b2.atk == "", 200)
+	game.set_st(a2, "idle"); game.set_st(b2, "idle"); b2.hidden = false   # out of a half-done Shade vanish too
 	b2.form = "frost"; b2.form_t = 9.0; b2.sp_cd = 0.0; b2.sp2_cd = 99.0
 	a2.shield_t = 0.0; a2.x = 300.0; b2.x = 640.0
 	game.ai.cd = 0.0
 	var ok = await until(func(): return not game.spikes.is_empty(), 200)
+	if not ok: print("   dbg frost: cut=", game.cut != null, " fin=", game.fin != null, " hidden=", b2.hidden, " ko=", b2.hp, " ph=", game.ph, " timer=", game.timer, " cd=", game.ai.cd, " sp_cd=", b2.sp_cd, " form_t=", b2.form_t, " st=", b2.st, " atk=", b2.atk, " d=", absf(a2.x - b2.x), " y=", b2.y, " grab=", game.grab != null, " a.st=", a2.st, " form=", b2.form)
 	check(ok, "Hamilion as Frost casts ice spikes")
 	await until(func(): return game.spikes.is_empty(), 200)
 	a2.hp = a2.hpmax

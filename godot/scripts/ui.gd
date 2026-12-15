@@ -23,6 +23,7 @@ var mp_view = "menu"         # menu, join (the rest follows Net's state)
 var mp_ip = ""
 var pause_btn: Button
 var max_btn: Button
+var nn_l: Label
 var pad: Node2D
 var rev_box: HBoxContainer
 var rev_yes: Button
@@ -256,6 +257,8 @@ func _build_menu() -> void:
 		_refresh())
 	rb.custom_minimum_size = Vector2(0, 34)
 	rb.add_theme_font_size_override("font_size", 12)
+	nn_l = _label(v, "", 12, Color("#b6ffb0"))
+	nn_l.autowrap_mode = TextServer.AUTOWRAP_OFF
 	if touch:
 		_label(v, "rotate", 13, Color("#ffcf6b"))
 	hint_l = _label(v, "hint_touch" if touch else "hint_kb", 12)
@@ -641,6 +644,9 @@ func _refresh() -> void:
 	if game.brain.watched > 0:
 		mem_l.text += "   ·   " + Lang.t("mem_mp", {n=game.brain.watched})
 	mem_l.text += "   ·   " + Lang.t("balance", {n=game.bunty})
+	if nn_l and game.brain.use_net:
+		var bn = game.brain
+		nn_l.text = Lang.t("mem_nn", {l="%d→%d→%d→%d" % bn.LAYERS, r=bn.nn_rounds, m=bn.mistakes, c=bn.corrected})
 	if game.buy != "" and game.bunty < D.WP_PRICE[game.buy]:
 		game.buy = ""
 	if bal_l:

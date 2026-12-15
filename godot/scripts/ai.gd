@@ -8,11 +8,45 @@ extends RefCounted
 ## 3) Watching multiplayer: while two people fight each other, the bot quietly takes notes on both:
 ##    their habits feed the player model (each person with their own history), and every time one
 ##    answers the other's move, the damage that answer earned trains the response policy.
+## 4) Neural network (scripts/nn.gd): 40 input neurons -> 32 -> 16 hidden neurons (tanh) -> 14 outputs.
+##    The input layer reads the fight (distance, health, energy, time, what the enemy is doing, the wall,
+##    the player model's guess of the next move, short-term memory, the current tactic). Outputs 0-8 value the
+##    nine answers (RESP), outputs 9-13 value the five tactics (TACTICS). Starts from res://ai/net.json, trained
+##    by tools/train_nn.gd in real fights inside the game, and keeps learning from every fight.
+## 5) Memory. Short-term (this match only, `stm`): the enemy's last moves, how the last answers went, and the
+##    mistakes made: an answer that just cost health is held back in that situation for a while.
+##    Long-term (saved): the network's weights, a replay memory of past situations and what each answer earned
+##    (it is relearned a little at every decision, so old lessons are not forgotten), and the player model.
+## 6) Mistakes: the bot does not always pick its best answer (more often on Easy). Every answer is judged by the
+##    damage dealt minus taken in the next 0.9 s, and the network is corrected right away.
 ## Everything is saved to user://bot_memory.json.
 
 const ACTS := ["p", "k", "b", "j", "s", "a", "r", "g"]
 const RESP := ["block", "back", "punch", "kick", "antiair", "special", "grab", "bait", "rush"]
 const PRETRAINED := "res://ai/brain.json"
+const PRE_NET := "res://ai/net.json"
+const NN := preload("res://scripts/nn.gd")
+const TACTICS := ["pressure", "counter", "zone", "bait", "grapple"]
+const N_IN := 40
+const LAYERS := [N_IN, 32, 16, 14]     # input layer, two hidden layers, output layer (9 answers + 5 tactics)
+const REPLAY_MAX := 3000
+const REPLAY_SAVE := 500
+const LR := .002
+## Each tactic leans on some answers and changes the reflexes (see game.gd ai_input).
+const TAC_BIAS := {
+	"pressure": {rush=.3, punch=.15, kick=.15, back=-.3, block=-.1},
+	"counter": {block=.3, bait=.15, back=.1, rush=-.2},
+	"zone": {back=.3, kick=.15, special=.15, rush=-.3, grab=-.3},
+	"bait": {bait=.35, back=.1, punch=-.05},
+	"grapple": {grab=.45, rush=.15, block=-.1},
+}
+const TAC_MOD := {
+	"pressure": {agg=1.3, blk=.8, iv=.8, punish=1.0},
+	"counter": {agg=.8, blk=1.35, iv=1.05, punish=1.4},
+	"zone": {agg=.9, blk=1.0, iv=1.0, punish=1.0},
+	"bait": {agg=.9, blk=1.1, iv=1.0, punish=1.35},
+	"grapple": {agg=1.1, blk=.9, iv=.9, punish=1.0},
+}
 
 var ng = {}        # context -> {act: count}
 var prior = {}     # distance -> {act: count}  (from training: a "typical player")
@@ -26,8 +60,18 @@ var hists = {}     # watched players' own action histories (multiplayer)
 var watched = 0    # moves seen in multiplayer matches
 var lessons = 0    # answers learned from multiplayer
 var _obs = {}      # per watched side: {a, t, hp_self, hp_other, resp}
+# --- neural network and memory
+var net                    # NN: the bot's network (long-term memory: its weights)
+var use_net := true        # false: the classic hand-written decisions (training and comparisons)
+var frozen := false        # true: decides with its network but does not learn (a sparring copy, evaluation)
+var replay: Array = []     # long-term memory: [inputs (Array), output neuron, reward]
+var stm := {}              # short-term memory, this match only
+var mistakes := 0          # answers that cost health (all time)
+var corrected := 0         # times short-term memory stopped the bot repeating a mistake
+var nn_rounds := 0         # rounds the network has fought (training included)
+var train_meta := {}       # from res://ai/net.json: how it was trained
 
-func _init() -> void:
+func _init(load_mem := true) -> void:
 	var pre = Save.load_json(PRETRAINED)
 	q = pre.get("q", {})
 	prior = pre.get("prior", {})
@@ -38,8 +82,16 @@ func _init() -> void:
 		for r in RESP:
 			if not q[a].has(r):
 				q[a][r] = 0.0
+	net = NN.new(LAYERS)
+	var pn = Save.load_json(PRE_NET)
+	if net.from_dict(pn.get("net", {})):
+		train_meta = pn.get("meta", {})
+		nn_rounds = int(train_meta.get("rounds", 0))
+	stm_reset()
+	if not load_mem:
+		return
 	var m = Save.load_json(Save.MEM_PATH)
-	if m.get("v", 0) == 2:
+	if m.get("v", 0) in [2, 3]:
 		ng = m.get("ng", {})
 		hist = m.get("hist", "--")
 		hit = int(m.get("hit", 0))
@@ -52,9 +104,30 @@ func _init() -> void:
 			for r in mq[a]:
 				if q.has(a):
 					q[a][r] = float(mq[a][r])
+	if m.get("v", 0) == 3:
+		net.from_dict(m.get("net", {}))   # keeps the pre-trained weights if the saved ones do not fit
+		mistakes = int(m.get("mistakes", 0))
+		corrected = int(m.get("corrected", 0))
+		nn_rounds = maxi(nn_rounds, int(m.get("nn_rounds", 0)))
+		for e in m.get("replay", []):
+			if e is Array and e.size() == 3 and e[0] is Array and e[0].size() == N_IN:
+				replay.append([e[0], clampi(int(e[1]), 0, LAYERS[-1] - 1), clampf(float(e[2]), -3.0, 3.0)])
+
+var no_save := false       # training: keep the player's memory file out of it
 
 func save() -> void:
-	Save.save_json(Save.MEM_PATH, {v=2, ng=ng, hist=hist, hit=hit, tot=tot, games=games, q=q, watched=watched, lessons=lessons})
+	if no_save:
+		return
+	var rp := []
+	for e in replay.slice(maxi(0, replay.size() - REPLAY_SAVE)):
+		rp.append([_r3(e[0]), e[1], snappedf(e[2], .001)])
+	Save.save_json(Save.MEM_PATH, {v=3, ng=ng, hist=hist, hit=hit, tot=tot, games=games, q=q, watched=watched, lessons=lessons,
+		net=net.to_dict(), replay=rp, mistakes=mistakes, corrected=corrected, nn_rounds=nn_rounds})
+
+static func _r3(a) -> Array:
+	var o := []
+	for v in a: o.append(snappedf(float(v), .001))
+	return o
 
 func reset() -> void:
 	ng = {}
@@ -68,11 +141,17 @@ func reset() -> void:
 	_obs = {}
 	var pre = Save.load_json(PRETRAINED)
 	q = pre.get("q", q)
+	net = NN.new(LAYERS)
+	net.from_dict(Save.load_json(PRE_NET).get("net", {}))
+	replay = []
+	mistakes = 0; corrected = 0
+	stm_reset()
 	save()
 
 ## Called at match start: older habits weigh less.
 func new_match() -> void:
 	games += 1
+	stm_reset()
 	for key in ng:
 		for a in ng[key]:
 			ng[key][a] = float(ng[key][a]) * 0.85
@@ -138,6 +217,9 @@ func learn(ev: String, dist: String, who := "") -> void:
 			ng[key] = {}
 		ng[key][ev] = float(ng[key].get(ev, 0.0)) + (1.0 if who == "" else .5)
 	h = h.substr(1) + ev
+	if who == "":
+		stm.acts.append([stm.now, ev])   # short-term memory: what the player just did
+		if stm.acts.size() > 40: stm.acts.pop_front()
 	if who == "": hist = h
 	else: hists[who] = h
 
@@ -233,7 +315,7 @@ func export_model() -> Dictionary:
 		keys = keys.slice(0, NG_MAX)
 	var ng2 := {}
 	for k in keys: ng2[k] = ng[k].duplicate()
-	return {v=MODEL_V, q=q.duplicate(true), ng=ng2, games=games, watched=watched, lessons=lessons, hit=hit, tot=tot}
+	return {v=MODEL_V, q=q.duplicate(true), ng=ng2, games=games, watched=watched, lessons=lessons, hit=hit, tot=tot, net=net.to_dict()}
 
 static func _ctx_ok(k: String) -> bool:
 	# "n", "pk|m", "-p|f": up to two past moves, a bar, a distance bucket
@@ -290,12 +372,25 @@ static func validate(m) -> Dictionary:
 		out.why = "empty"
 		return out
 	out.ok = true
+	# the network's weights travel too: same layers, every weight a finite number, or they are left out
+	var tmp = NN.new(LAYERS)
+	if m.has("net") and tmp.from_dict(m.net):
+		out["net"] = true
+	elif m.has("net"):
+		out.dropped += 1
 	out.model = {q=q2, ng=ng2, games=maxi(0, int(m.get("games", 0))), watched=maxi(0, int(m.get("watched", 0))),
 		lessons=maxi(0, int(m.get("lessons", 0))), hit=maxi(0, int(m.get("hit", 0))), tot=maxi(0, int(m.get("tot", 0)))}
+	if out.get("net", false):
+		out.model["net"] = tmp
 	return out
 
 ## Host: folds a guest's checked model into this bot. w = how much the guest's experience counts.
 func merge(m: Dictionary, w: float) -> void:
+	if m.has("net"):
+		# federated averaging: the host's weights move part of the way towards the guest's
+		for l in net.W.size():
+			for i in net.W[l].size(): net.W[l][i] = lerpf(net.W[l][i], m.net.W[l][i], w)
+			for j in net.B[l].size(): net.B[l][j] = lerpf(net.B[l][j], m.net.B[l][j], w)
 	for a in m.q:
 		for r in m.q[a]:
 			if q.has(a):
@@ -307,6 +402,8 @@ func merge(m: Dictionary, w: float) -> void:
 
 ## Guest: the trained model from the host replaces the response policy; habits are blended in.
 func apply_model(m: Dictionary) -> void:
+	if m.has("net"):
+		net = m.net.copy()   # the network the host trained on this match
 	for a in m.q:
 		for r in m.q[a]:
 			if q.has(a):
@@ -333,3 +430,139 @@ func favourite() -> String:
 		if b == "" or c[a] > c[b]:
 			b = a
 	return b
+
+
+# ================================================================ neural network
+## Short-term memory: forgotten at the start of every match.
+func stm_reset() -> void:
+	stm = {now=0.0, acts=[], regret={}, ema=0.0, tac=null, k=0, last=-1}
+
+func tick(dt: float) -> void:
+	stm.now += dt
+
+## The input layer: everything the bot looks at, scaled to about -1..1.
+## c: {d, room_me, room_opp, timer, whiff, pred}
+func features(f, o, c: Dictionary) -> PackedFloat32Array:
+	var v := PackedFloat32Array()
+	v.resize(N_IN)
+	v.fill(0.0)
+	var d: float = c.d
+	v[0] = clampf(d / 500.0, 0, 1.5)
+	v[1 + ["n", "m", "f"].find(dist_bucket(d))] = 1.0
+	v[4] = clampf(f.hp / f.hpmax, 0, 1)
+	v[5] = clampf(o.hp / o.hpmax, 0, 1)
+	v[6] = v[4] - v[5]
+	v[7] = clampf(f.en / 100.0, 0, 1)
+	v[8] = clampf(f.ul / 100.0, 0, 1)
+	v[9] = clampf(o.en / 100.0, 0, 1)
+	v[10] = clampf(c.timer / 60.0, 0, 1)
+	if o.atk != "":
+		v[11] = 1.0
+		v[12] = clampf(o.t / maxf(.05, float(o.A.get("d", .4))), 0, 1)
+	v[13] = 1.0 if o.st == "block" else 0.0
+	v[14] = 1.0 if o.st == "hurt" else 0.0
+	v[15] = 1.0 if o.y < -15 else 0.0
+	v[16] = 1.0 if c.whiff else 0.0
+	v[17] = 1.0 if c.room_me < 90 else 0.0
+	v[18] = 1.0 if c.room_opp < 90 else 0.0
+	var pr: Dictionary = c.pred
+	if not pr.is_empty():
+		for i in ACTS.size():
+			v[19 + i] = float(pr.p.get(ACTS[i], 0.0))
+		v[27] = pr.conf
+	# short-term memory: what the player did in the last five seconds
+	var rate := [0.0, 0.0, 0.0, 0.0]
+	for e in stm.acts:
+		if stm.now - e[0] > 5.0: continue
+		match e[1]:
+			"p", "k", "s", "g": rate[0] += 1
+			"b": rate[1] += 1
+			"j": rate[2] += 1
+			"a": rate[3] += 1
+	for i in 4: v[28 + i] = clampf(rate[i] / 4.0, 0, 1)
+	v[32] = clampf(stm.ema, -1, 1)
+	v[33 + stm.k] = 1.0
+	v[38] = 1.0 if f.wp != null else 0.0
+	v[39] = 1.0 if (o.wp != null or o.thr != null) else 0.0
+	return v
+
+func _skey(x: PackedFloat32Array, a: int) -> String:
+	# a situation for short-term memory: tactic, distance, enemy attacking / blocking / in the air, the answer
+	return "%d%d%d%d%d|%d" % [stm.k, int(x[0] * 4.0), int(x[11]), int(x[13]), int(x[15]), a]
+
+## Output layer -> an answer. allowed[i]: whether RESP[i] makes sense now. eps: chance of a mistake (a random
+## answer among the allowed ones). Returns the index into RESP.
+func decide(x: PackedFloat32Array, allowed: Array, eps: float) -> int:
+	var y: PackedFloat32Array = net.forward(x)
+	var tb: Dictionary = TAC_BIAS[TACTICS[stm.k]]
+	var best := -1
+	var bv := -INF
+	var raw_best := -1
+	var rv := -INF
+	var opts := []
+	for i in RESP.size():
+		if not allowed[i]:
+			continue
+		opts.append(i)
+		var base: float = y[i] + float(tb.get(RESP[i], 0.0))
+		var val: float = base + .8 * float(stm.regret.get(_skey(x, i), 0.0)) + randf() * .04
+		if base > rv: rv = base; raw_best = i
+		if val > bv: bv = val; best = i
+	if opts.is_empty():
+		return RESP.find("rush")
+	if raw_best != best and float(stm.regret.get(_skey(x, raw_best), 0.0)) < -.15:
+		corrected += 1   # the network still liked the answer that just failed here; short-term memory said no
+	if randf() < eps:
+		best = opts[randi() % opts.size()]
+	stm.last = best
+	return best
+
+## The answer `a` taken in situation `x` earned reward `r` (damage dealt minus taken, /10).
+## Backpropagation on it right away, plus a few old situations from the replay memory.
+func learn_resp(x: PackedFloat32Array, a: int, r: float) -> void:
+	if frozen:
+		stm.ema = lerpf(stm.ema, r, .2)
+		return
+	stm.ema = lerpf(stm.ema, r, .2)
+	var key := _skey(x, a)
+	stm.regret[key] = lerpf(float(stm.regret.get(key, 0.0)), r, .5)
+	if r < -.4:
+		mistakes += 1
+	_remember(x, a, r)
+	_train(x, a, r, 2.0 if r < -.4 else 1.0)   # a mistake counts double: learn from it harder
+
+func _remember(x: PackedFloat32Array, a: int, r: float) -> void:
+	replay.append([Array(x), a, r])
+	if replay.size() > REPLAY_MAX:
+		replay.remove_at(randi() % (REPLAY_MAX / 2))   # forget an old memory, keep the recent half intact
+
+func _train(x: PackedFloat32Array, a: int, r: float, w := 1.0) -> void:
+	var y: PackedFloat32Array = net.forward(x)
+	net.backward_one(a, (y[a] - r) * w)
+	var n := 1
+	for k in mini(7, replay.size()):
+		var e: Array = replay[randi() % replay.size()]
+		var y2: PackedFloat32Array = net.forward(PackedFloat32Array(e[0]))
+		net.backward_one(e[1], y2[e[1]] - e[2])
+		n += 1
+	net.apply(LR, n)
+
+## Tactics: the output neurons 9-13. A tactic holds for a few seconds, then is judged by the health swing.
+func pick_tactic(x: PackedFloat32Array, eps: float) -> int:
+	var y: PackedFloat32Array = net.forward(x)
+	var best := 0
+	for k in TACTICS.size():
+		if y[RESP.size() + k] > y[RESP.size() + best]: best = k
+	if randf() < eps:
+		best = randi() % TACTICS.size()
+	stm.k = best
+	return best
+
+func learn_tactic(x: PackedFloat32Array, k: int, r: float) -> void:
+	if frozen:
+		return
+	_remember(x, RESP.size() + k, r)
+	_train(x, RESP.size() + k, r)
+
+func tactic() -> String:
+	return TACTICS[stm.k]

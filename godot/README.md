@@ -30,7 +30,7 @@ Or open `project.godot` in the editor → Project → Export.
 - **Night map:** new moonlit blue palette, highlighted mesa edges, a campfire with embers and fireflies.
 - **No heavy contour:** fighters are drawn without the ink outline. `shaders/fighter_light.gdshader` lights the whole fighter layer: rim light from the sun or moon (position follows the day cycle), a soft shaded edge on the far side, ambient tint per time of day and warm light from the campfire at night.
 - **Bot:** `scripts/ai.gd` — back-off n-gram model of the player's habits (by distance, decays between matches) + a Q-table of responses (block, step back, punch, kick, anti-air, special, grab, bait, rush), plus reflexes: whiff punish, anti-air, reactive block. It keeps learning online from your fights (`user://bot_memory.json`).
-- **Pre-trained bot:** `tools/train_bot.py` fights 6 player styles (masher, kicker, turtle, jumper, rusher, mixed) in a headless simulator that uses the game's real numbers, and writes `ai/brain.json`. Retrain: `python3 tools/train_bot.py 300`.
+- **Pre-trained bot:** the neural network is trained in the engine by `tools/train_nn.gd` (see 1.14.0); the older Q-table is still pre-trained by `tools/train_bot.py`, which fights 6 player styles in a headless simulator with the game's real numbers and writes `ai/brain.json` (`python3 tools/train_bot.py 300`).
 - Gamepad support, touch controls with multitouch (grab = hold Block + tap Punch).
 
 ## Code map
@@ -42,7 +42,8 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
 | `scripts/landscapes.gd` | parallax, windmills, waterfalls and props for Steppe and Grotto |
 | `scripts/ui.gd` | menus, language switch, touch pad |
-| `scripts/ai.gd` | learning bot |
+| `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
+| `scripts/nn.gd` | small neural network (multilayer perceptron, backpropagation, Adam) |
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
@@ -279,6 +280,30 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Version handshake** (`net.gd`): hello/welcome carry the game version, the arenas and the number of fighters each device has. The host sends every XML arena the guest lacks (saved under `user://maps`, playable at once). Fighters and built-in arenas are program code, so those cannot be sent: what the other device lacks is greyed out in the lobby with a note to update it. A peer without the handshake (1.12 or older) is treated as having 1.12's fighters and arenas.
 - **Bot sharing**: on connect player 2 uploads its bot's training data (response policy and habits from solo fights); player 1's device checks it (known actions and answers only, finite clamped values, size caps) together with its own, and merges it. During the match the bot trains on the host (the HUD shows moves seen and lessons for both players). At the end the host sends the trained model to player 2, whose device checks it again and applies it to its next fights.
 - Tests: `tools/new_test.gd` (Chrysanthemum, golems, breaker, finisher, medicine, MAXIMUM, bull charge, slide, five sinkings, parachutes); `tools/net_test.gd -- host old` / `-- guest ip old` plays a device without the Oasis arena and without the newest fighter.
+
+## Neural-network bot: tactics, memory, mistakes, self-play training (1.14.0)
+- **A real neural network** (`scripts/nn.gd`): a multilayer perceptron with an **input layer of 40 neurons**, **two hidden layers** (32 and 16 neurons, tanh) and an **output layer of 14**, 2078 weights in all. It learns by backpropagation with the Adam optimiser. Weights are clipped and checked for broken numbers on load.
+- **What the input layer sees:** distance (and near/mid/far), both health bars and the gap between them, energy and ultra meters, round time, whether the enemy is attacking and how far into the strike, blocking, hurt, in the air, just whiffed, how much room each fighter has to the wall, the player model's guess of the next move with its confidence, short-term memory (how often the enemy attacked, blocked, jumped, grabbed in the last 5 s), how the last answers went, the current tactic, and who holds a weapon.
+- **What the output layer gives:** outputs 0–8 value the nine answers (block, step back, punch, kick, anti-air, special, grab, bait, rush), outputs 9–13 value the five **tactics**. The bot picks the best answer that makes sense right now (no grab from across the arena, no backing into a wall).
+- **Tactics** for 4–6.5 s at a time: *pressure* (walk in, attack more, block less), *counter* (wait, block more, punish hard), *zone* (keep distance), *bait* (fake and punish), *grapple* (go for grabs). A tactic that is losing badly is dropped early. Each tactic is judged by the health swing while it was on, plus a bonus or penalty when the round ends.
+- **Memory.** *Short-term* (this match): the enemy's recent moves and how each answer just went. An answer that cost health is held back in that situation for a while, so the bot does not repeat the same mistake. *Long-term* (saved in `user://bot_memory.json`): the network's weights, a replay memory of past situations (up to 3000 while playing, the last 500 saved) that is relearned a little at every decision (old lessons are not forgotten), and the player model.
+- **Mistakes and learning:** the bot does not always play its best answer (more often on Easy, rarely on Hard). Each answer is judged by damage dealt minus taken in the next 0.9 s and the network is corrected at once; an answer that went badly is learned twice as hard. The menu shows the network, the rounds it was trained on, and in your fights the mistakes it made and how many it then did not repeat.
+- **Trained by playing itself** (`tools/train_nn.gd`): the game runs headless at about 100× speed and the bot fights 5000 rounds from random weights on random arenas and fighters: against the hand-written bot, against an older copy of itself (self-play), and against seven scripted player styles (masher, kicker, turtle, jumper, rusher, grabber, mixed). Three seeds were trained, the best one ships as `ai/net.json` with its learning curve and the evaluation below (80 rounds per rival, learning off):
+
+  | Rival | Untrained network | Trained network | Hand-written bot (1.13) |
+  |---|---|---|---|
+  | hand-written bot | 46 % | **79 %** | — |
+  | masher | 89 % | **96 %** | 74 % |
+  | kicker | 71 % | **99 %** | 74 % |
+  | jumper | 91 % | **96 %** | 95 % |
+  | rusher | 83 % | **95 %** | 73 % |
+  | grabber | 61 % | **91 %** | 73 % |
+  | mixed | 79 % | **95 %** | 84 % |
+  | turtle | 100 % | **100 %** | 100 % |
+
+  Rounds won by the bot. Retrain: `godot --headless --path . -s tools/train_nn.gd -- rounds=5000 fresh eval=80 seed=5`.
+- **Multiplayer:** the bot's network weights travel with the bot model. The host checks the guest's weights (layer sizes, finite clamped numbers), averages them with its own and sends the result back.
+- Tests: `tools/nn_test.gd` (gradient check, XOR, save/load, broken weights refused, inputs, masks, short-term memory avoids a repeated mistake, learning, tactics, weights in the bot model, a real fight).
 
 ## Checking duel flow
 

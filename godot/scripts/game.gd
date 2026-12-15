@@ -95,6 +95,7 @@ var slow = 0.0
 var white = 0.0
 var blur = {x=0.0, y=0.0, t=0.0, s=0.0}
 var ai = {}
+var autopilot = null       # training / tests: a Callable(dt) -> input dict that plays fighter 1 instead of the keys
 var sea                    # beach and ship life (sea.gd)
 var mood = {}              # arena mood per map: wins push it up, losses down (saved)
 var mood_v = {}            # smoothed mood for drawing
@@ -1567,6 +1568,13 @@ func _empty_input() -> Dictionary:
 
 func ai_input(f, o, dt: float) -> Dictionary:
 	var Dd: Dictionary = DIFF[min(2, diff + 1)] if f.boss else DIFF[diff]
+	brain.tick(dt)
+	if brain.use_net:
+		# the current tactic tunes the reflexes: pressing attacks more, countering blocks and punishes more
+		var tm: Dictionary = Brain.TAC_MOD[brain.tactic()]
+		Dd = Dd.duplicate()
+		for k in tm: Dd[k] = Dd[k] * tm[k]
+		Dd.blk = minf(Dd.blk, .9)
 	var I = _empty_input()
 	var d: float = absf(o.x - f.x)
 	var tw = "r" if o.x > f.x else "l"
@@ -1593,6 +1601,10 @@ func ai_input(f, o, dt: float) -> Dictionary:
 	if f.st == "parry": return I
 	# Choose one follow-up per confirmed contact. Never overwrite it with a fresh plan.
 	if f.atk != "":
+		# a finisher can start from the first strike of a string, the same way the player starts one
+		if f.combo == 0 and f.atk in ["p", "k", "w"] and can_finish(f, o) and randf() < dt * (3.0 if f.bkey == "chameleon" else 1.2):
+			I.fin = true
+			return I
 		if f.combo == 0 and not ai.get("attacking", false):
 			ai.repeat = ai.get("repeat", 0) + 1 if ai.get("last", "") == f.atk else 1
 			ai.last = f.atk
@@ -1747,7 +1759,63 @@ func ai_input(f, o, dt: float) -> Dictionary:
 			ai.cd = Dd.iv
 		ai.mv = "none"
 		return I
-	if ai.cd <= 0:
+	if ai.cd <= 0 and brain.use_net:
+		# ---- the neural network decides: input layer -> hidden layers -> the value of each answer
+		ai.cd = Dd.iv * randf_range(.75, 1.25)
+		ai.mv = "none"
+		# a finisher on offer comes before anything the network would rather do
+		if can_finish(f, o) and randf() < (.6 if f.bkey == "chameleon" else .3):
+			I.fin = true
+			return I
+		var pr2: Dictionary = brain.predict(Brain.dist_bucket(d)) if d < 275 else {}
+		var oroom: float = (W - edge - o.x) if toward > 0 else (o.x - edge)
+		var x: PackedFloat32Array = brain.features(f, o, {d=d, room_me=room, room_opp=oroom, timer=timer, whiff=whiff, pred=pr2})
+		_ai_tactic(f, o, x)
+		var spec_ok: bool = f.en >= 100 and d < 215 and o.y > -55
+		var allowed := [
+			not no_blk and d < 190,                                              # block
+			room > 60 and d < 300,                                               # back
+			jab,                                                                 # punch
+			kick,                                                                # kick
+			d < 200 and (o.y < -15 or (not pr2.is_empty() and pr2.best == "j")), # antiair
+			spec_ok,                                                             # special
+			can_grab and d < 150,                                                # grab
+			room > 82 and d < 260,                                               # bait
+			true,                                                                # rush
+		]
+		var ai_a: int = brain.decide(x, allowed, Dd.eps)
+		var response2: String = Brain.RESP[ai_a]
+		ai.read = pr2.get("best", "")
+		_ai_close_pending(f, o)
+		ai.pend = {x=x, a=ai_a, t=(1.4 if response2 == "rush" and d > 200 else .9), hf=f.hp, ho=o.hp}
+		if response2 == "rush" and d > 235 and not f.boss:
+			if f.y >= 0 and d < 335 and randf() < .12: I.up = true
+			var closest2 := 180.0
+			for q in drops:
+				if not q.landed or (q.type != "boots" and f.inv.size() >= 4): continue
+				var dx2: float = q.x - f.x
+				if absf(dx2) < closest2 and (dx2 * toward > 0 or room > absf(dx2) + 68) and randf() < .4:
+					closest2 = absf(dx2)
+					response2 = "walk_" + ("r" if dx2 > 0 else "l")
+		match response2:
+			"block":
+				ai.blk = .25
+				I.b = true
+			"back": ai.mv = aw
+			"punch": I.pp = true
+			"kick": I.kp = true
+			"special": I.sp = true
+			"walk_r": ai.mv = "r"
+			"walk_l": ai.mv = "l"
+			"grab", "rush", "bait", "antiair":
+				ai.mode = response2
+				ai.mode_t = .48 if response2 in ["bait", "antiair"] else .7
+				ai.mv = aw if response2 == "bait" else ("none" if response2 == "antiair" else tw)
+		# zoning keeps the distance, pressing keeps closing in
+		if brain.tactic() == "zone" and ai.mv == "none" and ai.mode == "" and d < 170 and room > 90 and not (I.pp or I.kp or I.sp or I.b): ai.mv = aw
+		if brain.tactic() == "pressure" and ai.mv == "none" and ai.mode == "" and d > 120 and not (I.pp or I.kp or I.sp or I.b): ai.mv = tw
+	elif ai.cd <= 0:
+		# ---- the classic hand-written bot (kept for comparisons and as a sparring partner in training)
 		ai.cd = Dd.iv * randf_range(.75, 1.25)
 		ai.mv = "none"
 		var roll := randf()
@@ -1841,9 +1909,37 @@ func _ai_close_pending(f, o) -> void:
 	if p == null:
 		return
 	var r = clampf(((p.ho - o.hp) - (p.hf - f.hp)) / 10.0, -2.0, 2.0)
-	brain.reward(p.p, p.resp, r, .12)
+	if p.has("x"): brain.learn_resp(p.x, p.a, r)
+	else: brain.reward(p.p, p.resp, r, .12)
 	ai.pend = null
 
+## Tactics: picked by the network's tactic outputs, held for a few seconds (shorter when it goes badly),
+## then judged by the health swing it brought.
+func _ai_tactic(f, o, x: PackedFloat32Array) -> void:
+	var T = brain.stm.tac
+	var now_t: float = brain.stm.now
+	if T != null:
+		var swing: float = (T.ho - o.hp) - (T.hf - f.hp)
+		if now_t - T.t0 < T.len and swing > -18.0:
+			return
+		brain.learn_tactic(T.x, T.k, clampf(swing / 25.0, -1.5, 1.5))
+	var old: int = brain.stm.k
+	var k: int = brain.pick_tactic(x, DIFF[diff].eps)
+	x[33 + old] = 0.0
+	x[33 + k] = 1.0
+	brain.stm.tac = {k=k, x=x.duplicate(), t0=now_t, len=4.0 + randf() * 2.5, hf=f.hp, ho=o.hp}
+
+## End of a round: the tactic in use gets the result on top (+1 won, -1 lost).
+func _ai_round_end(f, o, w: int) -> void:
+	if not brain.use_net:
+		return
+	brain.nn_rounds += 1
+	var T = brain.stm.tac
+	if T != null:
+		var swing: float = (T.ho - o.hp) - (T.hf - f.hp)
+		var res: float = 1.0 if w == f.i else (-1.0 if w >= 0 else 0.0)
+		brain.learn_tactic(T.x, T.k, clampf(swing / 25.0 + res, -2.0, 2.0))
+		brain.stm.tac = null
 # ======================= flow =======================
 func fixed_day() -> void:
 	if tod_mode != "cycle":
@@ -1990,7 +2086,9 @@ func end_round(w: int, why: String) -> void:
 	_clear_attacks()
 	if w == 0: Haptics.play("win_round")
 	elif w == 1: Haptics.play("lose_round")
-	if not mp_playing and not ai.is_empty(): _ai_close_pending(F[1], F[0])
+	if not mp_playing and not ai.is_empty():
+		_ai_close_pending(F[1], F[0])
+		_ai_round_end(F[1], F[0], w)
 	_arena_mood(w)
 	for f in F: f.leak = 0.0
 	if coop:
@@ -2126,7 +2224,7 @@ func step(dt: float) -> void:
 			ai.counter = 8.0; b_blk = 0.0; ai.blk = 0.0
 			pop(F[1].x, GY - 200, Lang.t("block_strike"), Color("#ff8f7a"))
 	var none = _empty_input()
-	var raw = _read_input()
+	var raw = _read_input() if autopilot == null else autopilot.call(dt)
 	var raw2 = NetSync.host_input(Net.guest_in, net_cnt) if mp_playing else none
 	if raw.get("mx", false) or raw2.get("mx", false):
 		use_maximum(F[0] if raw.get("mx", false) else F[2 if coop else 1])
