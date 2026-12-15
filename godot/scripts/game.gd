@@ -530,7 +530,6 @@ func do_hit(f, o) -> void:
 		if f.ch.get("zap", false):
 			fin_fx.append({k="bolt", a=f.hand_pos if f.hand_pos != Vector2.ZERO else Vector2(f.x, GY + f.y - 120), b=Vector2(o.x, GY + o.y - 110), t=0.0, l=.12, c=Color(.7, .95, 1), w=4.0})
 			sparks(o.x, GY + o.y - 110, Color("#bff4ff"), 8, f.face)
-			o.stun = max(o.stun, .3)
 		o.atk = ""
 		set_st(o, "hurt")
 		o.hurt_v = "low" if f.atk == "k" else "high"
@@ -540,6 +539,7 @@ func do_hit(f, o) -> void:
 		elif f.atk == "k": o.stun = .6 if kc else .4
 		else: o.stun = .65
 		o.vx = f.face * A.kb * (1.8 if (f.combo == 2 and f.atk == "p") else 1.0) * (1.4 if glove else 1.0)
+		if f.ch.get("zap", false): o.stun = maxf(o.stun, .3)
 		if o.boss:
 			o.stun *= .6
 			o.vx *= .6
@@ -759,6 +759,7 @@ func knock_out(f, o) -> void:
 	o.hp = 0.0
 	o.atk = ""
 	o.leak = 0.0
+	o.extra = null
 	f.extra = null
 	set_st(o, "ko")
 	o.koA = 0.0; o.koV = 2.5; o.ko_land = false
@@ -828,7 +829,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			callout(f, Lang.t("c_rainbow_end"), Color("#c9e8ff"))
 	if f.leak > 0 and f.st != "ko":
 		f.leak -= dt
-		f.hp = max(1.0, f.hp - .8 * dt)
+		f.hp = maxf(minf(f.hp, 1.0), f.hp - .8 * dt)
 		if randf() < dt * 16:
 			parts.append({x=f.x + (randf() - .5) * 24, y=GY + f.y - 95 - randf() * 20, vx=(randf() - .5) * 30, vy=-20.0, l=2.0, t=0.0, c=(Color.from_hsv(randf(), .7, 1.0) if f.rain else fluid_c(f)), k="liq", rain=f.rain})
 	if I.get("q", false) and _can_swap(f):
@@ -1068,9 +1069,9 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			f.face = want
 		if I.get("fin", false) and gr and can_finish(f, o):
 			start_finish(f, o)
-		elif I.get("gb", false) and gr and f.grab_cd <= 0 and grab == null and cut == null and fin == null and ph == "fight" and o.y >= 0 and not (o.st in ["ko", "ult", "grabbed", "fin_d"]) and not o.hidden and absf(o.x - f.x) < 92:
+		elif I.get("gb", false) and gr and f.grab_cd <= 0 and grab == null and cut == null and fin == null and ph == "fight" and o.y >= 0 and o.shield_t <= 0 and not (o.st in ["ko", "ult", "grabbed", "fin_d"]) and not o.hidden and absf(o.x - f.x) < 92:
 			start_grab(f, o)
-		elif I.get("ul", false) and f.ul >= 100 and gr and ph == "fight" and cut == null and not ult_used and o.st != "ko":
+		elif I.get("ul", false) and f.ul >= 100 and gr and ph == "fight" and cut == null and not ult_used and o.shield_t <= 0 and o.st != "ko":
 			start_ult(f, o)
 		elif I.get("b", false) and gr:
 			if f.st != "block": set_st(f, "block")
@@ -1844,6 +1845,12 @@ func step(dt: float) -> void:
 		if loading != null: return
 		_read_input() # discard presses made while the arena was covered
 	pT += dt; msg_t += dt
+	# Once a fighter has left the deck the result is committed. Only advance
+	# the fall, so the bell or another input cannot overturn it.
+	if ph == "fight" and map == "ship" and not sea.falling.is_empty():
+		sea._overboard(dt)
+		_read_input()
+		return
 	var fight = ph == "fight"
 	if tod_mode == "cycle" and ph != "menu" and ph != "over" and ph != "sel":
 		day_p += dt / 40.0
