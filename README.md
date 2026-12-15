@@ -47,6 +47,12 @@ PNG-файлы в папках `sprites/` и `maps/` — это выгрузка
 **Карты:** утро, закат, ночь. По умолчанию время суток течёт непрерывно
 (полный круг примерно две минуты) и переходит из раунда в раунд.
 
+## Contributors
+
+- [AkezhanWithMotorola](https://github.com/AkezhanWithMotorola) — автор проекта.
+- [Claude](https://github.com/claude) — механики боя и анимации в версии на Godot.
+- [ChatGPT](https://github.com/codex) (Codex от OpenAI) — [обучение бота, исправления на аренах, вибрация и загрузочные экраны](https://github.com/AkezhanWithMotorola/dust-and-steel/compare/4d02318...5a6182e).
+
 ## Лицензия
 
 Код и графика сделаны для тебя с нуля, распоряжайся как хочешь.
