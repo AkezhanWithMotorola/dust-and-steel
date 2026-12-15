@@ -1527,9 +1527,9 @@ func ai_input(f, o, dt: float) -> Dictionary:
 					"kick": return kick
 					"antiair": return d < 180 and (o.y < -15 or pr.best == "j")
 				return true
-			response = brain.choose(pr, Dd.eps, allowed)
-			ai.read = pr.best
 			_ai_close_pending(f, o)
+			response = brain.choose(pr, Dd.eps, allowed, Brain.features(pr.p, f, o, room))
+			ai.read = pr.best
 			ai.pend = {p=pr.p, resp=response, t=.9, hf=f.hp, ho=o.hp}
 		elif special and roll < .6:
 			response = "special"
