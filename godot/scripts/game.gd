@@ -523,7 +523,10 @@ func do_hit(f, o) -> void:
 			dm *= .6
 			f.extra = {n=2, t=.08, dm=dm, o=o}
 		o.hp -= dm
-		if o.i == 0: Haptics.play("hurt_heavy" if dm >= 13 else "hurt")
+		# A combo beat replaces the generic buzz, only on a confirmed hit.
+		f.beat_done = f.combo >= 1
+		if o.i == 0 and f.beat_done: Haptics.play(_combo_beat(f))
+		elif o.i == 0: Haptics.play("hurt_heavy" if dm >= 13 else "hurt")
 		elif f.ch.get("zap", false): Haptics.play("zap")
 		elif f.cmb != "": Haptics.play("combo")
 		else: Haptics.play("hit_heavy" if dm >= 13 else "hit")
@@ -1039,10 +1042,6 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			if randf() < dt * 40: puff(f.x - f.face * 30, 3)
 		elif gr:
 			f.vx *= exp(-14 * dt)
-		# enemy combo: one pulse per strike, on the frame the blow lands, so the rhythm matches the screen
-		if f.i != 0 and f.combo >= 1 and not f.beat_done and f.t >= A.a0:
-			f.beat_done = true
-			Haptics.play("foe_beat_named" if f.cmb != "" else ("foe_beat2" if f.combo >= 2 else "foe_beat1"))
 		if not f.hit_done and f.t >= A.a0 and f.t <= A.a1:
 			do_hit(f, o)
 		if f.atk == "t" and not f.released and f.t >= A.a0:
@@ -4111,6 +4110,10 @@ func guest_step(_dt: float) -> void:
 	_cl_seq += 1
 	Net.send(NetSync.guest_input(self, held, _cl_cnt, _cl_seq), false)
 
+func _combo_beat(f) -> String:
+	if f.cmb != "": return "foe_beat_named"
+	return "foe_beat2" if f.combo >= 2 else "foe_beat1"
+
 ## Guest haptics: my hits and the hits I take, the enemy's wind-up and each beat of its combo.
 func _guest_feel() -> void:
 	var mine = F[1]
@@ -4118,12 +4121,11 @@ func _guest_feel() -> void:
 	if not _cl.is_empty() and ph in ["fight", "end", "rise"]:
 		var took: float = _cl.hp - mine.hp
 		var dealt: float = _cl.fhp - foe.hp
-		if took > .5: Haptics.play("hurt_heavy" if took >= 13 else "hurt")
+		if mine.st == "block" and took > .5: Haptics.play("block")
+		elif foe.beat_done and not _cl.fbeat and foe.combo >= 1: Haptics.play(_combo_beat(foe))
+		elif took > .5: Haptics.play("hurt_heavy" if took >= 13 else "hurt")
 		elif dealt > .5: Haptics.play("hit_heavy" if dealt >= 13 else "hit")
-		elif mine.st == "block" and mine.hp < _cl.hp: Haptics.play("block")
 		if foe.atk != "" and _cl.fatk == "" and foe.combo == 0: Haptics.play("foe_swing")
-		if foe.beat_done and not _cl.fbeat and foe.combo >= 1:
-			Haptics.play("foe_beat_named" if foe.cmb != "" else ("foe_beat2" if foe.combo >= 2 else "foe_beat1"))
 	_cl = {hp=mine.hp, fhp=foe.hp, fatk=foe.atk, fbeat=foe.beat_done}
 
 func _send_snap() -> void:

@@ -49,13 +49,14 @@ const PATTERNS := {
 
 var enabled = true
 var _queue: Array = []      # pulses still to play
-var _wait = 0.0
-var _busy_until = 0.0       # stops cheap patterns from drowning important ones
+var _next_ms := 0
+var _focused := true
+var _busy_until := 0       # stops cheap patterns from drowning important ones
 var _prio = 0
 var played: Array = []      # names, for tests
 var tap: Callable           # sees every pattern asked for (multiplayer forwards some to player 2)
 
-const PRIO := {"ko": 3, "finisher": 3, "fin_kill": 3, "fin_heavy": 3, "fin_hit": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
+const PRIO := {"sway": -1, "hit_heavy": 1, "zap": 1, "wave": 1, "ko": 3, "finisher": 3, "fin_kill": 3, "fin_heavy": 3, "fin_hit": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
 	"hurt_heavy": 2, "boom": 2, "quake": 2, "combo": 1, "hurt": 1, "foe_beat1": 1, "foe_beat2": 1, "foe_beat_named": 1, "grab": 1, "parry": 1, "slip": 1, "revive": 2}
 
 func _ready() -> void:
@@ -67,6 +68,25 @@ func set_enabled(on: bool) -> void:
 	Save.set_value("haptics", on)
 	if on:
 		play("select")
+	else:
+		stop()
+
+func stop() -> void:
+	_queue.clear()
+	_next_ms = 0
+	_busy_until = 0
+	_prio = 0
+	for pad in Input.get_connected_joypads():
+		Input.stop_joy_vibration(pad)
+	if OS.has_feature("web"):
+		Input.vibrate_handheld(0)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_focused = false
+		stop()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+		_focused = true
 
 ## Plays a named pattern. Weaker patterns do not cut into a stronger one that is still running.
 func play(name: String) -> void:
@@ -74,30 +94,35 @@ func play(name: String) -> void:
 		return
 	if tap.is_valid():
 		tap.call(name)
-	var now = Time.get_ticks_msec() / 1000.0
+	var now := Time.get_ticks_msec()
 	var p: int = PRIO.get(name, 0)
 	if now < _busy_until and p < _prio:
 		return
 	played.append(name)
 	if played.size() > 64: played.pop_front()
-	if not enabled:
+	if not enabled or not _focused:
 		return
-	_queue = PATTERNS[name].duplicate(true)
+	_queue = PATTERNS[name].duplicate()
 	_prio = p
-	var total = 0.0
-	for q in _queue: total += (q[0] + q[2]) / 1000.0
-	_busy_until = now + total
-	_wait = 0.0
+	_busy_until = now
+	for q in _queue: _busy_until += q[0] + q[2]
+	_next_ms = now
+	_advance(now)
 
-func _process(dt: float) -> void:
-	if _queue.is_empty():
-		return
-	_wait -= dt
-	if _wait > 0:
-		return
-	var q: Array = _queue.pop_front()
-	_pulse(int(q[0]), float(q[1]))
-	_wait = (q[0] + q[2]) / 1000.0
+func _process(_dt: float) -> void:
+	if not _queue.is_empty():
+		_advance(Time.get_ticks_msec())
+
+# Keep pulse boundaries on the original timeline even when a frame runs
+# late. Never burst through missed beats or stretch a short pulse into a pause.
+func _advance(now: int) -> void:
+	while not _queue.is_empty() and now >= _next_ms:
+		var q: Array = _queue.pop_front()
+		var end_ms: int = _next_ms + q[0]
+		_next_ms = end_ms + q[2]
+		if end_ms > now:
+			_pulse(end_ms - now, float(q[1]))
+			return
 
 func _pulse(ms: int, amp: float) -> void:
 	if OS.has_feature("mobile") or OS.has_feature("web"):
