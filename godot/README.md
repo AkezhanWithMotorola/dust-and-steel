@@ -30,7 +30,7 @@ Or open `project.godot` in the editor → Project → Export.
 - **Night map:** new moonlit blue palette, highlighted mesa edges, a campfire with embers and fireflies.
 - **No heavy contour:** fighters are drawn without the ink outline. `shaders/fighter_light.gdshader` lights the whole fighter layer: rim light from the sun or moon (position follows the day cycle), a soft shaded edge on the far side, ambient tint per time of day and warm light from the campfire at night.
 - **Bot:** `scripts/ai.gd` — back-off n-gram model of the player's habits (by distance, decays between matches) + a Q-table of responses (block, step back, punch, kick, anti-air, special, grab, bait, rush), plus reflexes: whiff punish, anti-air, reactive block. It keeps learning online from your fights (`user://bot_memory.json`).
-- **Pre-trained bot:** `tools/train_bot.py` fights 6 player styles (masher, kicker, turtle, jumper, rusher, mixed) in a headless simulator that uses the game's real numbers, and writes `ai/brain.json`. Retrain: `python3 tools/train_bot.py 300`.
+- **Neural response scoring.** `ai/policy.json` adds a small 18 → 12 → 9 network trained on 1,000 consecutive Godot duels. It scores legal actions using the predicted move distribution, relative motion, available space, current actions and health. The adaptive Q-table contributes 25% of the score and takes over if the network is missing or incompatible. The earlier Python simulator (`tools/train_bot.py`) only rebuilds the base table in `ai/brain.json` and is independent of neural training.
 - Gamepad support, touch controls with multitouch (grab = hold Block + tap Punch).
 
 ## Code map
@@ -269,3 +269,30 @@ godot --headless --fixed-fps 60 --path . -s tools/arena_test.gd
 ~~~
 
 The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
+
+
+## Reproducing the bot experiment
+
+From this directory, use Godot 4.3. Training replaces `ai/policy.json`. Evaluation reads the bundled network. Neither command uses the player's saved bot memory or changes their rewards.
+
+```sh
+godot --headless tools/train_policy.tscn -- train
+godot --headless tools/train_policy.tscn -- evaluate
+```
+
+Each duel runs the gameplay step at 60 Hz from fresh fighters to a round result. There are no pauses between duels. The bot keeps its weights and adaptive table across all 1,000 rounds, and updates the network after each scored response. The target is net damage over the response window divided by 10 and clipped to ±2. Each update also replays three previous samples. The training run starting at seed 73001 recorded 8,555 decisions over 593,297 steps.
+
+The scripted opponent cycles through six styles. The simulation samples both rosters and all seven selectable arenas plus the ship, with a mix of normal and hard difficulty. The beach and ship run separately. Boss interruptions, revives, multi-round finishers and rendering are excluded.
+
+Evaluation starts each variant from the same base table and repeats 240 scenarios starting at seed 91001. The table adapts normally during each series. Network weights stay fixed. The table alone won 192/240 rounds and the combined bot won 197/240. This small difference against scripted opponents does not establish a win rate against people.
+
+## Additional checks
+
+Use a test profile for the game checks. The loading test captures the regular arenas, boss introductions and boarding scene in both languages if run with a display.
+
+```sh
+godot --headless --fixed-fps 60 -s tools/policy_test.gd
+godot --headless --fixed-fps 60 -s tools/edge_test.gd
+godot --headless --fixed-fps 60 -s tools/haptics_test.gd
+godot --fixed-fps 60 -s tools/loading_test.gd
+```
