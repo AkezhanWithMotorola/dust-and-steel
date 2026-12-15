@@ -44,6 +44,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
 | `scripts/nn.gd` | small neural network (multilayer perceptron, backpropagation, Adam) |
+| `scripts/specials.gd` | every fighter's own Special, Aquarius's water form and its dodge network, the clash tap duel |
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
@@ -304,6 +305,47 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   Rounds won by the bot. Retrain: `godot --headless --path . -s tools/train_nn.gd -- rounds=5000 fresh eval=80 seed=5`.
 - **Multiplayer:** the bot's network weights travel with the bot model. The host checks the guest's weights (layer sizes, finite clamped numbers), averages them with its own and sends the result back.
 - Tests: `tools/nn_test.gd` (gradient check, XOR, save/load, broken weights refused, inputs, masks, short-term memory avoids a repeated mistake, learning, tactics, weights in the bot model, a real fight).
+
+## Clash, grab escape, a Special for every fighter, Aquarius (1.15.0)
+- **Clash** (`scripts/specials.gd`): when two punches or kicks meet face to face (both fighters on the ground, both mid-swing), the fight can freeze into a tap duel. The screen splits into a **blue** half (player 1) and a **red** half (player 2 or the bot); the split slides towards whoever is losing. For 3 seconds both sides tap: on a phone, taps on your own half; on a keyboard or gamepad, presses of Punch, Kick or Block. **Whoever taps less loses 15 HP** and is thrown back; a tie pushes both apart. The bot taps 5, 7 or 9 times a second by difficulty. At most one clash every 12 s, none in co-op or against bosses.
+- **Shove out of a grab:** during the seize and the wind-up of the punch, **Block** pushes the grabber away. Nobody is hurt; the grabber skids back smoothly, staggers for half a second and cannot grab again for 4 s. On a phone the pad stays up during a grab you are caught in, and a hint shows. Bots shove free too, more often on Hard.
+- **Every fighter has their own Special** (full energy bar), no two alike:
+
+  | Fighter | Special |
+  |---|---|
+  | Fox | Fire tail: a burning dash, the enemy keeps burning (2 HP every 0.5 s for 2 s) |
+  | Fang | Howl: stuns whoever is in front (dazed, stars) |
+  | Crane | Dive: up high, then a diving kick at the enemy |
+  | Boulder | Earthquake: a crack runs along the ground both ways (jump it), unblockable |
+  | Spark | Ball lightning: a slow glowing ball |
+  | Warden | Counter stance: a blow that lands in the first 0.85 s is answered at once (16), also swats projectiles |
+  | Hammer | Boomerang club: thrown, flies out and comes back |
+  | Phantom | Behind you: vanishes, appears behind the enemy and strikes, unblockable |
+  | Boiler | Boiling steam: a cloud that scalds and slows for 3 s |
+  | Blade | Instant cut: dashes through the enemy, the cut opens a moment later |
+  | Tiger | Claws: three quick swipes |
+  | Mantis | Sickle sweep: knocks the enemy off its feet (jump it) |
+  | Volt | Call of thunder: two lightning strikes on the enemy's spot (marked) |
+  | Knight | Shield charge: a long charge that throws the enemy far |
+  | Gunner / Sentry | Turret (Gunner fires bursts, Sentry fires rockets) |
+  | Panda | Rolling panda: rolls into the enemy like a ball |
+  | Raven | Flock: five crows fly at the enemy |
+  | Chrysanthemum | Living golems (unchanged) |
+  | Aquarius | Water form (below) |
+
+- **Aquarius** (Водолей, free, id 19). *Grab:* water wraps the enemy and **freezes it in a block of ice** (1.5 s, 0.8 s for a boss); Aquarius melts, flows round behind it, rises and **strikes from behind** (14, unblockable), the ice shatters. *Special:* he **turns into water** — a puddle that wanders over the arena on its own for 4 s, flows under the enemy's feet (splash, 3 damage and a slow once a second), then **gathers back into a body from the feet up**. Special again reforms early. A blow that reaches the puddle splashes it and Aquarius reforms at once, taking the damage. He has his own finisher (water column, ice pillar, shatter).
+- **The puddle dodges by itself, with a trained network** (`ai/water.json`, inputs 12 → hidden 16 → 3 outputs: flow left / stay / flow right, a decision every 0.12 s). Trained by `tools/train_water.gd`: in real headless fights a hard bot with a random fighter attacks the puddle again and again; Q-learning with a replay memory (struck = −1, every step alive +0.03), the best network kept by regular checks. 6000 forms, about 6 minutes. Share of water forms that got struck (300 forms each, same attackers):
+
+  | Puddle | Struck | Damage per form |
+  |---|---|---|
+  | stands still | 86 % | 9.1 |
+  | flows at random | 87 % | 8.8 |
+  | untrained network | 62 % | 6.4 |
+  | **trained network** | **28 %** | **2.6** |
+
+  In play it keeps learning gently from every form (same rule, small steps, only while the game runs). Retrain: `godot --headless --path . -s tools/train_water.gd -- forms=6000 eval=300 fresh`.
+- **Loading screen** (the computer fighters sparring): endless stripes at **20° and 30°** slide forward behind the card.
+- Tests: `tools/spec_test.gd` (every Special lands, the guard counter, Sentry's rockets, a clash starts from two punches, the faster tapper wins and the loser drops exactly 15, an idle player loses to the bot, the grab push, bots escaping on Hard, Aquarius's freeze, flow behind and backstab, the water form wanders and reforms, a kick on the puddle ends it).
 
 ## Checking duel flow
 

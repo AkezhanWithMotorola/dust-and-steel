@@ -595,6 +595,9 @@ func _draw_pad() -> void:
 		if p.a == "ultra":
 			if av.get("ultra", false): fill = Color(1, .24, .18, .53); ring = Color("#ffcf6b")
 			else: fill = Color(1, 1, 1, .05); ring = Color(1, 1, 1, .12)
+		if p.a == "block" and av.get("push", false):
+			var pl2 = .5 + .5 * sin(game.now * 12.0)
+			fill = Color(.6, .9, 1, .35 + .35 * pl2); ring = Color.WHITE
 		if c != null and c.stage == "combo" and c.d == f:
 			if p.a == "block": fill = Color(1, 1, 1, .4); ring = Color.WHITE
 			if p.a == "punch" and f.wp == null: fill = Color(1, .81, .42, .6); ring = Color.WHITE
@@ -735,8 +738,29 @@ func _on_fight() -> void:
 	result_mode = false
 	game.start_match()
 
+## Clash: a tap (or click) on your own colour of the split screen counts for you.
+func _input(event: InputEvent) -> void:
+	if game == null or game.ph != "clash" or game.clash == null or game.clash.done or game.paused:
+		return
+	var pos := Vector2(-1, -1)
+	if event is InputEventScreenTouch and event.pressed:
+		pos = event.position
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not touch:
+		pos = event.position
+	if pos.x < 0:
+		return
+	var C: Dictionary = game.clash
+	var blue: int = C.n[0] if C.ia == 0 else C.n[1]
+	var red: int = C.n[1] if C.ia == 0 else C.n[0]
+	var tug: float = clampf(float(blue - red) / float(blue + red + 6), -1, 1)
+	var split: float = .5 + tug * .3
+	var u: float = pos.x / maxf(1.0, get_viewport().get_visible_rect().size.x)
+	var mine_blue: bool = game.me() == 0
+	if (u < split) == mine_blue:
+		game.clash_taps += 1
+
 func tick() -> void:
-	var playing: bool = game.ph in ["intro", "fight", "end"] and game.loading == null
+	var playing: bool = game.ph in ["intro", "fight", "end", "clash"] and game.loading == null
 	# a cutscene fades the buttons out (and back in) instead of snapping them off
 	var cine_ph: bool = game.ph in ["boss_in", "voyage"] and game.loading == null
 	var uncovered: bool = not game.paused and not pause.visible
@@ -749,7 +773,7 @@ func tick() -> void:
 		max_btn.text = Lang.t("maximum")
 		max_btn.modulate.a = show_a * (.85 + .15 * sin(game.now * 6.0))
 	# the pad stays up during an ultra: the parry and the breaker need its buttons
-	pad.visible = touch and (playing or cine_ph) and uncovered and game.pad_a > .02
+	pad.visible = touch and (playing or cine_ph) and uncovered and game.pad_a > .02 and game.ph != "clash"   # a clash takes taps anywhere
 	pad.modulate.a = game.pad_a * intro
 	var rv: bool = game.ph == "revive" and game.pT > .3 and not game.paused
 	if rv and not rev_box.visible:

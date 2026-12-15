@@ -181,7 +181,7 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		bscale = true
 		var bs: float = pl.get("scale", 1.3)
 		pn.push(Transform2D(0, Vector2(bs, bs), 0, foot) * Transform2D(0, -foot))
-	var spun: bool = absf(f.spin_a) > .001 and (f.st == "ko" or f.st == "fin")
+	var spun: bool = absf(f.spin_a) > .001 and (f.st == "ko" or f.st == "fin" or f.st == "spec")
 	if spun:
 		var c := Vector2(f.x, D.GY + f.y - 70)
 		pn.push(Transform2D(0, c) * Transform2D(f.spin_a * fc, Vector2.ZERO) * Transform2D(0, -c))
@@ -826,6 +826,27 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 					pn.circ(H.call(-fc * 20, -26), 4, Color(.5, 1, .5, .6 + .3 * sin(f.anim * 6.0)))
 				if hurt1: crack.call([H.call(-10, -12), H.call(-4, -6), H.call(-9, 0)], Color("#8a7f6f"), 2)
 				if hurt2: pn.rect(head.x - 16, head.y - 15, 32, 5, Color("#e8dcc8"))
+		"aqua":
+			# a head of water: a drop-shaped face with a curling wave crest that flows back, bubbles inside
+			var wv: float = sin(f.anim * 3.0)
+			var drop := PackedVector2Array()
+			for i5 in 20:
+				var a5: float = TAU * i5 / 20.0
+				var rr5: float = 17.0 + (4.0 if sin(a5) < -.6 else 0.0)
+				drop.append(head + Vector2(cos(a5) * 16.0, sin(a5) * rr5 - (6.0 * maxf(0.0, -sin(a5)) if not ko else 0.0)))
+			pn.poly(drop, main_c)
+			if not ghost:
+				# the wave crest
+				var cr0: Vector2 = H.call(fc * 4, -20)
+				pn.tri(cr0, H.call(-fc * (24 + wv * 3), -16), H.call(-fc * 6, -8), Color.WHITE if fl else pl.acc)
+				pn.tri(H.call(-fc * (24 + wv * 3), -16), H.call(-fc * (30 + wv * 4), -6), H.call(-fc * 18, -10), Color(pl.acc, .8))
+				pn.circ(H.call(-fc * 4, 6), 2.5, Color(1, 1, 1, .5))
+				pn.circ(H.call(-fc * 9, -2), 1.6, Color(1, 1, 1, .45))
+				for d9 in [-1.0, 1.0]:
+					pn.ellipse(HF.call(4 + d9 * 5, -2), 2.0, 1.0 if ko else 3.0, Color("#0d2a44"))
+				pn.line(HF.call(2, 7), HF.call(9, 6), Color("#0d2a44"), 1.6)
+				if hurt1: pn.circ(H.call(-fc * 14, -4), 3, Color(1, 1, 1, .6))
+				if hurt2: crack.call([H.call(-6, -14), H.call(0, -6), H.call(-4, 2)], Color(1, 1, 1, .8), 2)
 		"chrys":
 			# a chrysanthemum: two rings of pink petals around a golden face, two leaves at the neck
 			if not ghost:
@@ -1120,6 +1141,8 @@ static func throwable(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 			pn.circ(pos + Vector2(5, -23), 3.0 + randf() * 2.0, Color(1, .75, .2, .9))
 
 static func projectile(pn: Pen, pr: Dictionary) -> void:
+	if spec_projectile(pn, pr):
+		return
 	if pr.type == "bullet":
 		var dv2 = Vector2(pr.vx, pr.vy).normalized()
 		var q0 = Vector2(pr.x, pr.y)
@@ -1150,3 +1173,136 @@ static func projectile(pn: Pen, pr: Dictionary) -> void:
 	throwable(pn, pr.type, Vector2(pr.x, pr.y), pr.rot)
 	if pr.type == "shuriken":
 		pn.ring(Vector2(pr.x, pr.y), 15, Color(1, 1, 1, .18), 2)
+
+# =============================== fighters' Specials ===============================
+## Aquarius as water: a living puddle (body 0) that, while gathering back (body 0..1), rises as a column.
+static func puddle(pn: Pen, f, body: float, now: float) -> void:
+	var base = Vector2(f.x, D.GY + 2)
+	var w: float = 62.0 * (1.0 - body * .5)
+	var pts := PackedVector2Array()
+	var n := 18
+	for i in n + 1:
+		var u: float = float(i) / n
+		var x: float = lerpf(-w, w, u)
+		var hump: float = sin(u * PI) * (12.0 + 5.0 * sin(now * 6.0 + u * 9.0)) + sin(now * 9.0 + u * 14.0) * 2.0
+		pts.append(base + Vector2(x - f.vx * .03 * sin(u * PI), -hump))
+	for i in range(n, -1, -1):
+		var u2: float = float(i) / n
+		pts.append(base + Vector2(lerpf(-w, w, u2), 3))
+	pn.poly(pts, Color(.25, .62, .92, .78))
+	pn.polyline(pts.slice(0, n + 1), Color(.75, .95, 1, .9), 3)
+	pn.ellipse(base + Vector2(-w * .3, -8), w * .2, 3, Color(1, 1, 1, .55))
+	# eyes peeking out of the water, so you can tell it is him
+	if body <= 0.0:
+		var fc: float = signf(f.vx) if absf(f.vx) > 10 else f.face
+		pn.circ(base + Vector2(fc * 10 - 6, -14), 3.2, Color.WHITE)
+		pn.circ(base + Vector2(fc * 10 + 6, -14), 3.2, Color.WHITE)
+		pn.circ(base + Vector2(fc * 11 - 6, -14), 1.6, Color("#0d2a44"))
+		pn.circ(base + Vector2(fc * 11 + 6, -14), 1.6, Color("#0d2a44"))
+	if body > 0.0:
+		var h: float = 190.0 * body
+		var cw: float = 30.0 * (1.0 - body * .4)
+		var col := PackedVector2Array([base + Vector2(-cw, 0), base + Vector2(cw, 0), base + Vector2(cw * .6 + sin(now * 11) * 4, -h), base + Vector2(-cw * .6 + sin(now * 9) * 4, -h)])
+		pn.poly(col, Color(.35, .72, .98, .5 * (1.0 - body * .6)))
+
+## Ice around a fighter frozen by Aquarius.
+static func ice_block(pn: Pen, f, now: float) -> void:
+	if f.roots_t <= 0 or not f.ice or f.hidden:
+		return
+	var k: float = clampf(f.roots_t / .3, 0, 1)
+	var sc: float = f.ch.get("scale", 1.0)
+	var h: float = 180.0 * sc * k
+	var w: float = 50.0 * sc
+	var b = Vector2(f.x, D.GY + f.y)
+	var pts := PackedVector2Array([b + Vector2(-w, 4), b + Vector2(w, 4), b + Vector2(w * .9, -h * .7), b + Vector2(w * .5, -h), b + Vector2(-w * .4, -h * .95), b + Vector2(-w * .95, -h * .6)])
+	pn.poly(pts, Color(.75, .93, 1, .42))
+	pn.polyline(pts + PackedVector2Array([pts[0]]), Color(.9, 1, 1, .8), 2.5)
+	pn.line(b + Vector2(-w * .5, -h * .2), b + Vector2(-w * .2, -h * .8), Color(1, 1, 1, .6), 3)
+	pn.line(b + Vector2(w * .3, -h * .3), b + Vector2(w * .5, -h * .6), Color(1, 1, 1, .4), 2)
+
+## Status over a fighter: stars for Wolf's daze, a cyan shield for Guard's stance.
+static func status(pn: Pen, f, now: float) -> void:
+	if f.hidden:
+		return
+	var sc: float = f.ch.get("scale", 1.0)
+	if f.dazed_t > 0:
+		for i in 3:
+			var a: float = now * 6.0 + i * TAU / 3.0
+			var p = Vector2(f.x + cos(a) * 26, D.GY + f.y - 205 * sc + sin(a) * 7)
+			star(pn, p, 7, Color("#ffe27a"))
+	if f.st == "spec" and f.spk == "stance" and not f.spx.get("countered", false):
+		var c = Vector2(f.x + f.face * 30, D.GY + f.y - 110)
+		pn.ring(c, 70, Color(.37, .95, 1, .55 + .25 * sin(now * 20)), 5, -PI / 2 if f.face > 0 else PI / 2, PI / 2 if f.face > 0 else PI * 1.5)
+
+static func star(pn: Pen, p: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 10:
+		var a: float = -PI / 2 + i * PI / 5
+		pts.append(p + Vector2(cos(a), sin(a)) * (r if i % 2 == 0 else r * .45))
+	pn.poly(pts, col)
+
+## Effects of the Specials that outlive the move.
+static func spfx(pn: Pen, q: Dictionary, now: float) -> void:
+	var a: float = clampf(1.0 - q.t / q.l, 0, 1)
+	match q.k:
+		"quake":
+			for i in 4:
+				var x: float = q.x - q.dir * i * 16
+				var h: float = (34.0 - i * 7) * a
+				pn.tri(Vector2(x - 12, D.GY + 2), Vector2(x + 12, D.GY + 2), Vector2(x + q.dir * 4, D.GY - h), Color("#8d8577", a))
+			pn.line(Vector2(q.x - q.dir * 120, D.GY + 1), Vector2(q.x, D.GY + 1), Color(.2, .15, .1, .6 * a), 3)
+		"steam":
+			for i in 7:
+				var ang: float = i * 1.1 + now * .6
+				var r: float = q.r * (.4 + .3 * sin(now * 1.3 + i))
+				pn.circ(Vector2(q.x + cos(ang) * r, D.GY - 60 - absf(sin(ang)) * 60), 40 + 10 * sin(now * 2 + i), Color(1, 1, 1, .16 * a))
+		"howl":
+			for i in 3:
+				var rr: float = 40.0 + (q.t * 420.0) - i * 40
+				if rr > 10:
+					pn.ring(Vector2(q.x, q.y), rr, Color(q.c, .55 * a), 4, -PI / 3 if q.dir > 0 else PI * 2 / 3, PI / 3 if q.dir > 0 else PI * 4 / 3)
+		"slash":
+			if q.t >= .3:
+				var k: float = clampf((q.t - .3) / .25, 0, 1)
+				var c = Vector2(q.x, q.y)
+				pn.line(c + Vector2(-70, 40), c + Vector2(70, -40), Color(1, 1, 1, 1.0 - k), 6 * (1.0 - k) + 1)
+			else:
+				pn.line(Vector2(q.x - 50, q.y + 30), Vector2(q.x + 50, q.y - 30), Color(1, 1, 1, .25), 1)
+
+## Projectiles of the Specials.
+static func spec_projectile(pn: Pen, pr: Dictionary) -> bool:
+	var p = Vector2(pr.x, pr.y)
+	match pr.type:
+		"sparkball":
+			pn.circ(p, 18, Color(.5, .9, 1, .3))
+			pn.circ(p, 11, Color(.75, .97, 1))
+			for i in 4:
+				var a: float = pr.t * 30.0 + i * 1.7
+				pn.line(p, p + Vector2(cos(a), sin(a)) * 22, Color(1, 1, .6, .8), 2)
+			return true
+		"boomer":
+			pn.push(Transform2D(pr.rot, p))
+			pn.line(Vector2(-26, 0), Vector2(14, 0), Color("#6b4a2a"), 7)
+			pn.circ(Vector2(18, 0), 11, Color("#5a3a22"))
+			pn.circ(Vector2(18, 0), 6, Color("#8a6a42"))
+			pn.pop()
+			pn.ring(p, 30, Color(1, 1, 1, .15), 2)
+			return true
+		"crow":
+			var fl: float = sin(pr.t * 30.0)
+			var dir: float = signf(pr.vx)
+			pn.ellipse(p, 11, 6, Color("#1a1828"))
+			pn.circ(p + Vector2(dir * 10, -3), 5, Color("#1a1828"))
+			pn.tri(p + Vector2(dir * 14, -4), p + Vector2(dir * 21, -2), p + Vector2(dir * 14, 0), Color("#ffb02a"))
+			pn.tri(p + Vector2(-4, -2), p + Vector2(4, -2), p + Vector2(-dir * 4, -16 * fl - 4), Color("#2c2a3e"))
+			return true
+		"rocket":
+			pn.push(Transform2D(pr.rot, p))
+			pn.rect(-16, -4, 24, 8, Color("#9aa4b2"))
+			pn.tri(Vector2(8, -4), Vector2(16, 0), Vector2(8, 4), Color("#ff6a3a"))
+			pn.tri(Vector2(-16, -4), Vector2(-22, -8), Vector2(-12, -4), Color("#5a6470"))
+			pn.tri(Vector2(-16, 4), Vector2(-22, 8), Vector2(-12, 4), Color("#5a6470"))
+			pn.circ(Vector2(-20, 0), 4 + randf() * 3, Color(1, .7, .2, .9))
+			pn.pop()
+			return true
+	return false

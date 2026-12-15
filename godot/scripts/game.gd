@@ -11,6 +11,7 @@ const UI := preload("res://scripts/ui.gd")
 const Sea := preload("res://scripts/sea.gd")
 const NetSync := preload("res://scripts/netsync.gd")
 const Maps := preload("res://scripts/maps.gd")
+const Specials := preload("res://scripts/specials.gd")
 
 const W := D.W
 const H := D.H
@@ -109,6 +110,11 @@ var pilot = null           # Thunder's ejected pilot
 var boxes: Array = []      # Confetti's wind-up teeth boxes
 var turrets: Array = []    # Gunner / Sentry turrets on the ground
 var golems: Array = []     # Chrysanthemum's plant golems
+var spfx: Array = []       # fighters' Specials that outlive the move: ground cracks, steam, howls, delayed slashes
+var clash = null           # two strikes met: the tap duel {t, n, ia, ib, x, done, win}
+var clash_cd := 6.0        # until the next clash may start
+var clash_end_t := 0.0     # the result stays on screen a moment after the clash
+var clash_taps := 0        # taps on this device's own half of the screen (touch), counted by the UI
 var bot_live := {}         # multiplayer: how far the host's bot got in this match {w: moves watched, l: answers learned}
 var waves: Array = []      # Riptide's waves rolling over the beach
 var shells: Array = []     # Captain's cannon fire: marked spots, then a cannonball
@@ -588,6 +594,16 @@ func break_cut(c: Dictionary) -> void:
 	do_blur((a.x + d.x) / 2, GY - 110, 1.3)
 	callout(d, Lang.t("c_breaker"), Color.WHITE)
 
+## Two strikes meeting face to face (the victim is mid-swing too) can turn into a clash.
+func _clash_ok(f, o) -> bool:
+	if ph != "fight" or clash_cd > 0 or coop or cut != null or grab != null or fin != null or f.boss or o.boss:
+		return false
+	if not (f.atk in ["p", "k", "w"] and o.atk in ["p", "k", "w"]) or o.hit_done or o.face != -f.face:
+		return false
+	if f.y < -10 or o.y < -10 or o.t > o.A.a1:
+		return false
+	return randf() < .75
+
 func do_hit(f, o) -> void:
 	var A: Dictionary = f.A
 	var dx: float = (o.x - f.x) * f.face
@@ -596,6 +612,13 @@ func do_hit(f, o) -> void:
 	f.hit_done = true
 	if o.st == "ult" or o.shield_t > 0 or o.st == "rise" or o.hidden or o.st in DEATH_STATES or o.st == "fin" or o.st == "fin_d":
 		return
+	if _clash_ok(f, o):
+		Specials.clash_start(self, f, o)
+		return
+	if Specials.guard_counter(self, o, f):
+		return
+	if o.st == "spec" and o.spk == "water":
+		Specials.water_hit(self, o)
 	if o.armor_t > 0 and signf(f.x - o.x) == o.face:
 		_armor_block(o, f.x + (o.x - f.x) * .5, GY + o.y - 110)
 		return
@@ -829,6 +852,8 @@ func _separate(a, b) -> void:
 		return
 	if a.st == "ko" or b.st == "ko" or b.st == "flee" or b.st == "float" or fin != null or b.hidden or grab != null or a.overboard or b.overboard:
 		return
+	if Specials.water_body(a) < .5 or Specials.water_body(b) < .5:
+		return   # water flows round (and under) a body
 	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
 	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
 	var s: float = signf(dx) if absf(dx) > .01 else (1.0 if a.x < (lo + hi) / 2 else -1.0)
@@ -974,6 +999,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		_rooted(f, I, dt)
 		I = _empty_input()
 	if f.brk_cd > 0: f.brk_cd -= dt
+	Specials.status_step(self, f, dt)
 	f.t += dt; f.anim += dt; f.flash -= dt
 	if ph == "fight": f.boots = max(0.0, f.boots - dt)
 	if f.land_t > 0: f.land_t -= dt
@@ -1156,6 +1182,11 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	elif f.st == "pick":
 		f.vx = 0.0
 		if f.t > .22: set_st(f, "idle")
+	elif f.st == "spec":
+		if I.get("sp", false): Specials.water_again(f)
+		Specials.step(self, f, o, dt)
+	elif f.st == "clash":
+		f.vx = 0.0
 	elif f.st == "rise":
 		# revive: the body turns upright in a pillar of light
 		f.vx = 0.0
@@ -1279,6 +1310,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			start_finish(f, o)
 		elif I.get("gb", false) and gr and f.grab_cd <= 0 and grab == null and cut == null and fin == null and ph == "fight" and o.y >= 0 and not (o.st in ["ko", "ult", "grabbed", "fin_d"]) and not o.hidden and absf(o.x - f.x) < 92:
 			if f.ch.get("vine", false): _vine_root(f, o)
+			elif f.ch.get("aqua", false): Specials.aqua_bind(self, f, o)
 			else: start_grab(f, o)
 		elif I.get("ul", false) and f.ul >= 100 and gr and ph == "fight" and cut == null and not ult_used and o.st != "ko":
 			start_ult(f, o)
@@ -1310,6 +1342,8 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			elif I.get("sp", false) and f.ch.get("golems", false) and f.en >= D.GOLEM.cost and not has_golems(f) and gr:
 				f.en = 0.0
 				start_deploy(f)
+			elif I.get("sp", false) and f.en >= 100 and gr and Specials.start(self, f, o):
+				pass   # the fighter's own Special
 			elif I.get("sp", false) and f.en >= 100:
 				f.en = 0.0
 				start_atk(f, "s")
@@ -1319,7 +1353,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 				if f.thr != null: start_throw(f)
 				elif f.wp != null: start_atk(f, "w")
 				else: start_atk(f, "p", 0)
-	if f.st != "float" and not (f.st == "vanish" and f.hidden) and f.chute <= 0:
+	if f.st != "float" and not (f.st == "vanish" and f.hidden) and f.chute <= 0 and not (f.st == "spec" and f.spk == "dive" and f.spx.get("down", false)):
 		f.vy += 1900 * dt
 	f.y += f.vy * dt
 	if f.y >= 0 and not (f.st == "plunge" and f.sp.get("over", false)):
@@ -1385,12 +1419,27 @@ func start_grab(f, o) -> void:
 	f.grab_k = 0.0; o.grab_k = 0.0
 	sfx("blk", o)
 	callout(f, Lang.t("c_grab"), Color("#ff9b8f"))
+	if _human_ctrl(o):
+		pop(o.x, GY + o.y - 250, Lang.t("grab_push"), Color("#9fe8ff"))
 
-func grab_step(dt: float) -> void:
+## Bots may shove their way out of a grab (tests that script a grab switch it off).
+var bot_grab_escape := true
+
+func grab_step(dt: float, push := false) -> void:
 	var g: Dictionary = grab
 	var a = g.a
 	var d = g.d
 	g.t += dt
+	g.tt = g.get("tt", 0.0) + dt
+	if _grab_escapable(g):
+		if not _human_ctrl(d) and not g.has("bot_push") and bot_grab_escape and not ai.get("passive", false):
+			# a bot victim decides once, after its reaction time, whether it pushes free
+			if g.tt >= DIFF[diff].iv * .8 + .12:
+				g.bot_push = randf() < DIFF[diff].blk * .6
+				push = g.bot_push
+		if push:
+			grab_escape(g)
+			return
 	a.face = 1.0 if d.x > a.x else -1.0
 	d.face = -a.face
 	var gx: float = clampf(d.x - a.face * _grab_gap(a, d), 50, 910)
@@ -1448,6 +1497,37 @@ func grab_step(dt: float) -> void:
 			sfx("thud", d); shake = 10
 			puff(d.x, 8)
 			grab = null
+
+## The squeeze can be escaped until the big hit lands.
+func _grab_escapable(g: Dictionary) -> bool:
+	return g.ph == "seize" or (g.ph == "crush" and not g.hit and g.t < .4)
+
+## Who steers this fighter from a device (player 1, or player 2 over the network); everyone else is the bot.
+func _human_ctrl(f) -> bool:
+	if f == F[0]: return autopilot == null
+	if mp_playing: return f == (F[2] if coop else F[1])
+	return false
+
+## Block during a grab: the victim shoves the grabber away; the grabber skids back smoothly, nobody is hurt.
+func grab_escape(g: Dictionary) -> void:
+	var a = g.a
+	var d = g.d
+	grab = null
+	var dir: float = -a.face   # away from the victim
+	d.y = 0.0; d.vy = 0.0
+	a.grab_k = 0.0; d.grab_k = 0.0; a.grab_up = 0.0
+	set_st(d, "parry")
+	d.face = -dir
+	set_st(a, "hurt")
+	a.hurt_v = "high"; a.stun = .5
+	a.vx = dir * 520.0; a.vy = 0.0
+	a.slide_t = .7
+	a.grab_cd = maxf(a.grab_cd, 4.0)
+	sparks((a.x + d.x) / 2, GY - 120, Color.WHITE, 18, dir, 4)
+	puff(a.x, 5)
+	sfx("parry", d); sfx("whoosh", a, -4.0)
+	callout(d, Lang.t("c_escape"), Color("#9fe8ff"))
+	if d == F[0]: Haptics.play("parry")
 
 # ======================= ultra =======================
 func start_ult(f, o) -> void:
@@ -1579,7 +1659,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 	var d: float = absf(o.x - f.x)
 	var tw = "r" if o.x > f.x else "l"
 	var aw = "l" if tw == "r" else "r"
-	if f.st == "flee" or f.st == "ko" or f.st == "leap" or f.st == "rise" or f.st in BOSS_STATES or f.st in DEATH_STATES or f.st == "pick" or f.st == "leave" or f.st == "fin" or f.st == "fin_d" or f.hidden:
+	if f.st == "flee" or f.st == "ko" or f.st == "leap" or f.st == "rise" or f.st in BOSS_STATES or f.st in DEATH_STATES or f.st == "pick" or f.st == "leave" or f.st == "fin" or f.st == "fin_d" or f.hidden or f.st == "spec" or f.st == "clash":
 		return I
 	if f.hp <= 0 or o.hp <= 0 or o.overboard or f.overboard: return I
 	# Cutscenes own both fighters. No pickups, boss specials or learning mid-ultra.
@@ -1771,7 +1851,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		var oroom: float = (W - edge - o.x) if toward > 0 else (o.x - edge)
 		var x: PackedFloat32Array = brain.features(f, o, {d=d, room_me=room, room_opp=oroom, timer=timer, whiff=whiff, pred=pr2})
 		_ai_tactic(f, o, x)
-		var spec_ok: bool = f.en >= 100 and d < 215 and o.y > -55
+		var spec_ok: bool = f.en >= 100 and o.y > -55 and (Specials.range_ok(f, d) if Specials.kind(f) != "" else d < 215)
 		var allowed := [
 			not no_blk and d < 190,                                              # block
 			room > 60 and d < 300,                                               # back
@@ -1824,7 +1904,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		# Make room for a retreat, never walk backwards into a wall or off the ship.
 		var behind: bool = timer < 10 and f.hp / f.hpmax < o.hp / o.hpmax
 		var retreat: bool = room > 82 and d < 158 and not guard and not behind
-		var special: bool = f.en >= 100 and d < 215 and o.y > -55
+		var special: bool = f.en >= 100 and o.y > -55 and (Specials.range_ok(f, d) if Specials.kind(f) != "" else d < 215)
 		if guard and can_grab and d < 165 and roll < Dd.agg:
 			response = "grab"
 		elif guard and jab and not armed:
@@ -1963,6 +2043,7 @@ func _clear_attacks() -> void:
 	for pr in proj: Sfx.stop(pr.snd)
 	proj = []
 	spikes = []; strikes = []; pilot = null; boxes = []; lizard = null; turrets = []; golems = []; waves = []; shells = []
+	spfx = []; clash = null; clash_cd = 6.0; clash_end_t = 0.0
 	for f in F:
 		f.extra = null
 		f.atk = ""
@@ -1989,6 +2070,7 @@ func start_round() -> void:
 	timer = 60.0
 	ph = "intro"; pT = 0.0; msg_kind = ""
 	cut = null; grab = null; fin = null; fin_fx = []; lizard = null
+	spfx = []; clash = null; clash_cd = 6.0; clash_end_t = 0.0
 	map = match_map; boss_fight = false
 	props = _make_props(map)
 	sea.reset()
@@ -2268,9 +2350,30 @@ func step(dt: float) -> void:
 		ii = ai_input(b, foe(b), dt)
 	if not coop:
 		ii = i2 if mp_playing else ii
+	if ph == "clash" and clash != null:
+		# the tap duel: every press of an attack or Block (or a tap on your half of the screen) counts
+		var taps := [0, 0]
+		var t1 := clash_taps + (1 if raw.pp else 0) + (1 if raw.kp else 0) + (1 if raw.bs else 0)
+		clash_taps = 0
+		var t2: int = raw2.get("tap", 0) + (1 if raw2.pp else 0) + (1 if raw2.kp else 0) + (1 if raw2.bs else 0)
+		for k in 2:
+			var fi: int = clash.ia if k == 0 else clash.ib
+			if fi == 0 and autopilot == null: taps[k] = t1
+			elif fi != 0 and mp_playing: taps[k] = t2
+			else: taps[k] = Specials.clash_bot_taps(self, dt, k)
+		Specials.clash_step(self, dt, taps[0], taps[1])
+	if fight:
+		clash_cd -= dt
+	if clash_end_t > 0:
+		clash_end_t -= dt
+		if clash_end_t <= 0: clash = null
 	if grab != null:
 		pi = none
-		grab_step(dt)
+		# the victim can push the grabber off with Block before the big squeeze lands
+		var push := false
+		if grab.d == a: push = raw.get("bs", false)
+		elif mp_playing and grab.d == p2: push = raw2.get("bs", false)
+		grab_step(dt, push)
 	if fin != null:
 		pi = none
 		_fin_step(dt)
@@ -2510,7 +2613,7 @@ func _process(delta: float) -> void:
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
 		cine += ((1.0 if in_cine else 0.0) - cine) * (1.0 - exp(-rdt * 7))
 		obj_a += ((0.0 if c != null else 1.0) - obj_a) * (1.0 - exp(-rdt * 5))
-		var hide_pad: bool = grab != null or fin != null or ph in ["boss_in", "voyage"]
+		var hide_pad: bool = (grab != null and not my_avail().get("push", false)) or fin != null or ph in ["boss_in", "voyage"]
 		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * (1.0 - exp(-rdt * 7))
 		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * (1.0 - exp(-rdt * 7))
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else _mid_x())
@@ -2704,6 +2807,18 @@ func _draw_fighter(pn, f) -> void:
 			pn.alpha = .1 + i * .06
 			Art.fighter(pn, f, true)
 		f.x = save.x; f.y = save.y; f.face = save.face; f.koA = save.koA; f.pose = save.pose; f.flash = save.flash
+	var wb: float = Specials.water_body(f)
+	if wb < 1.0:
+		# Aquarius as water: a puddle, then a column that gathers back into the body from the feet up
+		Art.puddle(pn, f, wb, now)
+		if wb > 0.0:
+			var foot = Vector2(f.x, GY + f.y)
+			pn.push(Transform2D(0, Vector2(1.0 - (1.0 - wb) * .35, wb), 0, foot) * Transform2D(0, -foot))
+			pn.alpha = .35 + .65 * wb
+			Art.fighter(pn, f, false)
+			pn.pop()
+			pn.alpha = 1.0
+		return
 	pn.alpha = clampf(f.sp.get("cloak", 1.0), 0, 1) if f.st == "enter" else 1.0
 	Art.fighter(pn, f, false)
 	pn.alpha = 1.0
@@ -2850,6 +2965,7 @@ func boss_enter() -> void:
 	max_used = false
 	props = _make_props(map)
 	spikes = []; strikes = []; pilot = null; boxes = []; turrets = []; golems = []; waves = []; shells = []
+	spfx = []; clash = null
 	for pr in proj: Sfx.stop(pr.snd)
 	proj = []
 	parts = []; puddles = []
@@ -3098,19 +3214,52 @@ func _update_proj(dt: float) -> void:
 		pr.vy += pr.g * dt
 		pr.x += pr.vx * dt
 		pr.y += pr.vy * dt
-		if pr.type == "knives" or pr.type == "kunai":
+		if pr.type == "knives" or pr.type == "kunai" or pr.type == "rocket" or pr.type == "crow":
 			pr.rot = atan2(pr.vy, pr.vx)
 		else:
 			pr.rot += pr.spin * dt
+		match pr.type:
+			"boomer":   # Hammer's club: flies out, slows, comes back to his hand
+				pr.vx -= pr.dir * 1500.0 * dt
+				pr.hit_cd -= dt
+				var own = F[pr.owner]
+				pr.y = lerpf(pr.y, GY + own.y - 100, 1.0 - exp(-4 * dt))
+				if pr.vx * pr.dir < 0 and absf(pr.x - own.x) < 40:
+					pr.dead = true
+					sfx("blk", own, -6.0)
+			"crow":
+				pr.vy = sin(pr.t * 13.0 + pr.ph) * 90.0
+			"rocket":
+				if randf() < dt * 60:
+					parts.append({x=pr.x - pr.vx * .02, y=pr.y, vx=(randf() - .5) * 30, vy=-20.0, l=.5, t=0.0, c=Color(.85, .85, .85, .5), cl=5.0, k="cloud"})
+			"sparkball":
+				if randf() < dt * 50:
+					parts.append({x=pr.x + (randf() - .5) * 20, y=pr.y + (randf() - .5) * 20, vx=(randf() - .5) * 120, vy=(randf() - .5) * 120, l=.25, t=0.0, c=Color("#bff4ff"), k="spark"})
+		if pr.dead:
+			Sfx.stop(pr.snd)
+			continue
 		var spec: Dictionary = D.THROW[pr.type]
 		if spec.has("r") and randf() < dt * 30:
 			parts.append({x=pr.x, y=pr.y - 18, vx=(randf() - .5) * 30, vy=-40.0, l=.4, t=0.0, c=Color(.3, .3, .3, .5), cl=4.0, k="cloud"})
 		var sc: float = v.ch.get("scale", 1.0)
 		var hit: bool = not v.hidden and not (v.st in ["flee", "ko", "rise"]) and not (v.st in DEATH_STATES) and v.shield_t <= 0 and absf(pr.x - v.x) < 34 * sc and pr.y > GY + v.y - 185 * sc and pr.y < GY + v.y + 5
+		if hit and v.st == "spec" and v.spk == "water" and pr.y < GY - 50:
+			hit = false   # flies over the puddle
+		if pr.type == "boomer" and pr.hit_cd > 0:
+			hit = false
+		if hit and v.st == "spec" and v.spk == "stance" and v.t < Specials.STANCE_T:
+			# Guard's stance swats it away
+			sparks(pr.x, pr.y, Color("#5ff3ff"), 12, -signf(pr.vx))
+			sfx("blk", v)
+			pr.dead = true
+			Sfx.stop(pr.snd)
+			continue
 		if spec.has("r"):
 			if hit or pr.y >= GY - 6:
 				_explode(pr, v)
 		elif hit:
+			if v.st == "spec" and v.spk == "water":
+				Specials.water_hit(self, v)
 			if v.st == "block" and v.face == -signf(pr.vx) and not v.boss:
 				sparks(pr.x, pr.y, Color("#8ffff0"), 8, -signf(pr.vx))
 				sfx("blk", v)
@@ -3124,13 +3273,23 @@ func _update_proj(dt: float) -> void:
 					puff(pr.x, 5)
 				if pr.type == "coconut":
 					_coco_hit(v, pr)
+				if pr.type == "sparkball":
+					sparks(pr.x, pr.y, Color("#bff4ff"), 20, 1.0, 6.3)
+					fin_fx.append({k="bolt", a=Vector2(pr.x, pr.y), b=Vector2(v.x, GY + v.y - 40), t=0.0, l=.12, c=Color(.7, .95, 1), w=4.0})
+				if pr.type == "rocket":
+					sparks(pr.x, pr.y, Color(1, .6, .15), 22, 1.0, 6.3)
+					puff(pr.x, 4)
+					sfx("boom", v, -10.0)
 				if pr.type == "anchor" and v.st == "hurt" and not v.boss:
 					# hooked: dragged back towards the Captain
 					v.vx = -signf(pr.vx) * 420.0
 					v.vy = -160.0
 					v.stun = max(v.stun, .6)
-			pr.dead = true
-		elif pr.y > GY + 10 or pr.x < -80 or pr.x > W + 80 or pr.t > 3:
+			if pr.type == "boomer":
+				pr.hit_cd = .4   # passes through: it can hit again on the way back
+			else:
+				pr.dead = true
+		elif pr.y > GY + 10 or pr.x < -80 or pr.x > W + 80 or pr.t > (4.0 if pr.type == "boomer" else 3.0):
 			if pr.type == "pot" and pr.y > GY: chunks(pr.x, GY - 6, Color("#b5653a"), 4)
 			pr.dead = true
 		if pr.dead:
@@ -3549,6 +3708,7 @@ func _update_arena(dt: float) -> void:
 	_box_step(dt)
 	_turret_step(dt)
 	_golem_step(dt)
+	Specials.fx_step(self, dt)
 	# Riptide's waves: roll across the beach, knock down whoever is on the ground in their way
 	for wv in waves:
 		wv.t += dt
@@ -4180,8 +4340,8 @@ func _turret_step(dt: float) -> void:
 				q.gap = D.TURRET.gap
 				_turret_fire(q, own, v)
 		elif q.cd <= 0 and can:
-			q.cd = D.TURRET.cd
-			q.n = D.TURRET.burst
+			q.cd = D.TURRET.cd * (1.5 if own.ch.key == "sentry" else 1.0)
+			q.n = 1 if own.ch.key == "sentry" else D.TURRET.burst   # Sentry's turret fires one rocket, Gunner's a burst
 			q.gap = 0.0
 
 func _turret_fire(q: Dictionary, own, v) -> void:
@@ -4194,8 +4354,10 @@ func _turret_fire(q: Dictionary, own, v) -> void:
 	var dir: Vector2 = (tgt - m).normalized().rotated((randf() - .5) * .06)
 	if dir.x * q.face < .3:
 		dir = Vector2(q.face, 0)
-	var spec: Dictionary = D.THROW.bullet
-	proj.append({type="bullet", x=m.x, y=m.y, vx=dir.x * spec.v, vy=dir.y * spec.v, g=0.0, rot=dir.angle(), spin=0.0, dm=spec.dm * own.ch.dm, t=0.0, dead=false, snd=null, owner=q.owner})
+	var typ: String = "rocket" if own.ch.key == "sentry" else "bullet"
+	if typ == "rocket": own.ammo = max(0, own.ammo - 1)   # a rocket costs two rounds
+	var spec: Dictionary = D.THROW[typ]
+	proj.append({type=typ, x=m.x, y=m.y, vx=dir.x * spec.v, vy=dir.y * spec.v, g=0.0, rot=dir.angle(), spin=0.0, dm=spec.dm * own.ch.dm, t=0.0, dead=false, snd=null, owner=q.owner})
 	q.recoil = 1.0
 	sfx("laser" if own.ch.key == "sentry" else "p", Vector2(m.x, m.y), -10.0)
 	parts.append({x=m.x + q.face * 6, y=m.y, vx=q.face * 60.0, vy=-20.0, l=.12, t=0.0, c=Color(1, .85, .4), k="spark"})
@@ -4585,6 +4747,33 @@ func _fin_step(dt: float) -> void:
 				d.y = 0.0; d.roots_t = 0.0
 				a.pose_ovr = FP.slam
 				shake = 20; puff(d.x, 14); sfx("thud", d)
+				d.pose_ovr = VP.kneel
+		"aqua":
+			# a column of water lifts the foe, freezes into a pillar of ice, and Aquarius shatters it
+			if E.call("wrap", .3):
+				a.pose_ovr = FP.cast
+				d.roots_t = 1.4; d.ice = true
+				sfx("splash", d)
+			if t >= .3 and t < 1.0:
+				d.y = lerpf(d.y, -80.0, min(1.0, dt * 4)); d.vy = 0.0
+				d.pose_ovr = VP.limp
+				d.roots_t = max(d.roots_t, .5)
+				if randf() < dt * 60:
+					parts.append({x=d.x + (randf() - .5) * 70, y=GY - randf() * 30, vx=(randf() - .5) * 40, vy=-260 - randf() * 200, l=.6, t=0.0, c=Color(.55, .85, 1, .85), k="spark"})
+			if E.call("freeze", 1.0):
+				white = .3; shake = 10
+				sfx("crank", d); sfx("clang", d, -4.0)
+				_fx("ring", Vector2(d.x, GY + d.y - 100), Vector2.ZERO, .5, Color("#d8f4ff"), 10)
+			if E.call("dash", 1.15):
+				a.pose_ovr = FP.dash
+				a.x = clampf(d.x - fc * 60, 60, 900)
+				sfx("whoosh", a)
+			if E.call("shatter", 1.35):
+				a.pose_ovr = FP.punch
+				d.roots_t = 0.0; d.ice = false; d.y = 0.0
+				chunks(d.x, GY - 100, Color("#d8f4ff"), 16)
+				sparks(d.x, GY - 110, Color("#7ff3ff"), 50, fc, 6.3)
+				shake = 20; white = .3; sfx("boom", d)
 				d.pose_ovr = VP.kneel
 		"raven":
 			# vanishes into a flock that tears through the foe again and again, then drops out of the sky
@@ -5166,6 +5355,9 @@ func guest_step(_dt: float) -> void:
 	for a in NetSync.BUTTONS:
 		if held.get(a, false) and not was.get(a, false):
 			_cl_cnt[a] = int(_cl_cnt.get(a, 0)) + 1
+	if clash_taps > 0:   # taps on my half of the screen in a clash
+		_cl_cnt["tap"] = int(_cl_cnt.get("tap", 0)) + clash_taps
+		clash_taps = 0
 	_cl_seq += 1
 	Net.send(NetSync.guest_input(self, held, _cl_cnt, _cl_seq), false)
 
@@ -5195,9 +5387,10 @@ func _send_snap() -> void:
 func avail_of(f, o) -> Dictionary:
 	var free: bool = ph == "fight" and not (f.st in ["ko", "hurt", "ult", "flee"]) and grab == null and fin == null
 	var ring: bool = cut != null and cut.stage == "combo" and cut.d == f
+	var push: bool = grab != null and grab.d == f and _grab_escapable(grab)
 	return {
 		left=free, right=free, jump=free and f.y >= 0, punch=free or (ring and f.wp == null), kick=free,
-		block=free or ring, special=free and (f.en >= 100 or (f.ch.get("turret", false) and f.tur_cd <= 0 and not has_turret(f))), ultra=free and f.ul >= 100 and not ult_used,
+		block=free or ring or push, push=push, special=free and (f.en >= 100 or (f.ch.get("turret", false) and f.tur_cd <= 0 and not has_turret(f))), ultra=free and f.ul >= 100 and not ult_used,
 		grab=free and f.grab_cd <= 0, swap=_can_swap(f) and (not f.inv.is_empty() or _near_pickable(f) != null),
 		finish=can_finish(f, o), parry=ring and f.wp == null,
 	}
@@ -5297,7 +5490,7 @@ func _rooted(f, I: Dictionary, dt: float) -> void:
 	if I.get("pp", false) or I.get("kp", false) or I.get("up", false) or I.get("gb", false):
 		f.roots_t -= .12
 		f.stun = max(0.0, f.stun - .12)
-		parts.append({x=f.x + (randf() - .5) * 40, y=GY + f.y - 20 - randf() * 60, vx=(randf() - .5) * 100, vy=-80.0, l=.5, t=0.0, c=Color("#6ac04a"), r=randf() * 6, w=4.0, k="chunk"})
+		parts.append({x=f.x + (randf() - .5) * 40, y=GY + f.y - 20 - randf() * 60, vx=(randf() - .5) * 100, vy=-80.0, l=.5, t=0.0, c=Color("#d8f4ff") if f.ice else Color("#6ac04a"), r=randf() * 6, w=4.0, k="chunk"})
 	f.vx = 0.0
 	if f.y >= 0: f.vy = 0.0
 	if f.hp <= 0 or f.st == "ko" or f.hidden:
@@ -5306,7 +5499,8 @@ func _rooted(f, I: Dictionary, dt: float) -> void:
 		f.roots_t = 0.0
 		if f.st == "hurt": f.stun = min(f.stun, f.t)
 		for k in 10:
-			parts.append({x=f.x + (randf() - .5) * 50, y=GY + f.y - randf() * 90, vx=(randf() - .5) * 220, vy=-100 - randf() * 140, l=.6, t=0.0, c=Color("#4f9a3a"), r=randf() * 6, w=5.0, k="chunk"})
+			parts.append({x=f.x + (randf() - .5) * 50, y=GY + f.y - randf() * 90, vx=(randf() - .5) * 220, vy=-100 - randf() * 140, l=.6, t=0.0, c=Color("#d8f4ff") if f.ice else Color("#4f9a3a"), r=randf() * 6, w=5.0, k="chunk"})
+		f.ice = false
 
 ## Whether fighter v is pinned against the wall (or the ship's rail) by fighter by.
 func _pinned(v, by) -> bool:

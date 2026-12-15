@@ -7,6 +7,7 @@ const Art := preload("res://scripts/draw.gd")
 const Landscapes := preload("res://scripts/landscapes.gd")
 const SeaDraw := preload("res://scripts/sea_draw.gd")
 const Maps := preload("res://scripts/maps.gd")
+const Specials := preload("res://scripts/specials.gd")
 const W := D.W
 const H := D.H
 const GY := D.GY
@@ -445,7 +446,11 @@ static func effects(g, pn: Pen) -> void:
 	for f in g.F:
 		Art.glow(pn, f)
 	for f in g.F:
-		Art.vines(pn, f, g.now)
+		if f.ice: Art.ice_block(pn, f, g.now)
+		else: Art.vines(pn, f, g.now)
+		Art.status(pn, f, g.now)
+	for q in g.spfx:
+		Art.spfx(pn, q, g.now)
 	for p in g.parts:
 		var a: float = max(0.0, 1 - p.t / p.l)
 		match p.k:
@@ -688,6 +693,8 @@ static func _hud(g, pn: Pen) -> void:
 		text(ci, Vector2(14, H - 16), Lang.t("bot_live", {w=int(bl.get("w", 0)), l=int(bl.get("l", 0))}), 12, Color(.7, 1, .7, pulse), -1, 4, Color(.05, .1, .05, .7))
 	if g.ph == "revive":
 		_revive_panel(g, pn)
+	if g.clash != null:
+		_clash_panel(g, pn)
 	if g.msg != "" and g.msg_t < 2.6:
 		var k := smoothstep(0.0, .18, g.msg_t)
 		var warn: bool = g.msg_kind == "warn"
@@ -710,6 +717,45 @@ static func _hud(g, pn: Pen) -> void:
 		ci.draw_set_transform(Vector2(W / 2, H * .52), 0, Vector2(s2, s2))
 		text(ci, Vector2.ZERO, g.rate[0], 44, Color(g.rate[1], k2), 0, 12, Color(.16, .07, .05, k2))
 		ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+## The clash: the screen splits into blue (player 1) and red (player 2 / the bot). Tap your own colour;
+## the line between them is pushed by whoever taps more, and the loser of the duel loses 15 HP.
+static func _clash_panel(g, pn: Pen) -> void:
+	var ci = pn.ci
+	var C: Dictionary = g.clash
+	var CL: Dictionary = Specials.CLASH
+	var blue: int = C.n[0] if C.ia == 0 else C.n[1]
+	var red: int = C.n[1] if C.ia == 0 else C.n[0]
+	var live: bool = C.t >= CL.intro and not C.done
+	var fade: float = 1.0
+	if C.done: fade = clampf(g.clash_end_t / CL.outro, 0, 1)
+	var a0: float = smoothstep(0.0, .3, C.t) * fade
+	var tug: float = clampf(float(blue - red) / float(blue + red + 6), -1, 1)
+	var mx: float = W / 2 + tug * W * .3
+	var pulse: float = .5 + .5 * sin(g.now * 14.0)
+	pn.rect(0, 0, mx, H, Color(.12, .45, 1, .2 * a0 + (.06 * pulse if live else 0.0)))
+	pn.rect(mx, 0, W - mx, H, Color(1, .18, .15, .2 * a0 + (.06 * pulse if live else 0.0)))
+	pn.line(Vector2(mx, 0), Vector2(mx, H), Color(1, 1, 1, .7 * a0), 4)
+	var mine_blue: bool = g.me() == 0
+	text(ci, Vector2(W * .25, 170), str(blue), 64, Color(.6, .85, 1, a0), 0, 10, Color(0, .05, .2, a0))
+	text(ci, Vector2(W * .75, 170), str(red), 64, Color(1, .7, .65, a0), 0, 10, Color(.2, 0, 0, a0))
+	if C.t < CL.intro:
+		var k: float = smoothstep(0.0, .25, C.t)
+		ci.draw_set_transform(Vector2(W / 2, H * .3), 0, Vector2.ONE * (1.6 - .6 * k))
+		text(ci, Vector2.ZERO, Lang.t("c_clash"), 56, Color(1, .95, .7, k), 0, 14, Color(.16, .07, .05, k))
+		ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		text(ci, Vector2(W / 2, H * .3 + 50), Lang.t("clash_hint_b" if mine_blue else "clash_hint_r"), 20, Color(1, 1, 1, k), 0, 6, Color(0, 0, 0, k))
+	elif live:
+		var left: float = clampf(1.0 - (C.t - CL.intro) / CL.dur, 0, 1)
+		pn.rect(W / 2 - 160, 96, 320, 10, Color(0, 0, 0, .4))
+		pn.rect(W / 2 - 160, 96, 320 * left, 10, Color(1, .9, .5))
+		var tx: float = W * .25 if mine_blue else W * .75
+		ci.draw_set_transform(Vector2(tx, H * .62), 0, Vector2.ONE * (1.0 + .12 * pulse))
+		text(ci, Vector2.ZERO, Lang.t("clash_tap"), 44, Color(1, 1, 1, .9), 0, 10, Color(0, 0, 0, .7))
+		ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+	else:
+		var wtxt: String = Lang.t("clash_tie") if C.win < 0 else Lang.t("clash_blue" if C.win == 0 else "clash_red")
+		text(ci, Vector2(W / 2, 248), wtxt, 40, Color(1, 1, 1, fade), 0, 12, Color(0, 0, 0, fade))
 
 static func _calls(g, pn: Pen) -> void:
 	var ci = pn.ci
@@ -858,6 +904,20 @@ static func _spar_atk(f, k: String, c: int) -> void:
 	f.st = "atk"
 	f.vx = f.face * (70.0 if k == "p" else 30.0)
 
+## Loading screen background: two families of slanted stripes (20 deg and 30 deg from the ground) that run
+## forward without end, the steeper ones faster, like speed lines behind the sparring card.
+static func _load_stripes(pn: Pen) -> void:
+	var now: float = Time.get_ticks_msec() / 1000.0
+	for fam in [[20.0, 64.0, 14.0, 70.0, Color("#e9e1cf")], [30.0, 46.0, 6.0, 130.0, Color("#ddd3bd")]]:
+		var run: float = H / tan(deg_to_rad(fam[0]))   # how far right a stripe leans over the screen height
+		var gap: float = fam[1]
+		var wd: float = fam[2]
+		var off: float = fmod(now * fam[3], gap)
+		var x: float = -run - gap + off
+		while x < W + gap:
+			pn.poly(PackedVector2Array([Vector2(x, H), Vector2(x + wd, H), Vector2(x + wd + run, 0), Vector2(x + run, 0)]), fam[4])
+			x += gap
+
 static func _loading(g, pn: Pen) -> void:
 	var Ld: Dictionary = g.loading
 	if Ld.get("boss", false):
@@ -880,9 +940,8 @@ static func _loading(g, pn: Pen) -> void:
 	pn.rect(cl, 0, cr - cl, H, PAPER)
 	var full = cl <= 0 and cr >= W
 	if full:
-		for i in range(int(-H), int(W), 26):
-			pn.line(Vector2(i, H), Vector2(i + H, 0), Color("#e4dccb"), 2, false)
-		pn.rect(40, 40, W - 80, H - 80, PAPER)
+		_load_stripes(pn)
+		pn.rect(40, 40, W - 80, H - 80, Color(PAPER, .9))
 		pn.outline(PackedVector2Array([Vector2(40, 40), Vector2(W - 40, 40), Vector2(W - 40, H - 40), Vector2(40, H - 40)]), INK, 3)
 	var a = 1.0
 	if Ld.ph == "in": a = clampf((Ld.t - .5) / .3, 0, 1)

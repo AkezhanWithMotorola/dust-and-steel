@@ -119,6 +119,12 @@ var slide_t := 0.0          # thrown by a boss: skidding along the ground
 var roots_t := 0.0          # held in Chrysanthemum's twigs: can't move or strike
 var golem_cd := 0.0         # Chrysanthemum: until the next pair of golems
 var brk_cd := 0.0           # Chrysanthemum: until the next thorn breaker
+var spk := ""               # the fighter's own Special in progress (scripts/specials.gd)
+var spx := {}               # its state
+var burn_t := 0.0           # set alight by Fox: loses a little HP every half second
+var burn_k := 0.0
+var dazed_t := 0.0          # stunned by Wolf's howl: stars over the head
+var ice := false            # the roots holding it are Aquarius's ice, not vines
 
 func _init(side: int, char_id: int) -> void:
 	i = side
@@ -226,6 +232,66 @@ static func _leg_angles(phase: float, hip: float) -> Vector2:
 	var bend := acos(clampf(Vector2(dx, dy).length() / 72.0, 0, 1))
 	return Vector2(angle + bend, angle - bend)
 
+## Poses of the fighters' own Specials (scripts/specials.gd).
+func _spec_pose() -> Dictionary:
+	var r = anim * 26.0
+	var run = {bTh=sin(r) * .6, bSh=sin(r) * .6 - .5, fTh=-sin(r) * .6 + .2, fSh=-sin(r) * .6 - .4}
+	var p: Dictionary
+	match spk:
+		"flame":
+			p = {lean=.7, fUa=1.5, fFa=1.4, bUa=-1.0, bFa=-.4}
+			p.merge(run)
+		"howl":
+			return {lean=-.6, fUa=-.6, fFa=-.3, bUa=-.9, bFa=-.5, bTh=-.3, bSh=-.6, fTh=.6, fSh=.1} if t > .2 else {lean=.45, fUa=.6, fFa=1.2, bUa=.4, bFa=1.0, bTh=-.1, bSh=-.6, fTh=.7, fSh=-.2}
+		"dive":
+			if spx.get("down", false):
+				return {lean=.9, fUa=-.9, fFa=-.6, bUa=-1.0, bFa=-.7, bTh=-.2, bSh=-.3, fTh=1.4, fSh=1.2}
+			return {lean=-.1, fUa=2.4, fFa=2.8, bUa=2.6, bFa=3.0, bTh=.8, bSh=-.9, fTh=1.1, fSh=-.8}
+		"quake":
+			if t < .32:
+				return {lean=-.2, fUa=2.6, fFa=3.0, bUa=2.5, bFa=2.9, bTh=-.1, bSh=-.3, fTh=1.4, fSh=-.2}
+			return {lean=.6, fUa=1.0, fFa=.6, bUa=.9, bFa=.5, bTh=-.5, bSh=-.9, fTh=.9, fSh=-.1}
+		"ball", "boomer", "flock":
+			if t < .2:
+				return {lean=-.25, fUa=-2.0, fFa=-1.4, bUa=1.0, bFa=1.8, bTh=-.3, bSh=-.5, fTh=.6, fSh=.15}
+			return {lean=.4, fUa=1.6, fFa=1.5, bUa=-.6, bFa=-.2, bTh=-.4, bSh=-.6, fTh=.8, fSh=.2}
+		"stance":
+			if spx.get("countered", false):
+				return {lean=.35, fUa=1.55, fFa=1.55, bUa=.2, bFa=2.2, bTh=-.4, bSh=-.6, fTh=.7, fSh=.1}
+			return {lean=-.05, fUa=1.1, fFa=2.9, bUa=.9, bFa=2.7, bTh=-.45, bSh=-.75, fTh=.7, fSh=.0}
+		"blink":
+			if t < .3:
+				return {lean=.4, fUa=1.9, fFa=-.6, bUa=1.8, bFa=-.4, bTh=.7, bSh=-.6, fTh=1.0, fSh=-.4}
+			return {lean=-.2, fUa=.4, fFa=1.8, bUa=1.0, bFa=1.9, fTh=1.5, fSh=1.5, bTh=-.4, bSh=-.6}
+		"steam":
+			var sj = sin(anim * 30.0) * .04
+			return {lean=-.2 + sj, fUa=2.2, fFa=2.6, bUa=2.0, bFa=2.4, bTh=-.4, bSh=-.6, fTh=.6, fSh=.1}
+		"iaido":
+			if t < .12:
+				return {lean=.5, fUa=-.4, fFa=.6, bUa=.6, bFa=1.6, bTh=-.6, bSh=-.9, fTh=1.0, fSh=-.2}
+			return {lean=.5, fUa=1.7, fFa=1.9, bUa=-.6, bFa=-.2, bTh=-.6, bSh=-.9, fTh=1.0, fSh=.1}
+		"claws":
+			var cl = sin(t * 31.0)
+			p = {lean=.5, fUa=1.4 + cl * .9, fFa=1.0 + cl * .6, bUa=1.4 - cl * .9, bFa=1.0 - cl * .6}
+			p.merge(run)
+		"sweep":
+			return {lean=.9, fUa=1.6, fFa=1.4, bUa=-.4, bFa=.2, bTh=-1.2, bSh=-1.4, fTh=1.3, fSh=-.5}
+		"bolt":
+			var c2 = sin(anim * 18.0) * .05
+			return {lean=-.15, fUa=3.0 + c2, fFa=3.1, bUa=.3, bFa=1.2, bTh=-.25, bSh=-.5, fTh=.45, fSh=.12}
+		"charge":
+			p = {lean=.6, fUa=1.3, fFa=2.6, bUa=.9, bFa=2.4}
+			p.merge(run)
+		"roll":
+			return {lean=1.2, fUa=1.9, fFa=-.6, bUa=1.8, bFa=-.4, bTh=1.6, bSh=-1.6, fTh=1.7, fSh=-1.5}
+		"water", "backstab":
+			if t > .62 and spk == "backstab":
+				return {lean=.35, fUa=1.55, fFa=1.55, bUa=.2, bFa=2.2, bTh=-.4, bSh=-.6, fTh=.7, fSh=.1}
+			return {lean=-.1, fUa=2.6, fFa=3.0, bUa=2.4, bFa=2.9, bTh=-.1, bSh=-.3, fTh=.3, fSh=.1}
+		_:
+			return {lean=.12, bUa=.55, bFa=2.45, fUa=.85, fFa=2.3, bTh=-.2, bSh=-.5, fTh=.45, fSh=.1}
+	return p
+
 func target(grab_crush: bool) -> Dictionary:
 	var s = sin(anim * 3.0) * .05
 	var bob = (1.0 + sin(anim * 3.0)) * .05
@@ -283,6 +349,11 @@ func target(grab_crush: bool) -> Dictionary:
 			return {lean=.3 + dj, fUa=.4, fFa=.6, bUa=.3, bFa=.5, bTh=.3, bSh=-.9, fTh=.7, fSh=-.6}
 		var fl = sin(anim * 30.0)
 		return {lean=-.5, fUa=2.5 + fl * .5, fFa=3.0, bUa=-1.0 - fl * .5, bFa=-.5, bTh=.6 + fl * .3, bSh=.2, fTh=-.2 - fl * .3, fSh=-.4}
+	if st == "spec":
+		return _spec_pose()
+	if st == "clash":    # locked fists against the other's, trembling
+		var cj = sin(anim * 40.0) * .05
+		return {lean=.35 + cj, fUa=1.6 + cj, fFa=1.55, bUa=1.25, bFa=1.95, bTh=-.55, bSh=-.85, fTh=.75, fSh=.1}
 	if st == "stun":     # dizzy wobble
 		var w = sin(anim * 7.0)
 		return {lean=-.2 + w * .15, fUa=.3 + w * .2, fFa=.6, bUa=.1 - w * .2, bFa=.5, bTh=-.1, bSh=-.3, fTh=.3, fSh=.05}

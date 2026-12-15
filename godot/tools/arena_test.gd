@@ -33,6 +33,7 @@ func check(ok: bool, what: String) -> void:
 	if not ok: fails += 1
 
 func _calm() -> void:
+	game.bot_grab_escape = false
 	# No defensive reflexes for a stationary collision target. Bosses still use their specials.
 	game.ai = {passive=not game.F[1].boss, cd=99.0, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 

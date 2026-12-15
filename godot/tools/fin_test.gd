@@ -23,6 +23,7 @@ func _shot(name: String) -> void:
 	DirAccess.make_dir_recursive_absolute("user://shots")
 	root.get_texture().get_image().save_png("user://shots/%s.png" % name)
 func _calm() -> void:
+	game.bot_grab_escape = false
 	game.ai = {cd=99.0, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 func _pair(pid: int, eid: int) -> void:
 	game.F = [Fighter.new(0, pid), Fighter.new(1, eid)]

@@ -20,7 +20,7 @@ const D := preload("res://scripts/data.gd")
 const Maps := preload("res://scripts/maps.gd")
 ## Sent in hello / welcome. A peer that sends no version is 1.12 or older: it has the 18 fighters and seven arenas
 ## of 1.12 and cannot take arena files.
-const GAME_VER := "1.14.0"
+const GAME_VER := "1.15.0"
 const LEGACY_CHARS := 18
 const LEGACY_MAPS := ["canyon", "snow", "bamboo", "port", "beach", "steppe", "grotto"]
 const CONNECT_WAIT := 3.0

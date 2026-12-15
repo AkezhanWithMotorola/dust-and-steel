@@ -36,6 +36,10 @@ static var CHARS: Array = [
 	# --- 1.13 (id 18): Chrysanthemum, a free plant fighter. Grab = vines root the enemy in place,
 	# Special = two strong plant golems, and a thorn breaker that pushes everyone away when she is pinned.
 	{key="chrys", g="f", side=0, org=true, head="chrys", tail="", main=Color("#4f9a3a"), mainD=Color("#2f6a24"), leg=Color("#3a6a2a"), legD=Color("#244a1a"), skin=Color("#8fd06a"), acc=Color("#ff6ab0"), bar=[Color("#ffd0e8"), Color("#ff6ab0")], hp=104.0, dm=0.95, spd=0.96, jmp=1.0, wp="", vine=true, golems=true, thorns=true},
+	# --- 1.15 (id 19): Aquarius, a free water fighter. Grab = water binds and freezes the enemy, then he flows
+	# round behind it and strikes. Special = he melts into a puddle that roams the arena and dodges on its own
+	# (a small trained network), then gathers back into a body.
+	{key="aqua", g="m", side=0, org=true, head="aqua", tail="", main=Color("#2f8fd0"), mainD=Color("#1d5f94"), leg=Color("#235a86"), legD=Color("#163c5c"), skin=Color("#9fe0ff"), acc=Color("#7ff3ff"), bar=[Color("#c8f6ff"), Color("#2f8fd0")], hp=98.0, dm=0.98, spd=1.05, jmp=1.0, wp="", aqua=true},
 ]
 
 const ATK := {
@@ -134,7 +138,7 @@ const MIMIC_ID := {"boss": 100, "frost": 101, "shade": 102, "thunder": 103}
 const FIN_HP := .25
 const FIN_ROUND := 2
 const FIN_T := 2.0
-const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven", "chrys"]
+const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven", "chrys", "aqua"]
 
 static func roster(side: int) -> Array:
 	var out = []
@@ -165,7 +169,27 @@ const THROW := {
 	"laser": {n=1, dm=6.0, v=1250.0, g=0.0, stun=.25},
 	"bullet": {n=1, dm=2.5, v=1250.0, g=0.0, stun=.12},
 	"anchor": {n=1, dm=14.0, v=900.0, g=0.0, stun=.5},
+	# fighters' Specials
+	"sparkball": {n=1, dm=11.0, v=720.0, g=0.0, stun=.5},
+	"boomer": {n=1, dm=9.0, v=820.0, g=0.0, stun=.35},
+	"crow": {n=1, dm=3.5, v=640.0, g=0.0, stun=.18},
+	"rocket": {n=1, dm=6.0, v=780.0, g=0.0, stun=.3},
 }
+## Each fighter's own Special (scripts/specials.gd) and the distance at which the bot uses it.
+const SPEC := {
+	"fox": {k="flame", rmin=0.0, rmax=200.0}, "wolf": {k="howl", rmin=0.0, rmax=240.0},
+	"crane": {k="dive", rmin=110.0, rmax=380.0}, "boulder": {k="quake", rmin=60.0, rmax=420.0},
+	"spark": {k="ball", rmin=140.0, rmax=600.0}, "guard": {k="stance", rmin=0.0, rmax=170.0},
+	"hammer": {k="boomer", rmin=120.0, rmax=420.0}, "phantom": {k="blink", rmin=120.0, rmax=520.0},
+	"boiler": {k="steam", rmin=0.0, rmax=140.0}, "blade": {k="iaido", rmin=60.0, rmax=300.0},
+	"tiger": {k="claws", rmin=0.0, rmax=170.0}, "mantis": {k="sweep", rmin=0.0, rmax=150.0},
+	"volt": {k="bolt", rmin=120.0, rmax=700.0}, "knight": {k="charge", rmin=80.0, rmax=360.0},
+	"gunner": {k="turret", rmin=110.0, rmax=900.0}, "sentry": {k="turret", rmin=110.0, rmax=900.0},
+	"panda": {k="roll", rmin=80.0, rmax=420.0}, "raven": {k="flock", rmin=150.0, rmax=650.0},
+	"chrys": {k="golems", rmin=0.0, rmax=900.0}, "aqua": {k="water", rmin=0.0, rmax=260.0},
+}
+## Aquarius's grab: water wraps the enemy and freezes it, Aquarius flows round behind it and strikes.
+const AQUA := {freeze=1.5, freeze_boss=.8, dm=14.0, cd=10.0}
 ## Confetti's wind-up teeth box: hops towards the target and bites; any strike smashes it.
 const TEETH := {v=150.0, dm=9.0, life=5.5, r=42.0}
 const THROW_A := {d=.38, a0=.17, a1=.2, r=0.0, dm=0.0, kb=0.0}
