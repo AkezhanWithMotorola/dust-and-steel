@@ -30,8 +30,9 @@ Or open `project.godot` in the editor → Project → Export.
 - **Night map:** new moonlit blue palette, highlighted mesa edges, a campfire with embers and fireflies.
 - **No heavy contour:** fighters are drawn without the ink outline. `shaders/fighter_light.gdshader` lights the whole fighter layer: rim light from the sun or moon (position follows the day cycle), a soft shaded edge on the far side, ambient tint per time of day and warm light from the campfire at night.
 - **Bot:** `scripts/ai.gd` — back-off n-gram model of the player's habits (by distance, decays between matches) + a Q-table of responses (block, step back, punch, kick, anti-air, special, grab, bait, rush), plus reflexes: whiff punish, anti-air, reactive block. It keeps learning online from your fights (`user://bot_memory.json`).
-- **Neural response scoring.** `ai/policy.json` adds a small 18 → 12 → 9 network trained on 1,000 consecutive Godot duels. It scores legal actions using the predicted move distribution, relative motion, available space, current actions and health. The adaptive Q-table contributes 25% of the score and takes over if the network is missing or incompatible. The earlier Python simulator (`tools/train_bot.py`) only rebuilds the base table in `ai/brain.json` and is independent of neural training.
-- Gamepad support, touch controls with multitouch (grab = hold Block + tap Punch).
+- **Neural response scoring.** `ai/policy.json` adds a 20 → 12 → 9 network trained over 3,000 Godot duels. It scores legal actions using the predicted move distribution, relative motion, available space, current actions, health, time without an attack and the pace of the exchange. The adaptive Q-table contributes 25% of the score and takes over if the network is missing or incompatible. The earlier Python simulator (`tools/train_bot.py`) only rebuilds the base table in `ai/brain.json` and is independent of neural training.
+- **Reading the player.** A regular bot spends up to 0.85 seconds watching and approaching. It can respond earlier to visible attacks. After 2.2 seconds without an attack while the player can act, the bot closes the gap and presses the attack. Time spent stunned or shielded does not count. Repeated attacks raise the sampling temperature from 0.035 toward 0.15, which gives other viable moves a chance. At peak intensity the bot reconsiders its plan 25% sooner. It checks its braking distance before stepping back toward a wall, rail or hazard.
+- **Controls.** Gamepad and multitouch are supported. Grab has a dedicated button. Punch + Block triggers a finisher when the prompt appears.
 
 ## Code map
 | File | |
@@ -265,10 +266,11 @@ From the Godot project folder, run the following checks with a fixed simulation 
 
 ~~~sh
 godot --headless --fixed-fps 60 --path . -s tools/flow_test.gd
+godot --headless --fixed-fps 60 --path . -s tools/duel_test.gd
 godot --headless --fixed-fps 60 --path . -s tools/arena_test.gd
 ~~~
 
-The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
+The duel test covers observation, pressure, retreat, landing on both sides of the arena and deck, quick revives, action prompts and input during pause. The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
 
 
 ## Reproducing the bot experiment
@@ -280,11 +282,22 @@ godot --headless tools/train_policy.tscn -- train
 godot --headless tools/train_policy.tscn -- evaluate
 ```
 
-Each duel runs the gameplay step at 60 Hz from fresh fighters to a round result. There are no pauses between duels. The bot keeps its weights and adaptive table across all 1,000 rounds, and updates the network after each scored response. The target is net damage over the response window divided by 10 and clipped to ±2. Each update also replays three previous samples. The training run starting at seed 73001 recorded 8,555 decisions over 593,297 steps.
+Training loads the original 1,000-duel checkpoint from `tools/policy_1000.json` and inserts two zero-weight inputs before each hidden bias. A fresh adaptive table and the network then learn through 2,000 consecutive rounds at 60 Hz, starting at seed 75001. The trainer updates the chosen response using net damage divided by 10 and clipped to ±2, then replays three samples. It recorded 17,740 new decisions over 1,170,830 gameplay steps, with 1,685 wins, 315 losses and 0 draws. The checkpoint hash and round counters are in `ai/policy.json`.
 
-The scripted opponent cycles through six styles. The simulation samples both rosters and all seven selectable arenas plus the ship, with a mix of normal and hard difficulty. The beach and ship run separately. Boss interruptions, revives, multi-round finishers and rendering are excluded.
+The trainer cycles through eight scripted styles, 250 rounds per style. One opponent alternates between waiting and guarding without attacking. Another waits four seconds before switching to offense. The simulation samples both rosters and all seven selectable arenas plus the ship, with a mix of normal and hard difficulty. The beach and ship run separately. Boss interruptions, revives, multi-round finishers and rendering are excluded.
 
-Evaluation starts each variant from the same base table and repeats 240 scenarios starting at seed 91001. The table adapts normally during each series. Network weights stay fixed. The table alone won 192/240 rounds and the combined bot won 197/240. This small difference against scripted opponents does not establish a win rate against people.
+Evaluation runs both sets of weights with the same new controller and fresh copies of the base table. The table adapts during each series while network weights stay fixed. Each variant plays the same 240 scenarios starting at seed 91001, 30 per style. The 1,000-round weights won 202/240 and the 3,000-round weights won 206/240. These scripted outcomes do not estimate a win rate against people.
+
+| Opponent | Wins after 1,000 rounds | Wins after 3,000 rounds |
+| --- | ---: | ---: |
+| `masher` | 20 | 19 |
+| `kicker` | 25 | 26 |
+| `turtle` | 27 | 28 |
+| `jumper` | 27 | 29 |
+| `rusher` | 17 | 20 |
+| `mixed` | 27 | 26 |
+| `patient` | 30 | 30 |
+| `switch` | 29 | 28 |
 
 ## Additional checks
 
