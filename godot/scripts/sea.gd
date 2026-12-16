@@ -222,7 +222,7 @@ func board() -> void:
 	g.map = "ship"
 	g.props = g._make_props("ship")
 	reset()
-	tilt = 0.0; heave = 0.0
+	tilt = 0.0; heave = 0.0; drift = 0.0; sway_side = 0
 	g.F[0].x = 330.0; g.F[1].x = 630.0
 	g.F[0].face = 1.0; g.F[1].face = -1.0
 	for f in g.F:
@@ -237,7 +237,7 @@ func board() -> void:
 
 # ------------------------------------------------------------------ ship: rocking deck, waves, fish
 func _rock(dt: float) -> void:
-	var t: float = g.now
+	var t: float = drift  # start level on boarding, independent of loading time
 	wave_k = max(0.0, wave_k - dt * .5)
 	tilt = sin(t * .62) * .045 + sin(t * 1.37 + 1.0) * .015 + sin(t * 3.1) * .02 * wave_k
 	heave = sin(t * .9) * 6.0 + sin(t * 2.2) * 2.0 + sin(t * 5.0) * 7.0 * wave_k

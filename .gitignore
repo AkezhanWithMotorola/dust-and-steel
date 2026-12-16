@@ -11,3 +11,4 @@ _godot_tmp/
 # macOS / exFAT junk
 .DS_Store
 ._*
+__pycache__/

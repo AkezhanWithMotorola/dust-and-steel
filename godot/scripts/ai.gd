@@ -31,7 +31,7 @@ const PRE_NET := "res://ai/net.json"
 const LEVELS := {
 	"easy": {net="res://ai/net_easy.json", mem="user://bot_memory_easy.json", fights=600, diff=0},
 	"medium": {net="res://ai/net_medium.json", mem="user://bot_memory_medium.json", fights=800, diff=1},
-	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=5000, diff=2},
+	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=11000, diff=2},
 }
 const NN := preload("res://scripts/nn.gd")
 const TACTICS := ["pressure", "counter", "zone", "bait", "grapple"]
@@ -71,6 +71,8 @@ var _obs = {}      # per watched side: {a, t, hp_self, hp_other, resp}
 # --- neural network and memory
 var net                    # NN: the bot's network (long-term memory: its weights)
 var use_net := true        # false: the classic hand-written decisions (training and comparisons)
+var ppo_controller := false
+var rollout := Callable()  # optional on-policy sampler for tools/ppo_worker.gd
 var frozen := false        # true: decides with its network but does not learn (a sparring copy, evaluation)
 var replay: Array = []     # long-term memory: [inputs (Array), output neuron, reward]
 var stm := {}              # short-term memory, this match only
@@ -98,6 +100,7 @@ func _init(load_mem := true, lvl := "ai") -> void:
 	var pn = Save.load_json(LEVELS[level].net)
 	if net.from_dict(pn.get("net", {})):
 		train_meta = pn.get("meta", {})
+		ppo_controller = train_meta.has("ppo")
 		nn_rounds = int(train_meta.get("rounds", 0))
 	stm_reset()
 	if not load_mem:
@@ -514,6 +517,9 @@ func _skey(x: PackedFloat32Array, a: int) -> String:
 func decide(x: PackedFloat32Array, allowed: Array, eps: float) -> int:
 	var y: PackedFloat32Array = net.forward(x)
 	var tb: Dictionary = TAC_BIAS[TACTICS[stm.k]]
+	if rollout.is_valid():
+		stm.last = rollout.call(net._acts[-2], y, tb, allowed)
+		return stm.last
 	var best := -1
 	var bv := -INF
 	var raw_best := -1

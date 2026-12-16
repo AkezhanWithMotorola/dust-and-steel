@@ -1,6 +1,7 @@
 extends Node2D
 ## Dust and Steel — main scene: game flow, combat, bot, camera and layers.
 
+const Deimas := preload("res://scripts/deimas.gd")
 const D := preload("res://scripts/data.gd")
 const Fighter := preload("res://scripts/fighter.gd")
 const Pen := preload("res://scripts/pen.gd")
@@ -35,7 +36,8 @@ var pworld: Node2D
 var psprite: Sprite2D
 var prop_mat: ShaderMaterial
 var under_n: Node2D        # fighters' ground shadows, above the objects layer
-var load_sea: ColorRect   # ship loading screen: shader sea and sky
+var load_paper: ColorRect
+var tip_offset := 0
 var fsprite: Sprite2D
 var fx: Node2D
 var blur_rect: ColorRect
@@ -137,6 +139,9 @@ var revives = 0            # revives used this match
 var warm_node: Node2D      # draws every sprite once on the loading screen (real warm-up)
 var warm_q: Array = []
 var warm_total = 0
+var stopper := -1
+var stop_left := 0.0
+var spell_pick := -1
 var held = {}
 var prev = {}
 var block_was = false
@@ -301,15 +306,16 @@ func _build_layers() -> void:
 	hud.show_behind_parent = true
 	overlay.add_child(hud)
 	hud.draw.connect(func(): Render.hud_bars(self, Pen.new(hud)))
-	# ship loading screen: the night sea and sky come from a shader, behind the ship and the text
-	load_sea = ColorRect.new()
-	load_sea.show_behind_parent = true
-	load_sea.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Paper sits directly under the monochrome loading illustration.
+	load_paper = ColorRect.new()
+	load_paper.size = Vector2(W, H)
+	load_paper.show_behind_parent = true
+	load_paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var lm := ShaderMaterial.new()
-	lm.shader = load("res://shaders/sea_load.gdshader")
-	load_sea.material = lm
-	load_sea.visible = false
-	overlay.add_child(load_sea)
+	lm.shader = load("res://shaders/ink_load.gdshader")
+	load_paper.material = lm
+	load_paper.visible = false
+	overlay.add_child(load_paper)
 
 # ======================= helpers =======================
 func sfx(k: String, src = null, db := 0.0) -> void:
@@ -632,10 +638,10 @@ func do_hit(f, o) -> void:
 	f.hit_done = true
 	if o.st == "ult" or o.shield_t > 0 or o.st == "rise" or o.hidden or o.st in DEATH_STATES or o.st == "fin" or o.st == "fin_d":
 		return
-	if _clash_ok(f, o):
+	if stopper < 0 and _clash_ok(f, o):
 		Specials.clash_start(self, f, o)
 		return
-	if Specials.guard_counter(self, o, f):
+	if stopper < 0 and Specials.guard_counter(self, o, f):
 		return
 	if o.st == "spec" and o.spk == "water":
 		Specials.water_hit(self, o)
@@ -654,14 +660,14 @@ func do_hit(f, o) -> void:
 		pop(o.x, GY + o.y - 200, Lang.t("block_broken"), Color("#ffcf6b"))
 		sparks(hx, hy, Color("#ffb25c"), 22, -f.face, 4)
 	# the player's timed bare-handed punch parries a bot strike
-	if not blocking and f.i != o.i and human(o) and o.wp == null and o.atk == "" and o.st != "hurt" and o.st != "ko" and clk - o.last_p < .15 and f.atk != "s":
+	if stopper < 0 and not blocking and f.i != o.i and human(o) and o.wp == null and o.atk == "" and o.st != "hurt" and o.st != "ko" and clk - o.last_p < .15 and f.atk != "s":
 		do_parry(o, f, hx, hy)
 		return
 	# bot's rage parry; the player cancels it by pressing Block just before the hit
 	var blocked_par: bool = human(f) and clk - f.last_b < .3
 	if not blocking and o.rage() and (o.i == 1 or mp_playing) and blocked_par:
 		callout(f, Lang.t("c_parry_blocked"), Color("#8ffff0"))
-	if not blocking and o.rage() and not blocked_par and o.atk == "" and o.st != "hurt" and f.atk != "s" and randf() < .35:
+	if stopper < 0 and not blocking and o.rage() and not blocked_par and o.atk == "" and o.st != "hurt" and f.atk != "s" and randf() < .35:
 		do_parry(o, f, hx, hy)
 		return
 	if blocking:
@@ -749,7 +755,7 @@ func do_hit(f, o) -> void:
 		elif mixed: callout(f, Lang.t("c_mixed"), Color("#ffd27a"))
 		elif kc: callout(f, Lang.t("c_kicks"), Color("#ff9b8f"))
 	_wall_push(f, o, A)
-	if not blocking and o.hp > 0:
+	if stopper < 0 and not blocking and o.hp > 0:
 		_corner_press(f, o)
 	if f.atk == "w":
 		break_check(f)
@@ -1691,6 +1697,10 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		return I
 	ai.cd -= dt
 	ai.counter -= dt
+	if brain.ppo_controller:
+		# Track observable actions only. Give a quiet opponent time to show a pattern.
+		var attacking: bool = o.atk != "" or o.st in ["spec", "grab", "ult"]
+		ai.quiet = 0.0 if attacking else ai.get("quiet", 0.0) + dt
 	ai.mode_t -= dt
 	_ai_pending(f, o, dt)
 	if ai.mode_t <= 0: ai.mode = ""
@@ -1804,6 +1814,13 @@ func ai_input(f, o, dt: float) -> Dictionary:
 	var guard: bool = o.st == "block" and o.t > .55
 	var can_grab: bool = grounded and f.grab_cd <= 0 and o.st != "hurt" and not o.hidden
 	var no_blk: bool = no_block or ai.counter > 0 or b_cont >= 1.25 or f.y < 0
+	# A confirmed block leaves a short window before the opponent recovers.
+	# Don't wait out the rest of the guard animation when a jab can connect.
+	if brain.ppo_controller and f.st == "block" and o.atk != "" and o.hit_done and jab and o.A.d - o.t > startup:
+		ai.blk = 0.0
+		ai.mode_t = 0.0
+		I.pp = true
+		return I
 	if not no_blk and ai.blk > 0:
 		ai.blk -= dt
 		I.b = true
@@ -1872,15 +1889,19 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		var x: PackedFloat32Array = brain.features(f, o, {d=d, room_me=room, room_opp=oroom, timer=timer, whiff=whiff, pred=pr2})
 		_ai_tactic(f, o, x)
 		var spec_ok: bool = f.en >= 100 and o.y > -55 and (Specials.range_ok(f, d) if Specials.kind(f) != "" else d < 215)
+		# PPO was trained at 30 Hz. At full speed, a long grab approach exposes
+		# the fighter to a jab. Commit from farther out only against a held guard.
+		var grab_range := 150 if guard or not brain.ppo_controller else 86
+		var pressure: bool = brain.ppo_controller and ai.quiet >= 2.2 and o.y >= 0
 		var allowed := [
-			not no_blk and d < 190,                                              # block
-			room > 60 and d < 300,                                               # back
+			not pressure and not no_blk and d < 190,                                              # block
+			not pressure and room > 60 and d < 300,                                               # back
 			jab,                                                                 # punch
 			kick,                                                                # kick
 			d < 200 and (o.y < -15 or (not pr2.is_empty() and pr2.best == "j")), # antiair
 			spec_ok,                                                             # special
-			can_grab and d < 150,                                                # grab
-			room > 82 and d < 260,                                               # bait
+			can_grab and d < grab_range and (not brain.ppo_controller or o.atk == "" or whiff), # grab
+			not pressure and room > 82 and d < 260,                                               # bait
 			true,                                                                # rush
 		]
 		var ai_a: int = brain.decide(x, allowed, Dd.eps)
@@ -2059,7 +2080,19 @@ func reset_fighters() -> void:
 		F[0].nick = Net.nicks[0]
 		F[F.size() - 1 if coop else 1].nick = Net.nicks[1]
 
+func cast_echo(f, o) -> void:
+	Deimas.cast(self, f, o)
+
 func _clear_attacks() -> void:
+	stopper = -1
+	stop_left = 0.0
+	spell_pick = -1
+	for f in F:
+		if f.id == Deimas.ID:
+			f.sigil.echo = {}
+			f.sigil.menu = 0.0
+			f.sigil.queue = 0.0
+			Deimas.restore(f)
 	for pr in proj: Sfx.stop(pr.snd)
 	proj = []
 	spikes = []; strikes = []; pilot = null; boxes = []; lizard = null; turrets = []; golems = []; waves = []; shells = []
@@ -2268,6 +2301,8 @@ func _read_input() -> Dictionary:
 	var I = {l=held.left, r=held.right, up=e.call("jump"), b=held.block, bs=e.call("block"), pp=e.call("punch"),
 		kp=e.call("kick"), sp=e.call("special"), ul=e.call("ultra"), q=e.call("swap"), gb=e.call("grab"),
 		fin=(held.block and e.call("punch")) or (held.punch and e.call("block")), mx=e.call("maximum")}
+	I.spell = spell_pick
+	spell_pick = -1
 	prev = held.duplicate()
 	return I
 
@@ -2275,11 +2310,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
 		toggle_pause()
 
-## How long the loading screen holds at least: Confetti's entrance plays out in full.
-func _hold_min(L: Dictionary) -> float:
-	if L.get("boss", false) and D.char_of(boss_id).key == "confetti":
-		return 4.7
-	return 1.2
+func _hold_min(_loading: Dictionary) -> float:
+	return 2.65
 
 func ready_time() -> float:
 	return .85 if round_n > 1 and not boss_fight else 1.2
@@ -2311,8 +2343,17 @@ func step(dt: float) -> void:
 		# running the clock or letting the AI attack. Start the intro only once.
 		if loading != null: return
 		_read_input() # discard presses made while the arena was covered
-	pT += dt; msg_t += dt
 	var fight = ph == "fight"
+	var none = _empty_input()
+	var raw = _read_input() if autopilot == null else autopilot.call(dt)
+	var raw2 = NetSync.host_input(Net.guest_in, net_cnt) if mp_playing else none
+	if fight and stopper < 0:
+		Deimas.controls(self, F[0], raw, dt)
+		if mp_playing: Deimas.controls(self, F[2 if coop else 1], raw2, dt)
+	if fight and stopper >= 0:
+		Deimas.frozen_step(self, raw, raw2, dt)
+		return
+	pT += dt; msg_t += dt
 	if tod_mode == "cycle" and ph != "menu" and ph != "over" and ph != "sel":
 		day_p += dt / 40.0
 	if coop and fight:
@@ -2325,9 +2366,6 @@ func step(dt: float) -> void:
 		if b_blk >= 15 and ai.counter <= 0:
 			ai.counter = 8.0; b_blk = 0.0; ai.blk = 0.0
 			pop(F[1].x, GY - 200, Lang.t("block_strike"), Color("#ff8f7a"))
-	var none = _empty_input()
-	var raw = _read_input() if autopilot == null else autopilot.call(dt)
-	var raw2 = NetSync.host_input(Net.guest_in, net_cnt) if mp_playing else none
 	if raw.get("mx", false) or raw2.get("mx", false):
 		use_maximum(F[0] if raw.get("mx", false) else F[2 if coop else 1])
 	var cut_combo: bool = cut != null and cut.stage == "combo"
@@ -2406,6 +2444,9 @@ func step(dt: float) -> void:
 		upd(c, b, i2, dt)
 		_separate(c, b)
 	_separate(a, b)
+	if fight:
+		for fighter in F:
+			if fighter.id == Deimas.ID: Deimas.echo_step(self, fighter, dt)
 	if fight and cut == null and grab == null and fin == null:
 		drop_t -= dt
 		if drop_t <= 0 and drops.filter(func(q): return q.type != "mag").size() < (3 if boss_fight else 2):
@@ -2612,8 +2653,8 @@ func _process(delta: float) -> void:
 	var dt: float = min(.033, delta)
 	var rdt = dt
 	if not paused:
-		now += delta
-		if slow > 0:
+		if stopper < 0: now += delta
+		if slow > 0 and stopper < 0:
 			slow -= dt; dt *= .3
 		if mp_playing and Net.is_client(): guest_step(rdt)
 		elif hitstop > 0: hitstop -= dt
@@ -2654,7 +2695,7 @@ func _process(delta: float) -> void:
 	under_n.queue_redraw()
 	fx.queue_redraw()
 	overlay.queue_redraw()
-	if loading == null or not loading.get("ship", false): load_sea.visible = false
+	Render.Ink.paper(self)
 	hud.modulate.a = (1.0 - cine) * (smoothstep(0, .2, pT) if ph == "intro" else 1.0)
 	hud.queue_redraw()
 	if ui: ui.tick()
@@ -2812,6 +2853,7 @@ func _draw_bg() -> void:
 
 func _draw_fighters() -> void:
 	var pn = Pen.new(fworld)
+	Deimas.echoes(self, pn)
 	var order = [F[0], F[1]] if (F[1].atk != "" or F[1].st == "ult") else [F[1], F[0]]
 	if F.size() > 2:
 		order.insert(1, F[2])
@@ -2848,6 +2890,7 @@ func _draw_fx() -> void:
 
 func _draw_overlay() -> void:
 	Render.overlay(self, Pen.new(overlay))
+	Deimas.hud(self, Pen.new(overlay), Render.text)
 
 
 # ======================= boss: Inferno =======================
@@ -4478,7 +4521,7 @@ func can_finish(f, o) -> bool:
 
 func start_finish(f, o) -> void:
 	Haptics.play("finisher")
-	var kind: String = f.ch.key
+	var kind: String = "deimas" if f.id == Deimas.ID else f.ch.key
 	if f.bkey == "chameleon":
 		kind = D.FIN_KEYS[randi() % D.FIN_KEYS.size()]
 		pop(f.x, GY + f.y - 280, Lang.t("mimic_fin", {f=Lang.t("fin_" + kind).trim_suffix("!")}), Color("#c6ff6a"))
@@ -4768,6 +4811,22 @@ func _fin_step(dt: float) -> void:
 				a.pose_ovr = FP.slam
 				shake = 20; puff(d.x, 14); sfx("thud", d)
 				d.pose_ovr = VP.kneel
+		"deimas":
+			if E.call("seal", .2):
+				a.pose_ovr = FP.cast
+				sfx("crank", a)
+			for i in 3:
+				if E.call("tick%d" % i, .42 + i * .28):
+					_fx("ring", Vector2(d.x, GY - 92), Vector2.ZERO, .48, Deimas.JADE, 7)
+					sfx("clang", d, -6.0)
+					d.pose_ovr = VP.limp
+					d.vy = -170.0
+			if E.call("release", 1.38):
+				a.pose_ovr = FP.punch
+				d.pose_ovr = VP.kneel
+				sparks(d.x, GY - 90, Deimas.GOLD, 42, fc, 6.3)
+				white = .35; shake = 15.0
+				sfx("boom", d)
 		"aqua":
 			# a column of water lifts the foe, freezes into a pillar of ice, and Aquarius shatters it
 			if E.call("wrap", .3):
@@ -5371,7 +5430,11 @@ func guest_step(_dt: float) -> void:
 			_cl_loaded = true
 			Net.send({t="loaded"})
 	var was = prev.duplicate()
+	var choice := spell_pick
 	_read_input()
+	if choice >= 0:
+		_cl_cnt["spell"] = int(_cl_cnt.get("spell", 0)) + 1
+		_cl_cnt["choice"] = choice
 	for a in NetSync.BUTTONS:
 		if held.get(a, false) and not was.get(a, false):
 			_cl_cnt[a] = int(_cl_cnt.get(a, 0)) + 1
@@ -5406,6 +5469,10 @@ func _send_snap() -> void:
 ## The buttons a fighter can use right now (the host tells player 2).
 func avail_of(f, o) -> Dictionary:
 	var free: bool = ph == "fight" and not (f.st in ["ko", "hurt", "ult", "flee"]) and grab == null and fin == null
+	if stopper >= 0:
+		var active: bool = free and stopper == f.i
+		return {left=active, right=active, jump=active and f.y >= 0, punch=active, kick=active,
+			block=active, push=false, special=false, ultra=false, grab=false, swap=false, finish=false, parry=false}
 	var ring: bool = cut != null and cut.stage == "combo" and cut.d == f
 	var push: bool = grab != null and grab.d == f and _grab_escapable(grab)
 	return {

@@ -138,13 +138,16 @@ func _evaluate(b, n: int) -> Dictionary:
 	b.frozen = keep_frozen
 	return out
 
+func _heroes() -> Array:
+	return D.roster(0)
+
 ## One round. Returns {w: winner index or -1, dealt, taken} from the bot's side.
 func _round(opp: String, bot) -> Dictionary:
 	style = opp
 	mix_style = STYLES[randi() % STYLES.size()]
 	ps = {t=0.0, plan="", react=0.0, mix_t=0.0}
 	held = {}; prev = {}
-	var p1_pool: Array = D.roster(0)
+	var p1_pool: Array = _heroes()
 	var p2_pool: Array = D.roster(1)
 	game.sel = [p1_pool[randi() % p1_pool.size()], p2_pool[randi() % p2_pool.size()]]
 	var maps := ["canyon", "snow", "bamboo", "port", "beach", "steppe", "grotto"]
@@ -169,7 +172,7 @@ func _round(opp: String, bot) -> Dictionary:
 	var hp_a: float = a.hpmax; var hp_b: float = b.hpmax
 	t_round = 0.0
 	var steps := 0
-	while game.ph == "fight" and t_round < ROUND_CAP:
+	while game.ph in ["fight", "clash"] and t_round < ROUND_CAP:
 		_tick()
 		steps += 1
 		if steps % 400 == 0:

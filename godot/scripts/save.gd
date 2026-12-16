@@ -10,7 +10,7 @@ func _ready() -> void:
 	_cfg.load(CFG_PATH)
 
 func get_value(key: String, def = null):
-	return _cfg.get_value("game", key, def)
+	return _cfg.get_value("game", key, def) if _cfg.has_section_key("game", key) else def
 
 func set_value(key: String, v) -> void:
 	_cfg.set_value("game", key, v)

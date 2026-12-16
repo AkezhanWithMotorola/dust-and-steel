@@ -126,10 +126,23 @@ var burn_k := 0.0
 var dazed_t := 0.0          # stunned by Wolf's howl: stars over the head
 var ice := false            # the roots holding it are Aquarius's ice, not vines
 
+var sigil := {}  # Deimas only. Network snapshots send ids, never a second fighter instance.
+
+func refresh_form() -> void:
+	if sigil.is_empty(): return
+	var source: int = sigil.form if sigil.form >= 0 else id
+	var alternate: bool = alt
+	ch = D.char_of(source)
+	if alternate:
+		alt = false
+		make_alt()
+
 func _init(side: int, char_id: int) -> void:
 	i = side
 	id = char_id
 	ch = D.char_of(char_id)
+	if ch.key == "deimas":
+		sigil = {form=-1, life=0.0, choice=0, menu=0.0, used=false, echo={}, queue=0.0}
 	boss = ch.has("arena")
 	bkey = ch.key if boss else ""
 	if bkey == "chameleon":
@@ -238,6 +251,8 @@ func _spec_pose() -> Dictionary:
 	var run = {bTh=sin(r) * .6, bSh=sin(r) * .6 - .5, fTh=-sin(r) * .6 + .2, fSh=-sin(r) * .6 - .4}
 	var p: Dictionary
 	match spk:
+		"echo":
+			return {lean=-.17, fUa=1.25, fFa=1.88, bUa=-.8, bFa=1.6, bTh=-.25, bSh=-.42, fTh=.42, fSh=.05}
 		"flame":
 			p = {lean=.7, fUa=1.5, fFa=1.4, bUa=-1.0, bFa=-.4}
 			p.merge(run)

@@ -39,7 +39,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/game.gd` | main scene: game flow, combat, grab, ultra, bot driver, camera, layers |
 | `scripts/fighter.gd` | fighter state + target pose |
 | `scripts/draw.gd` | procedural fighters, weapons, items |
-| `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
+| `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, overlay and loading illustration in `scripts/ink_load.gd` |
 | `scripts/landscapes.gd` | parallax, windmills, waterfalls and props for Steppe and Grotto |
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
@@ -95,9 +95,9 @@ Revive = pillar of light, the fighter stands up with half HP and a short shield.
 A surprise boss leaves the round score unchanged. The original fighters return at neutral spacing with their previous health, energy, ultra meters, inventory and remaining time. A timeout compares the fraction of health remaining. A draw gives neither side a point.
 
 ## Real loading
-The loading screen synthesises every sound and draws every sprite once; the bar shows real progress.
+The game synthesises sounds and draws sprites once behind a paper wipe. A moving ink illustration shows the chosen fighter, boss or ship. Press Space, Right, Enter, Punch or tap the next-tip label to change the hint.
 It closes only when all assets are ready, and plays a chime at that moment.
-While it loads, the two picked fighters spar on the paper stage under a small AI (`Render._spar_step`): they close in, punch, kick, chain short combos, block, jump and step back, with hit sparks and sounds. The tip text stays underneath.
+The spinner animates during warm-up. Changing tips leaves progress and the multiplayer handshake untouched.
 
 ## Signed Android APK
 `./build.sh android` builds a release APK signed with the "Dust-GD" key from `../signing/`.
@@ -127,7 +127,7 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 | Thunder | Storm Port | Charges across the arena; hitting a wall stuns it. Calls lightning on marked spots. | Pilot ejects with a parachute |
 | Confetti | Big top (circus) | Winds up a chattering-teeth box and lobs it: it lands, hops after the player and bites once (any strike smashes it, +8 special). Shoots a toy blaster: three laser bolts (block or jump). | Goes off like a balloon, zips around the tent and pops into confetti |
 
-**Confetti's entrance.** Its loading screen is a short cutscene (`Render._confetti_intro`, about 4.7 s): a gift box shakes, the lid blows off in a burst of confetti, the clown springs out on a spring, hops down, winds up a teeth box that runs off chattering, then fires the blaster and its name slams in. Confetti can also burst into a regular match (Hamilion stays in the Bosses menu only).
+**Confetti** can also burst into a regular match. Hamilion stays in the Bosses menu only.
 
 - Test: `godot --fixed-fps 60 --path . -s tools/arena_test.gd`
 
@@ -257,7 +257,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Grab**: the grabber steps in to the victim instead of jumping into place, winds up the free fist and punches; the victim's head snaps back on the hit. A held rock, snowball or other throwable is put away during the grab (no more snowball in the mouth) and pops back into the hand when it ends.
 - **Coconuts** no longer grow out of the sand: at the start of a round and after each respawn they shake in the palm crown, drop with a whoosh, bounce once and roll to their spot. A falling coconut can't be picked up.
 - **Coconut hit**: the coconut cracks into two shell halves, white milk covers the head and runs down, then fades over a few seconds; the victim recoils with a whiplash (hips forward, head back).
-- **Ship loading screen**: the sea is a shader (`shaders/sea_load.gdshader`) that moves with the curtain, with a night sky, stars, moon, moon path and foam, so no strip of sea stays over the beach or the deck. The ship sways, leaves a wake, sprays at the bow and has a stern lantern.
+- **Ship loading screen** now uses the paper transition and an animated sailing ship.
 - **Arena objects and dropped items** are drawn in their own layer through the fighters' light shader: they get the map's ambient, shade, rim light and fire glow, plus a slow sheen. The fighters' ground shadows are drawn above that layer.
 
 ## Turrets, fighters for Bunty, sea bosses, entrances, co-op vs a boss, nicknames (1.12.0)
@@ -289,7 +289,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Tactics** for 4–6.5 s at a time: *pressure* (walk in, attack more, block less), *counter* (wait, block more, punish hard), *zone* (keep distance), *bait* (fake and punish), *grapple* (go for grabs). A tactic that is losing badly is dropped early. Each tactic is judged by the health swing while it was on, plus a bonus or penalty when the round ends.
 - **Memory.** *Short-term* (this match): the enemy's recent moves and how each answer just went. An answer that cost health is held back in that situation for a while, so the bot does not repeat the same mistake. *Long-term* (saved in `user://bot_memory.json`): the network's weights, a replay memory of past situations (up to 3000 while playing, the last 500 saved) that is relearned a little at every decision (old lessons are not forgotten), and the player model.
 - **Mistakes and learning:** the bot does not always play its best answer (more often on Easy, rarely on Hard). Each answer is judged by damage dealt minus taken in the next 0.9 s and the network is corrected at once; an answer that went badly is learned twice as hard. The menu shows the network, the rounds it was trained on, and in your fights the mistakes it made and how many it then did not repeat.
-- **Trained by playing itself** (`tools/train_nn.gd`): the game runs headless at about 100× speed and the bot fights 5000 rounds from random weights on random arenas and fighters: against the hand-written bot, against an older copy of itself (self-play), and against seven scripted player styles (masher, kicker, turtle, jumper, rusher, grabber, mixed). Three seeds were trained, the best one ships as `ai/net.json` with its learning curve and the evaluation below (80 rounds per rival, learning off):
+- **Trained by playing itself** (`tools/train_nn.gd`): the game runs headless at about 100× speed and the bot fights 5000 rounds from random weights on random arenas and fighters: against the hand-written bot, against an older copy of itself (self-play), and against seven scripted player styles (masher, kicker, turtle, jumper, rusher, grabber, mixed). Three seeds were trained, the best one shipped in that version as `ai/net.json` with its learning curve and the evaluation below (80 rounds per rival, learning off):
 
   | Rival | Untrained network | Trained network | Hand-written bot (1.13) |
   |---|---|---|---|
@@ -359,13 +359,13 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   |---|---|---|---|---|
   | Bot Easy | `ai/net_easy.json` | **600 fights** | slow, blocks rarely, 30 % random answers | `user://bot_memory_easy.json` |
   | Bot Medium | `ai/net_medium.json` | **800 fights** | medium, 12 % random answers | `user://bot_memory_medium.json` |
-  | AI | `ai/net.json` | **5000 fights** | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
+  | AI | `ai/net.json` | **11,000 fights** | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
 
 - **Training.** All three were trained from random weights by `tools/train_nn.gd` in the 1.15 game (own Specials, clash, grab escape, Aquarius). Opponents: the hand-written bot, an older copy of itself, and seven scripted player styles.
   - Easy and Medium learned with their own reflexes.
   - The AI learned with Medium's 12 % exploration and plays with its own fast reflexes. Learning with its own 4 % exploration gave a weaker network: 60 % vs the hand-written bot instead of 69 %.
-  - Three AI runs with different seeds ended close together: 82–83 % on average against the styles. The best one against the hand-written bot is shipped.
-- **Results** (rounds won, evaluated with learning off, 60–80 rounds per rival, each opponent with its own reflexes):
+  - Three AI runs with different seeds ended close together: 82–83 % on average against the styles. The best one against the hand-written bot became the 1.16 checkpoint.
+- **Original 1.16 results** (rounds won, evaluated with learning off, 60–80 rounds per rival, each opponent with its own reflexes):
 
   | Opponent | vs the hand-written bot (same reflexes) | vs the 7 player styles, average | untrained, same test |
   |---|---|---|---|
@@ -376,14 +376,45 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   Retrain:
   - Easy: `godot --headless --path . -s tools/train_nn.gd -- rounds=600 fresh eval=60 diff=0 level=easy out=res://ai/net_easy.json`
   - Medium: the same with `rounds=800 diff=1 level=medium out=res://ai/net_medium.json`
-  - AI: `rounds=5000 eval=80 diff=2 train_diff=1 level=ai out=res://ai/net.json seed=5`
+  - AI: `rounds=5000 eval=80 diff=2 train_diff=1 level=ai out=user://base_candidate.json seed=5`
 - **Updates:** when the game ships a newly trained network, the weights a player's opponent learned from an older one are replaced; the player model (habits) is kept.
 - **Multiplayer:** bot sharing carries the level. Networks of different levels are not averaged together.
 - Test: `tools/foe_test.gd`. It checks:
-  - three networks with 600 / 800 / 5000 fights;
+  - three networks with 600 / 800 / 11,000 fights;
   - the switch, levels and memory files;
   - the menu row fading for the AI;
   - no mixing of levels over LAN.
+
+## Deimas
+
+The new free fighter wears a green cloak with a clock clasp. Punch (J) opens a strip of six cards while throwing the usual strike. Select a card with 1–6, D-pad up/down, a click or a tap. Cast with Special (I) on the ground at full energy. The last selection stays active after the strip closes.
+
+| Card | Effect |
+|---|---|
+| 1 Shaman | An ally makes up to three attempts to root the target. |
+| 2 Zeus | An ally calls down up to three telegraphed bolts. |
+| 3 Soul theft | Copy the opponent for 15 seconds of combat. Keep HP, inventory and player slot. Regular forms grant their own Special. Boss scripts stay with the boss. |
+| 4 Stop time | Up to five seconds to move and strike while the arena and opponent freeze. Once per round. A knockout ends the effect. |
+| 5 Fox / 6 Raven | Borrow that fighter's form and moves for 15 seconds. |
+
+Block + Punch starts Last Second under the normal finisher rules. Run `godot --headless --fixed-fps 60 -s tools/deimas_test.gd` to check casting, timing, network state and loading tips.
+
+## PPO fine-tuning
+
+The AI starts with the 5,000-round 1.16 network archived as `tools/base_5000.json`. The training script runs 6,000 additional rounds using the Godot combat code at 30 Hz. It freezes both hidden layers and the five tactic outputs. A clipped PPO update adjusts the nine response outputs using the change in relative HP and a round outcome bonus. A training-only critic estimates advantages with GAE. The shipped game still learns locally from play. Easy and Medium keep their own weights.
+
+Run from this directory with Godot 4.3, Python 3 and NumPy. The default training command writes `ai/net.json` atomically. Use `--out` to save a separate candidate.
+
+```sh
+python3 tools/train_ppo.py --rounds 6000 --workers 2
+python3 tools/train_ppo.py --evaluate
+```
+
+Training used seeds 240001–246000, seven arenas and the pre-Deimas roster. Opponents included the classic bot, a copy updated each batch and seven scripted styles. All 6,000 rounds completed, with 4,702 wins, 1,298 losses and 84,744 sampled actions. Training outcomes include exploration.
+
+The shipped controller closes distance after 2.2 seconds without an attack, avoids chasing grabs from too far away and checks whether a jab will fit after a successful block. Training uses the original action mask. Evaluation enables the controller for the PPO model, keeps the sparring opponent fixed to 1.16, disables learning and uses 60 Hz.
+
+The raw PPO update won 98 of 120 development rounds, compared with 110 for the baseline. On a separate check with seeds 600001–600240 the final controller and PPO weights won 204 of 240 against 203 for the baseline. This small difference does not establish a reliable win-rate gain. The final version went 20/40 against the fixed network and 46/60 against the classic bot, compared with 17/40 and 48/60 for the baseline.
 
 ## Checking duel flow
 

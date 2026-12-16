@@ -12,7 +12,7 @@ const GAME_VARS := ["ph", "pT", "round_n", "wins", "timer", "msg", "msg_t", "msg
 	"drops", "ult_ko", "ult_used", "day_p", "puddles", "clk", "loading", "sel", "rate", "first_hit", "parts", "pops",
 	"calls", "shake", "hitstop", "slow", "white", "blur", "map", "match_map", "props", "spikes", "strikes", "flash_t",
 	"boss_fight", "proj", "quake", "shock", "tod_mode", "waves", "shells", "coop", "boss_tgt", "coop_down", "bot_live",
-	"spfx", "clash", "clash_end_t"]
+	"spfx", "clash", "clash_end_t", "stopper", "stop_left"]
 ## Bots: everything that moves on its own besides the two players.
 const SEA_BOTS := ["gulls", "eggs", "chicks", "fish"]
 const GAME_BOTS := ["lizard", "pilot", "boxes", "turrets", "golems"]
@@ -152,6 +152,7 @@ static func apply(g, s: Dictionary) -> void:
 		var fs: Dictionary = s.F[i]
 		for k in fs:
 			g.F[i].set(k, dec(fs[k], g.F))
+		if not g.F[i].sigil.is_empty(): g.F[i].refresh_form()
 	for k in GAME_VARS:
 		if s.has(k):
 			g.set(k, dec(s[k], g.F))
@@ -182,5 +183,6 @@ static func host_input(m, last_cnt: Dictionary) -> Dictionary:
 		sp=e.call("special"), ul=e.call("ultra"), q=e.call("swap"), gb=e.call("grab"),
 		fin=(h.block and e.call("punch")) or (h.punch and e.call("block")), mx=e.call("maximum"),
 		tap=clampi(int(c.get("tap", 0)) - int(last_cnt.get("tap", 0)), 0, 6)}
+	I.spell = int(c.get("choice", -1)) if e.call("spell") else -1
 	last_cnt.merge(c, true)
 	return I

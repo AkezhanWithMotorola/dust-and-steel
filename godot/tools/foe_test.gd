@@ -1,6 +1,6 @@
 extends SceneTree
 ## 1.16 test: the opponent switch in the menu. The Bot has two levels (Easy, Medium), the AI has none.
-## Each one plays with its own network (trained on 600, 800 and 5000 fights) and keeps its own memory file.
+## Each one plays with its own network (trained on 600, 800 and 11000 fights) and keeps its own memory file.
 ## Run: godot --headless --fixed-fps 60 --path . -s tools/foe_test.gd
 
 var game
@@ -30,6 +30,10 @@ func _run() -> void:
 		check(FileAccess.file_exists(path) and int(m.get("rounds", 0)) == Brain.LEVELS[lv].fights,
 			lv + ": " + path + " trained on " + str(m.get("rounds", 0)) + " fights (want " + str(Brain.LEVELS[lv].fights) + ")")
 		check(int(m.get("diff", -1)) == Brain.LEVELS[lv].diff, lv + ": trained with its own reflexes (diff " + str(m.get("diff", -1)) + ")")
+		if lv == "ai":
+			var ppo = m.get("ppo", {})
+			check(m.get("base_sha256", "") == FileAccess.get_sha256("res://tools/base_5000.json"), "PPO starts from the archived 1.16 model")
+			check(ppo.get("rounds", 0) == 6000 and ppo.wins + ppo.losses + ppo.draws == 6000 and ppo.decisions > 0, "6000 complete PPO duels")
 	# the switch
 	game.set_opponent("bot", 0)
 	check(game.foe_mode == "bot" and game.diff == 0 and game.brain.level == "easy" and game.brain.nn_rounds >= 600, "Bot Easy: diff 0, easy network")
@@ -38,14 +42,14 @@ func _run() -> void:
 	check(game.diff == 1 and game.brain.level == "medium" and game.brain.mem_path.ends_with("_medium.json"), "Bot Medium: diff 1, medium network and its own memory")
 	check(game.brain.net.W[0][0] != w_easy, "Easy and Medium play with different networks")
 	game.set_opponent("ai")
-	check(game.foe_mode == "ai" and game.diff == 2 and game.brain.level == "ai" and int(game.brain.train_meta.get("rounds", 0)) == 5000, "AI: no level, full reflexes, the 5000-fight network")
+	check(game.foe_mode == "ai" and game.diff == 2 and game.brain.level == "ai" and int(game.brain.train_meta.get("rounds", 0)) == 11000, "AI: no level, full reflexes, the 11000-fight network")
 	check(int(save.get_value("diff", 1)) == 1, "the Bot's level is remembered while the AI is on")
 	game.set_opponent("bot")
 	check(game.diff == 1 and game.brain.level == "medium", "back to the Bot: Medium again")
 	# the menu: the level row only for the Bot
 	var ui = game.ui
 	game.set_opponent("ai"); ui._refresh_foe()
-	check(ui.foe_lv.modulate.a == 0.0 and ui.foe_lv.get_child(0).disabled and "5000" in ui.foe_ai_l.text, "menu: AI hides the levels (" + ui.foe_ai_l.text + ")")
+	check(ui.foe_lv.modulate.a == 0.0 and ui.foe_lv.get_child(0).disabled and "11000" in ui.foe_ai_l.text, "menu: AI hides the levels (" + ui.foe_ai_l.text + ")")
 	game.set_opponent("bot", 0); ui._refresh_foe()
 	check(ui.foe_lv.modulate.a == 1.0 and not ui.foe_lv.get_child(0).disabled and "600" in ui.foe_ai_l.text, "menu: Bot shows Easy / Medium (" + ui.foe_ai_l.text + ")")
 	# multiplayer sharing: networks of different levels are not mixed
