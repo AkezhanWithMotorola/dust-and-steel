@@ -33,6 +33,7 @@ func check(ok: bool, what: String) -> void:
 	if not ok: fails += 1
 
 func _calm() -> void:
+	game.bot_grab_escape = false
 	# No defensive reflexes for a stationary collision target. Bosses still use their specials.
 	game.ai = {passive=not game.F[1].boss, cd=99.0, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 
@@ -179,13 +180,14 @@ func _run() -> void:
 					await process_frame
 				check(a.hp == hp0, "frost spikes dodged by jumping")
 				# armour
-				_fresh(a, b); _calm()
+				_fresh(a, b); _calm(); b.grab_cd = 99.0   # no grab: the boss is only a target here
 				b.armor_t = 3.0; b.face = -1.0; a.x = b.x - 80; a.face = 1.0
 				hp0 = b.hp
 				game.start_atk(a, "p", 0)
 				await until(func(): return a.atk == "", 60)
 				_shot("q_frost_armor")
 				check(b.hp == hp0, "ice armour blocks a front hit")
+				_calm()   # a reactive block above set the bot's cooldown short again
 				a.x = b.x + 80; a.face = -1.0
 				game.start_atk(a, "p", 0)
 				await until(func(): return a.atk == "", 60)

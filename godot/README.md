@@ -30,7 +30,7 @@ Or open `project.godot` in the editor → Project → Export.
 - **Night map:** new moonlit blue palette, highlighted mesa edges, a campfire with embers and fireflies.
 - **No heavy contour:** fighters are drawn without the ink outline. `shaders/fighter_light.gdshader` lights the whole fighter layer: rim light from the sun or moon (position follows the day cycle), a soft shaded edge on the far side, ambient tint per time of day and warm light from the campfire at night.
 - **Bot:** `scripts/ai.gd` — back-off n-gram model of the player's habits (by distance, decays between matches) + a Q-table of responses (block, step back, punch, kick, anti-air, special, grab, bait, rush), plus reflexes: whiff punish, anti-air, reactive block. It keeps learning online from your fights (`user://bot_memory.json`).
-- **Pre-trained bot:** `tools/train_bot.py` fights 6 player styles (masher, kicker, turtle, jumper, rusher, mixed) in a headless simulator that uses the game's real numbers, and writes `ai/brain.json`. Retrain: `python3 tools/train_bot.py 300`.
+- **Pre-trained bot:** the neural network is trained in the engine by `tools/train_nn.gd` (see 1.14.0); the older Q-table is still pre-trained by `tools/train_bot.py`, which fights 6 player styles in a headless simulator with the game's real numbers and writes `ai/brain.json` (`python3 tools/train_bot.py 300`).
 - Gamepad support, touch controls with multitouch (grab = hold Block + tap Punch).
 
 ## Code map
@@ -42,7 +42,9 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
 | `scripts/landscapes.gd` | parallax, windmills, waterfalls and props for Steppe and Grotto |
 | `scripts/ui.gd` | menus, language switch, touch pad |
-| `scripts/ai.gd` | learning bot |
+| `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
+| `scripts/nn.gd` | small neural network (multilayer perceptron, backpropagation, Adam) |
+| `scripts/specials.gd` | every fighter's own Special, Aquarius's water form and its dodge network, the clash tap duel |
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
@@ -257,6 +259,131 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Coconut hit**: the coconut cracks into two shell halves, white milk covers the head and runs down, then fades over a few seconds; the victim recoils with a whiplash (hips forward, head back).
 - **Ship loading screen**: the sea is a shader (`shaders/sea_load.gdshader`) that moves with the curtain, with a night sky, stars, moon, moon path and foam, so no strip of sea stays over the beach or the deck. The ship sways, leaves a wake, sprays at the bow and has a stern lantern.
 - **Arena objects and dropped items** are drawn in their own layer through the fighters' light shader: they get the map's ambient, shade, rim light and fire glow, plus a slow sheen. The fighters' ground shadows are drawn above that layer.
+
+## Turrets, fighters for Bunty, sea bosses, entrances, co-op vs a boss, nicknames (1.12.0)
+- **Gunner** (player side) and **Sentry** (enemy side) set up a **turret** with Special: it unfolds an arm's length ahead and fires bursts of tracers at the enemy. Ammo is shared (24, shown on the HUD bar); when it runs out the turret blinks "out of ammo" and a **magazine floats down from the sky** on an orange parachute. Only its owner can pick it up (+12). Three hits smash the turret; after that the next one is ready 5 s later. The bot sets up its turret from range, walks to its magazines and backs off when hurt. Finishers: two turrets and a hail of tracers.
+- **Fighters for Bunty**: **Panda** (250, slowly heals itself after 3 s out of trouble, up to 75 % HP) and **Raven** (350, a second jump in the air with a flap of feathers). On the select screen a locked fighter shows a padlock and its price; a tap buys it when there is enough Bunty. Both have their own finishers.
+- **Sea bosses**: **Riptide** (Отлив, beach): dives into the sand, chases you as a fin and bursts up; calls a wave that rolls across the beach. Dies by sinking into the sea. **Captain Squall** (Капитан Шквал, ship deck): calls cannon fire on marked spots and throws an anchor on a chain that pulls you to him. Dies by running to the rail and going overboard.
+- **Boss entrances**: no boss climbs out of the ground any more. Inferno comes down as a meteor, Frost freezes out of a blizzard, Shade gathers from crows, Thunder lands on rocket jets, Hamilion uncloaks, Confetti is fired from a circus cannon, Riptide leaps out of the sea, the Captain swings in on a rope. A boss that interrupts a match tears the sky open (a portal) or rises from the sea; only Inferno still cracks the ground.
+- **Co-op in multiplayer**: in the lobby pick **"Together vs a boss"**, choose fighters, then vote for the boss. Both players fight one boss with **twice its HP**; the boss goes after the nearest player still standing. A fallen player gets up after 9 s with 35 % HP while the partner fights on; both down, or time up, and the boss wins. On the ship a player who falls overboard climbs back aboard. Fighters are `[player 1, boss, player 2]`; the guest steers fighter 2 (`game.coop`, `game.foe()`, `game.foes_of()`).
+- **Profile**: the multiplayer menu has a nickname field (saved, up to 16 letters). Nicknames are exchanged when the players connect and shown in the lobby and over the HUD bars.
+- Tests: `tools/extra_test.gd` (shop, turret, magazines, Panda, Raven, sea bosses, co-op played locally); `tools/net_test.gd -- host coop` / `-- guest coop` plays co-op over the network.
+
+## Chrysanthemum, MAXIMUM, medicine, bull charge, sinking, XML arenas, bot sharing (1.13.0)
+- **Chrysanthemum** (Хризантема, free, player side): a plant fighter. Her **grab** roots the enemy: vines grow up around it and hold it in place for 2.6 s (bosses 1.3 s), mashing buttons tears them sooner, and each rooting gives her +25 energy. **Special** grows **two plant golems** of bark and moss: they walk to the nearest enemy and hit hard (12 damage, big knockback), three hits smash one, they crumble after 12 s. Pinned against a wall or the rail she does a **thorn breaker** that throws everyone near her away (both players in co-op), every 8 s. Finisher: Deadly Bloom.
+- **Captain in a corner**: instead of twitching against the rail he paws the deck, snorts and **charges like a bull** across the deck, hitting each player once and sending them sliding.
+- **Sliding**: a boss's throw, knockout or bull charge sends the body **skidding** along the ground with a dust trail instead of stopping dead.
+- **MAXIMUM** button (key M): once per boss fight, the boss loses half of the HP it has left. Works for the guest in co-op too.
+- **Medicine**: a green flask that drops like other items; drinking it restores 32 HP smoothly over 4 s (green crosses rise from the fighter).
+- **Sinking**: a body that goes over the ship's side, alive or knocked out (also after the round is decided), sinks in one of **five** ways: like a stone, floating then going under, corkscrewing, feet first, or drifting away; seen through the water, fading, with bubbles. With a revive, the player is pulled back aboard.
+- **Parachutes** (magazines, the leaving winner): five canopy styles in the fighter's accent colour (stripes, star, checker, polka dots, square wing).
+- **Arenas as XML** (`scripts/maps.gd`, `maps/*.xml`): an arena can be described by data only (palette, sun, clouds, parallax hills, ground, light, up to 6 arena objects) and is drawn by `Landscapes.generic`. **Oasis** ships as the first one. The files are checked strictly (size, id, colours, numbers clamped, known objects only).
+- **Version handshake** (`net.gd`): hello/welcome carry the game version, the arenas and the number of fighters each device has. The host sends every XML arena the guest lacks (saved under `user://maps`, playable at once). Fighters and built-in arenas are program code, so those cannot be sent: what the other device lacks is greyed out in the lobby with a note to update it. A peer without the handshake (1.12 or older) is treated as having 1.12's fighters and arenas.
+- **Bot sharing**: on connect player 2 uploads its bot's training data (response policy and habits from solo fights); player 1's device checks it (known actions and answers only, finite clamped values, size caps) together with its own, and merges it. During the match the bot trains on the host (the HUD shows moves seen and lessons for both players). At the end the host sends the trained model to player 2, whose device checks it again and applies it to its next fights.
+- Tests: `tools/new_test.gd` (Chrysanthemum, golems, breaker, finisher, medicine, MAXIMUM, bull charge, slide, five sinkings, parachutes); `tools/net_test.gd -- host old` / `-- guest ip old` plays a device without the Oasis arena and without the newest fighter.
+
+## Neural-network bot: tactics, memory, mistakes, self-play training (1.14.0)
+- **A real neural network** (`scripts/nn.gd`): a multilayer perceptron with an **input layer of 40 neurons**, **two hidden layers** (32 and 16 neurons, tanh) and an **output layer of 14**, 2078 weights in all. It learns by backpropagation with the Adam optimiser. Weights are clipped and checked for broken numbers on load.
+- **What the input layer sees:** distance (and near/mid/far), both health bars and the gap between them, energy and ultra meters, round time, whether the enemy is attacking and how far into the strike, blocking, hurt, in the air, just whiffed, how much room each fighter has to the wall, the player model's guess of the next move with its confidence, short-term memory (how often the enemy attacked, blocked, jumped, grabbed in the last 5 s), how the last answers went, the current tactic, and who holds a weapon.
+- **What the output layer gives:** outputs 0–8 value the nine answers (block, step back, punch, kick, anti-air, special, grab, bait, rush), outputs 9–13 value the five **tactics**. The bot picks the best answer that makes sense right now (no grab from across the arena, no backing into a wall).
+- **Tactics** for 4–6.5 s at a time: *pressure* (walk in, attack more, block less), *counter* (wait, block more, punish hard), *zone* (keep distance), *bait* (fake and punish), *grapple* (go for grabs). A tactic that is losing badly is dropped early. Each tactic is judged by the health swing while it was on, plus a bonus or penalty when the round ends.
+- **Memory.** *Short-term* (this match): the enemy's recent moves and how each answer just went. An answer that cost health is held back in that situation for a while, so the bot does not repeat the same mistake. *Long-term* (saved in `user://bot_memory.json`): the network's weights, a replay memory of past situations (up to 3000 while playing, the last 500 saved) that is relearned a little at every decision (old lessons are not forgotten), and the player model.
+- **Mistakes and learning:** the bot does not always play its best answer (more often on Easy, rarely on Hard). Each answer is judged by damage dealt minus taken in the next 0.9 s and the network is corrected at once; an answer that went badly is learned twice as hard. The menu shows the network, the rounds it was trained on, and in your fights the mistakes it made and how many it then did not repeat.
+- **Trained by playing itself** (`tools/train_nn.gd`): the game runs headless at about 100× speed and the bot fights 5000 rounds from random weights on random arenas and fighters: against the hand-written bot, against an older copy of itself (self-play), and against seven scripted player styles (masher, kicker, turtle, jumper, rusher, grabber, mixed). Three seeds were trained, the best one ships as `ai/net.json` with its learning curve and the evaluation below (80 rounds per rival, learning off):
+
+  | Rival | Untrained network | Trained network | Hand-written bot (1.13) |
+  |---|---|---|---|
+  | hand-written bot | 46 % | **79 %** | — |
+  | masher | 89 % | **96 %** | 74 % |
+  | kicker | 71 % | **99 %** | 74 % |
+  | jumper | 91 % | **96 %** | 95 % |
+  | rusher | 83 % | **95 %** | 73 % |
+  | grabber | 61 % | **91 %** | 73 % |
+  | mixed | 79 % | **95 %** | 84 % |
+  | turtle | 100 % | **100 %** | 100 % |
+
+  Rounds won by the bot. Retrain: `godot --headless --path . -s tools/train_nn.gd -- rounds=5000 fresh eval=80 seed=5`.
+- **Multiplayer:** the bot's network weights travel with the bot model. The host checks the guest's weights (layer sizes, finite clamped numbers), averages them with its own and sends the result back.
+- Tests: `tools/nn_test.gd` (gradient check, XOR, save/load, broken weights refused, inputs, masks, short-term memory avoids a repeated mistake, learning, tactics, weights in the bot model, a real fight).
+
+## Clash, grab escape, a Special for every fighter, Aquarius (1.15.0)
+- **Clash** (`scripts/specials.gd`): when two punches or kicks meet face to face (both fighters on the ground, both mid-swing), the fight can freeze into a tap duel. The screen splits into a **blue** half (player 1) and a **red** half (player 2 or the bot); the split slides towards whoever is losing. For 3 seconds both sides tap: on a phone, taps on your own half; on a keyboard or gamepad, presses of Punch, Kick or Block. **Whoever taps less loses 15 HP** and is thrown back; a tie pushes both apart. The bot taps 5, 7 or 9 times a second by difficulty. At most one clash every 12 s, none in co-op or against bosses.
+- **Shove out of a grab:** during the seize and the wind-up of the punch, **Block** pushes the grabber away. Nobody is hurt; the grabber skids back smoothly, staggers for half a second and cannot grab again for 4 s. On a phone the pad stays up during a grab you are caught in, and a hint shows. Bots shove free too, more often on Hard.
+- **Every fighter has their own Special** (full energy bar), no two alike:
+
+  | Fighter | Special |
+  |---|---|
+  | Fox | Fire tail: a burning dash, the enemy keeps burning (2 HP every 0.5 s for 2 s) |
+  | Fang | Howl: stuns whoever is in front (dazed, stars) |
+  | Crane | Dive: up high, then a diving kick at the enemy |
+  | Boulder | Earthquake: a crack runs along the ground both ways (jump it), unblockable |
+  | Spark | Ball lightning: a slow glowing ball |
+  | Warden | Counter stance: a blow that lands in the first 0.85 s is answered at once (16), also swats projectiles |
+  | Hammer | Boomerang club: thrown, flies out and comes back |
+  | Phantom | Behind you: vanishes, appears behind the enemy and strikes, unblockable |
+  | Boiler | Boiling steam: a cloud that scalds and slows for 3 s |
+  | Blade | Instant cut: dashes through the enemy, the cut opens a moment later |
+  | Tiger | Claws: three quick swipes |
+  | Mantis | Sickle sweep: knocks the enemy off its feet (jump it) |
+  | Volt | Call of thunder: two lightning strikes on the enemy's spot (marked) |
+  | Knight | Shield charge: a long charge that throws the enemy far |
+  | Gunner / Sentry | Turret (Gunner fires bursts, Sentry fires rockets) |
+  | Panda | Rolling panda: rolls into the enemy like a ball |
+  | Raven | Flock: five crows fly at the enemy |
+  | Chrysanthemum | Living golems (unchanged) |
+  | Aquarius | Water form (below) |
+
+- **Aquarius** (Водолей, free, id 19). *Grab:* water wraps the enemy and **freezes it in a block of ice** (1.5 s, 0.8 s for a boss); Aquarius melts, flows round behind it, rises and **strikes from behind** (14, unblockable), the ice shatters. *Special:* he **turns into water** — a puddle that wanders over the arena on its own for 4 s, flows under the enemy's feet (splash, 3 damage and a slow once a second), then **gathers back into a body from the feet up**. Special again reforms early. A blow that reaches the puddle splashes it and Aquarius reforms at once, taking the damage. He has his own finisher (water column, ice pillar, shatter).
+- **The puddle dodges by itself, with a trained network** (`ai/water.json`, inputs 12 → hidden 16 → 3 outputs: flow left / stay / flow right, a decision every 0.12 s). Trained by `tools/train_water.gd`: in real headless fights a hard bot with a random fighter attacks the puddle again and again; Q-learning with a replay memory (struck = −1, every step alive +0.03), the best network kept by regular checks. 6000 forms, about 6 minutes. Share of water forms that got struck (300 forms each, same attackers):
+
+  | Puddle | Struck | Damage per form |
+  |---|---|---|
+  | stands still | 86 % | 9.1 |
+  | flows at random | 87 % | 8.8 |
+  | untrained network | 62 % | 6.4 |
+  | **trained network** | **28 %** | **2.6** |
+
+  In play it keeps learning gently from every form (same rule, small steps, only while the game runs). Retrain: `godot --headless --path . -s tools/train_water.gd -- forms=6000 eval=300 fresh`.
+- **Loading screen** (the computer fighters sparring): endless stripes at **20° and 30°** slide forward behind the card.
+- Tests: `tools/spec_test.gd` (every Special lands, the guard counter, Sentry's rockets, a clash starts from two punches, the faster tapper wins and the loser drops exactly 15, an idle player loses to the bot, the grab push, bots escaping on Hard, Aquarius's freeze, flow behind and backstab, the water form wanders and reforms, a kick on the puddle ends it).
+
+## Bot or AI: the opponent switch (1.16.0)
+- **Main menu → Opponent: Bot / AI.**
+  - **Bot** has two levels, **Easy** and **Medium**.
+  - **AI** has no levels: press it and the opponent fights at full strength with the network trained the longest.
+  - A line under the settings says what the chosen opponent was trained on.
+  - Old saves set to Hard start on the AI.
+- **Each opponent has its own network and its own memory** (`scripts/ai.gd`, `LEVELS`):
+
+  | Opponent | Network | Trained on | Reflexes (reaction, blocks, mistakes) | Memory file |
+  |---|---|---|---|---|
+  | Bot Easy | `ai/net_easy.json` | **600 fights** | slow, blocks rarely, 30 % random answers | `user://bot_memory_easy.json` |
+  | Bot Medium | `ai/net_medium.json` | **800 fights** | medium, 12 % random answers | `user://bot_memory_medium.json` |
+  | AI | `ai/net.json` | **5000 fights** | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
+
+- **Training.** All three were trained from random weights by `tools/train_nn.gd` in the 1.15 game (own Specials, clash, grab escape, Aquarius). Opponents: the hand-written bot, an older copy of itself, and seven scripted player styles.
+  - Easy and Medium learned with their own reflexes.
+  - The AI learned with Medium's 12 % exploration and plays with its own fast reflexes. Learning with its own 4 % exploration gave a weaker network: 60 % vs the hand-written bot instead of 69 %.
+  - Three AI runs with different seeds ended close together: 82–83 % on average against the styles. The best one against the hand-written bot is shipped.
+- **Results** (rounds won, evaluated with learning off, 60–80 rounds per rival, each opponent with its own reflexes):
+
+  | Opponent | vs the hand-written bot (same reflexes) | vs the 7 player styles, average | untrained, same test |
+  |---|---|---|---|
+  | Bot Easy (600) | 61 % | 70 % | 49 % / 54 % |
+  | Bot Medium (800) | 57 % | 80 % | 44 % / 62 % |
+  | **AI (5000)** | **69 %** | **84 %** | 51 % / 76 % |
+
+  Retrain:
+  - Easy: `godot --headless --path . -s tools/train_nn.gd -- rounds=600 fresh eval=60 diff=0 level=easy out=res://ai/net_easy.json`
+  - Medium: the same with `rounds=800 diff=1 level=medium out=res://ai/net_medium.json`
+  - AI: `rounds=5000 eval=80 diff=2 train_diff=1 level=ai out=res://ai/net.json seed=5`
+- **Updates:** when the game ships a newly trained network, the weights a player's opponent learned from an older one are replaced; the player model (habits) is kept.
+- **Multiplayer:** bot sharing carries the level. Networks of different levels are not averaged together.
+- Test: `tools/foe_test.gd`. It checks:
+  - three networks with 600 / 800 / 5000 fights;
+  - the switch, levels and memory files;
+  - the menu row fading for the AI;
+  - no mixing of levels over LAN.
 
 ## Checking duel flow
 

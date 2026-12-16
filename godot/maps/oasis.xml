@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Oasis: an arena made of data only (see scripts/maps.gd). A host sends this file to a guest that lacks it. -->
+<arena id="oasis" clouds="6">
+  <name lang="en" text="Oasis"/>
+  <name lang="ru" text="Оазис"/>
+  <sky top="#3a5fa8" high="#6f9ad8" low="#f2c98a" horizon="#ffe2a8" stars="0"/>
+  <sun x="250" y="190" r="58" color="#fff3c0"/>
+  <hill y="300" amp="40" seed="2.0" color="#e0a868" parallax="0.04"/>
+  <hill y="336" amp="30" seed="5.5" color="#c98a52" parallax="0.07"/>
+  <hill y="372" amp="22" seed="0.8" color="#3f8a6a" parallax="0.1"/>
+  <hill y="396" amp="12" seed="3.3" color="#b07040" parallax="0.13"/>
+  <ground top="#f0c886" mid="#d8a868" low="#9a6a40"/>
+  <light ambient="#fff8ee" rim="#ffe0a0" rim_k="0.75" shade="#4a2a3a" dir_x="-0.4" dust="#fff0c870"/>
+  <prop type="palm" x="112"/>
+  <prop type="palm" x="848"/>
+  <prop type="rock" x="318"/>
+  <prop type="coconut" x="652"/>
+</arena>

@@ -127,7 +127,7 @@ func _eggs(dt: float) -> void:
 
 func _egg_hit(f, e: Dictionary) -> void:
 	e["hit"] = true
-	var o = g.F[1 - f.i]
+	var o = g.foe(f)
 	f.hp -= 5.0
 	f.flash = .1
 	f.yolk_t = 4.0
@@ -332,7 +332,7 @@ func _fish(dt: float) -> void:
 func slip(f, dir: float, slapped: bool) -> void:
 	if f.boss:
 		return
-	var o = g.F[1 - f.i]
+	var o = g.foe(f)
 	f.atk = ""
 	g.set_st(f, "hurt")
 	f.hurt_v = "low"
@@ -354,35 +354,99 @@ func splash(x: float, n: int) -> void:
 		g.parts.append({x=x + (randf() - .5) * 30, y=GY + WATER_Y - 4, vx=(randf() - .5) * 260, vy=-180 - randf() * 320 * n, l=.8, t=0.0, c=Color(.8, .93, 1, .9), k="spark"})
 
 # ------------------------------------------------------------------ overboard
+## Five ways a body goes under (drawn under the water by SeaDraw.sunk):
+## 0 like a stone, face down; 1 floats on its back, bobs, then slips under; 2 spins down in a corkscrew;
+## 3 feet first, arms up, like a dropped soldier; 4 drifts off sideways with one hand reaching up.
+const SINK_N := 5
+const SINK_POSE := [
+	{lean=0.0, fUa=.3, fFa=.4, bUa=-.3, bFa=.3, bTh=.2, bSh=-.2, fTh=-.1, fSh=-.1},
+	{lean=0.0, fUa=1.6, fFa=1.8, bUa=-1.6, bFa=-1.8, bTh=-.35, bSh=-.1, fTh=.35, fSh=.1},
+	{lean=.6, fUa=1.5, fFa=2.2, bUa=1.4, bFa=2.1, bTh=1.4, bSh=-1.8, fTh=1.5, fSh=-1.9},
+	{lean=0.0, fUa=3.0, fFa=3.1, bUa=2.9, bFa=3.0, bTh=0.0, bSh=0.0, fTh=0.05, fSh=0.0},
+	{lean=-.3, fUa=2.8, fFa=2.9, bUa=.2, bFa=.4, bTh=.3, bSh=-.4, fTh=-.2, fSh=-.3},
+]
+const SINK_ROT := [-1.5, 1.5, 0.0, 0.0, .3]
+const SINK_T := 3.2
+
+## Under the water: depth below the water line and the body's turn, per way of sinking.
+func _sink(q: Dictionary, dt: float) -> void:
+	var f = q.f
+	q.u += dt
+	var u: float = q.u
+	var depth := 0.0
+	match f.sink_v:
+		0:
+			depth = 40.0 + u * 120.0
+			q.rot = lerpf(q.rot, -1.5 * f.face, 1.0 - exp(-4.0 * dt))
+		1:
+			depth = 6.0 + sin(u * 5.0) * 5.0 if u < 1.2 else 6.0 + (u - 1.2) * 70.0
+			q.rot = lerpf(q.rot, 1.5 * f.face, 1.0 - exp(-6.0 * dt))
+		2:
+			depth = 30.0 + u * 90.0
+			q.rot += dt * (6.0 - u)
+		3:
+			depth = 20.0 + u * 170.0
+			q.rot = lerpf(q.rot, 0.0, 1.0 - exp(-8.0 * dt))
+		4:
+			depth = 15.0 + u * 45.0
+			f.x = q.x0 + signf(q.vx) * u * 26.0
+			q.rot = sin(u * 2.0) * .3
+	f.y = WATER_Y + depth
+	if randf() < dt * (14.0 if u < 1.0 else 5.0):   # bubbles rising from the body
+		g.parts.append({x=f.x + (randf() - .5) * 30, y=GY + f.y - 60 - randf() * 60, vx=(randf() - .5) * 20, vy=-90.0, l=.7, t=0.0, c=Color(.85, .95, 1, .7), k="bubble"})
+	if u >= SINK_T:
+		q.done = true
+
+## The share of a sinking body still visible through the water (0 once it is gone).
+static func sunk_alpha(q: Dictionary) -> float:
+	return clampf(1.0 - q.u / SINK_T, 0, 1) * .75
 ## Off the deck while flying from a hit or a slip: into the sea, and the round is lost.
 func off_deck(f) -> bool:
 	return g.map == "ship" and (f.x < DECK_L - 6 or f.x > DECK_R + 6)
 
 func _overboard(dt: float) -> void:
 	for f in g.F:
-		if f.overboard or f.hidden or not _live() or f.boss:
+		if f.overboard or f.hidden or f.boss:
+			continue
+		# a knocked-out body keeps flying after the round is decided: it can still go over the side, dead
+		var dead_fly: bool = f.st == "ko" and g.ph in ["fight", "ko", "end", "revive"] and g.fin == null and g.cut == null
+		if not _live() and not dead_fly:
 			continue
 		if off_deck(f) and (f.st == "hurt" or f.st == "ko"):
 			f.overboard = true
 			f.atk = ""
-			falling.append({f=f, t=0.0, vy=max(f.vy, -150.0), vx=signf(f.x - 480.0) * max(absf(f.vx), 140.0)})
-			g.callout(g.F[1 - f.i], Lang.t("ship_over"), Color("#8ad8ff"))
+			f.sink_v = randi() % SINK_N
+			falling.append({f=f, t=0.0, vy=max(f.vy, -150.0), vx=signf(f.x - 480.0) * max(absf(f.vx), 140.0), under=false, u=0.0, rot=0.0})
+			if g.ph == "fight": g.callout(g.foe(f), Lang.t("ship_over"), Color("#8ad8ff"))
 			if f.i == 0: Haptics.play("overboard")
 	for q in falling:
 		var f = q.f
 		q.t += dt
+		if q.under:
+			_sink(q, dt)
+			continue
 		if f.hidden:
 			continue
 		q.vy += 1400.0 * dt
 		f.x += q.vx * dt
 		f.vy = q.vy
 		f.y = min(WATER_Y + 40, f.y + q.vy * dt) if q.t > .02 else f.y
+		if f.hp <= 0 or f.st == "ko":
+			# a body already out cold falls the way it will sink
+			f.pose = SINK_POSE[f.sink_v]
+			q.rot = lerpf(q.rot, SINK_ROT[f.sink_v] * f.face, 1.0 - exp(-5.0 * dt)) + (dt * 7.0 if f.sink_v == 2 else 0.0)
 		if f.y >= WATER_Y - 10:
 			f.hidden = true
+			q.under = true
+			q.u = 0.0
+			q["x0"] = f.x
+			f.pose = SINK_POSE[f.sink_v]
 			splash(f.x, 3)
 			g.shake = max(g.shake, 14.0)
 			f.hp = 0.0
-			if g.ph == "fight":
+			if g.ph == "fight" and g.coop:
+				pass   # co-op: the partner fights on, this one climbs back aboard later (game.gd _coop_step)
+			elif g.ph == "fight":
 				var w = 1 - f.i
 				g.set_st(g.F[w], "idle")
 				g.end_round(w, Lang.t("ship_drown", {p=g.pname(f)}))

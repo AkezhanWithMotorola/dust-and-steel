@@ -60,6 +60,25 @@ static func item(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 				throwable(pn, "crossbow", Vector2(0, -2), 0.0)
 			_:
 				throwable(pn, "bomb", Vector2(0, -4), 0.0)
+	elif type == "mag":
+		# an olive ammo box with a row of brass rounds sticking out of the top
+		pn.rrect(-16, -12, 32, 22, 3, Color("#5a6a2a"))
+		pn.rect(-16, -4, 32, 4, Color("#3e4a1c"))
+		for i in 5:
+			pn.rrect(-12 + i * 5.5, -20, 4, 9, 1.5, Color("#e8b84a"))
+			pn.circ(Vector2(-10 + i * 5.5, -20), 2, Color("#c8783a"))
+		pn.rect(-6, 2, 12, 5, Color("#ffd24a"))
+	elif type == "medkit":
+		# a round flask of green medicine with a cork and a red cross label
+		pn.circ(Vector2(0, -6), 15, Color(.85, .95, 1, .55))
+		pn.circ(Vector2(0, -3), 12, Color("#46e07a"))
+		pn.ellipse(Vector2(0, -10), 10, 3, Color("#9cffb8"))
+		pn.rect(-5, -30, 10, 10, Color(.85, .95, 1, .7))
+		pn.rrect(-6, -36, 12, 7, 2, Color("#a0703a"))
+		pn.rrect(-7, -6, 14, 12, 2, Color(1, 1, 1, .95))
+		pn.rect(-1.8, -4.5, 3.6, 9, Color("#e02a3a"))
+		pn.rect(-4.5, -1.8, 9, 3.6, Color("#e02a3a"))
+		pn.circ(Vector2(-6, -12), 2.5, Color(1, 1, 1, .8))
 	elif type == "boots":
 		for ox in [-12.0, 12.0]:
 			pn.poly(PackedVector2Array([Vector2(ox - 8, -22), Vector2(ox + 4, -22), Vector2(ox + 4, -4), Vector2(ox + 16, -2), Vector2(ox + 16, 6), Vector2(ox - 8, 6)]), D.BOOT)
@@ -94,6 +113,23 @@ static func _drop(pn: Pen, d: Dictionary, now: float, part := -1) -> void:
 		item(pn, d.type, Vector2(d.x, d.y - 12), 0.0 if d.landed else d.rot)
 
 static func _drop_marks(pn: Pen, d: Dictionary, now: float, is_w: bool) -> void:
+	if d.type == "mag":
+		if d.landed:
+			pn.ellipse(Vector2(d.x, D.GY + 2), 40, 9, Color("#ffd24a33"))
+			var by2: float = D.GY - 46 + sin(now * 5.0) * 5.0
+			pn.tri(Vector2(d.x - 7, by2 - 7), Vector2(d.x + 7, by2 - 7), Vector2(d.x, by2 + 2), Color("#ffd24a"))
+		else:
+			# the little parachute it floats down on
+			var top = Vector2(d.x, d.y - 70)
+			var cp = Pen.qcurve(top + Vector2(-26, 10), top + Vector2(0, -16), top + Vector2(26, 10), 10)
+			cp.append(top + Vector2(0, 4))
+			pn.poly(cp, Color("#ff7a2a"))
+			pn.tri(top + Vector2(-8, -6), top + Vector2(8, -6), top + Vector2(0, 4), Color("#fff3e4"))
+			pn.polyline(PackedVector2Array([top + Vector2(-26, 10), top + Vector2(-13, 2), top + Vector2(0, 4), top + Vector2(13, 2), top + Vector2(26, 10)]), Color("#b84a1a"), 2)
+			pn.line(top + Vector2(-26, 10), Vector2(d.x - 10, d.y - 30), Color(1, 1, 1, .6), 1.5)
+			pn.line(top + Vector2(26, 10), Vector2(d.x + 10, d.y - 30), Color(1, 1, 1, .6), 1.5)
+			pn.line(top + Vector2(0, 4), Vector2(d.x, d.y - 30), Color(1, 1, 1, .6), 1.5)
+		return
 	if d.landed:
 		pn.ellipse(Vector2(d.x, D.GY + 2), 46, 10, Color("#ffcf6b33") if is_w else Color("#ff5a7a33"))
 		var by: float = D.GY - 48 + sin(now * 5.0) * 5.0
@@ -145,7 +181,7 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		bscale = true
 		var bs: float = pl.get("scale", 1.3)
 		pn.push(Transform2D(0, Vector2(bs, bs), 0, foot) * Transform2D(0, -foot))
-	var spun: bool = absf(f.spin_a) > .001 and (f.st == "ko" or f.st == "fin")
+	var spun: bool = absf(f.spin_a) > .001 and (f.st == "ko" or f.st == "fin" or f.st == "spec")
 	if spun:
 		var c := Vector2(f.x, D.GY + f.y - 70)
 		pn.push(Transform2D(0, c) * Transform2D(f.spin_a * fc, Vector2.ZERO) * Transform2D(0, -c))
@@ -232,7 +268,18 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 			pn.polyline(tp2, pl.mainD, 5)
 			var tip = tp2[tp2.size() - 1]
 			pn.tri(tip + Vector2(-fc * 11, -2), tip + Vector2(0, -8), tip + Vector2(0, 6), pl.acc)
-		elif pl.tail == "feather":
+		elif pl.tail == "shark":
+			# a dorsal fin between the shoulders, leaning back
+			var bk = hip.lerp(neck, .55) + Vector2(-fc * 10, 0)
+			pn.poly(PackedVector2Array([bk + Vector2(fc * 10, 8), bk + Vector2(-fc * 30, -24 + sin(f.anim * 3.0) * 2), bk + Vector2(-fc * 14, 12)]), C.call(pl.mainD))
+		elif pl.tail == "coat":
+			# long coat tails behind the hips, flapping in the sea wind
+			for k2 in 2:
+				var w2 = sin(f.anim * 5.0 + k2 * 1.3) * 5.0
+				var root = hip + Vector2(-fc * (4 + k2 * 6), -2)
+				pn.poly(PackedVector2Array([root, root + Vector2(-fc * (18 + w2), 46), root + Vector2(-fc * (4 + w2 * .5), 50), root + Vector2(fc * 6, 4)]), C.call(pl.mainD if k2 == 0 else pl.main))
+			pn.line(hip + Vector2(-fc * 10, 40), hip + Vector2(-fc * 22, 44), pl.acc, 2)
+		elif pl.tail == "feather" or pl.tail == "raven":
 			for i in 3:
 				var w = sin(f.anim * 6 + i) * 3
 				var pts = Pen.qcurve(hip + Vector2(0, -2), hip + Vector2(-fc * 26, 6 + i * 5 + w), hip + Vector2(-fc * 44, 16 + i * 9 + w), 8)
@@ -345,6 +392,136 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 	if bscale:
 		pn.pop()
 
+## Gunner / Sentry turret: a tripod with a drum and a barrel. ch is the owner's look (colours).
+static func turret(pn: Pen, q: Dictionary, ch: Dictionary, now: float) -> void:
+	var fc: float = q.face
+	var unf: float = clampf(q.t / .45, 0, 1)
+	unf = unf * unf * (3.0 - 2.0 * unf)
+	var base = Vector2(q.x, D.GY)
+	var sentry: bool = ch.key == "sentry"
+	var body_c: Color = ch.main if not sentry else Color("#4a525c")
+	var dark: Color = ch.mainD if not sentry else Color("#2a3038")
+	# tripod legs open out as it unfolds
+	for lx in [-1.0, 0.0, 1.0]:
+		pn.line(base + Vector2(0, -26 * unf - 4), base + Vector2(lx * 24 * unf, 0), dark, 4)
+	var head = base + Vector2(-fc * q.recoil * 3.0, -30 * unf - 14)
+	pn.push(Transform2D(q.aim * .25 * fc, head))
+	pn.rrect(-14, -11, 28, 20, 5, body_c)
+	pn.rect(-14, 2, 28, 5, dark)
+	# drum magazine at the back
+	pn.circ(Vector2(-fc * 12, 4), 8, dark)
+	pn.circ(Vector2(-fc * 12, 4), 4, Color("#e8b84a") if not q.get("empty", false) else Color("#6a5a3a"))
+	# barrel
+	var bl: float = 26.0 * unf
+	pn.rect(minf(fc * 10, fc * (10 + bl)), -5, absf(bl), 6, Color("#2a2a2e"))
+	pn.rect(minf(fc * (6 + bl), fc * (10 + bl)), -7, 4, 10, Color("#2a2a2e"))
+	# sight / eye
+	var lit: bool = q.ph == "set" and q.t > .45 and not q.get("empty", false)
+	var ec: Color = ch.acc if lit else Color("#553a3a")
+	if q.get("empty", false) and fmod(now, .5) < .25:
+		ec = Color("#ff3a2a")
+	pn.circ(Vector2(fc * 4, -4), 3.5, ec)
+	if q.recoil > .5:
+		pn.circ(Vector2(fc * (16 + bl), -2), 7.0 * q.recoil, Color(1, .85, .35, .8))
+	pn.pop()
+	# damage: one crack per hit taken
+	for k in (D.TURRET.hp - int(q.hp)):
+		pn.line(head + Vector2(-8 + k * 6, -10), head + Vector2(-4 + k * 6, 2), Color(0, 0, 0, .55), 2)
+
+## Chrysanthemum's plant golem: a hulk of bark and stone wrapped in moss, with a flower on its head.
+static func golem(pn: Pen, q: Dictionary, ch: Dictionary, now: float) -> void:
+	var fc: float = q.face
+	var grow: float = 1.0
+	var a: float = 1.0
+	if q.ph == "rise": grow = smoothstep(0.0, .7, q.t)
+	if q.ph == "crumble":
+		grow = 1.0 - smoothstep(0.0, .7, q.t) * .6
+		a = 1.0 - smoothstep(.2, .7, q.t)
+	var old_a: float = pn.alpha
+	pn.alpha = old_a * a
+	var base = Vector2(q.x, D.GY)
+	pn.push(Transform2D(0, Vector2(1, grow), 0, base) * Transform2D(0, -base))
+	var bark := Color("#5a3a22")
+	var barkD := Color("#3a2414")
+	var moss := Color("#4f9a3a")
+	var bob: float = sin(q.step) * 3.0 if q.ph == "walk" else 0.0
+	# legs: two stumps that step in turn
+	for s2 in [-1.0, 1.0]:
+		var lift: float = maxf(0.0, sin(q.step + (0.0 if s2 < 0 else PI))) * 8.0 if q.ph == "walk" else 0.0
+		pn.rrect(q.x + s2 * 16 - 10, D.GY - 46 - lift, 20, 46, 6, barkD)
+	# body
+	var body = base + Vector2(0, -96 + bob)
+	pn.ellipse(body, 38, 46, bark)
+	pn.ellipse(body + Vector2(-fc * 8, -14), 26, 18, moss)
+	for k in 4:
+		pn.line(body + Vector2(-20 + k * 12, 18), body + Vector2(-16 + k * 12, 36), barkD, 3)
+	# arms: the front one winds back, then swings down
+	var wk: float = 0.0
+	if q.ph == "wind":
+		wk = -smoothstep(0.0, .45, q.t) if q.t < .5 else lerpf(-1.0, 1.0, clampf((q.t - .5) / .12, 0, 1))
+	for s3 in [-1.0, 1.0]:
+		var front: bool = s3 == fc
+		var sh = body + Vector2(s3 * 30, -18)
+		var ang: float = .3 + (wk * 1.6 if front else 0.0)
+		var hand = sh + Vector2(s3 * sin(ang) * 22 + (fc * wk * 20 if front else 0.0), cos(ang) * 44)
+		pn.line(sh, hand, bark, 16)
+		pn.circ(hand, 13, barkD)
+		pn.circ(hand + Vector2(0, -4), 6, moss)
+	# head: a knot with glowing eyes and a pink bloom
+	var head = body + Vector2(fc * 6, -52)
+	pn.circ(head, 20, bark)
+	pn.ellipse(head + Vector2(-fc * 4, -14), 16, 7, moss)
+	var eye: Color = ch.acc if q.ph != "crumble" else Color("#553a3a")
+	for e in [-1.0, 1.0]:
+		pn.circ(head + Vector2(fc * (6 + e * 6), -2), 3.2, eye)
+	for i in 8:
+		var an: float = TAU * i / 8.0 + now * .5
+		pn.ellipse(head + Vector2(-fc * 10, -20) + Vector2(cos(an), sin(an)) * 7, 5, 2.4, ch.acc, an)
+	pn.circ(head + Vector2(-fc * 10, -20), 4, Color("#ffd24a"))
+	# cracks for each hit taken
+	for k2 in (D.GOLEM.hp - int(q.hp)):
+		pn.line(body + Vector2(-14 + k2 * 12, -30), body + Vector2(-8 + k2 * 12, -6), Color(0, 0, 0, .6), 3)
+	pn.pop()
+	pn.alpha = old_a
+
+## Vines wrapped around a rooted fighter: they grow up quickly, then wither as the roots let go.
+static func vines(pn: Pen, f, now: float) -> void:
+	if f.roots_t <= 0 or f.hidden:
+		return
+	var k: float = clampf(f.roots_t / .4, 0, 1)
+	var h: float = 150.0 * f.ch.get("scale", 1.0) * k
+	var base = Vector2(f.x, D.GY + f.y)
+	for v in 4:
+		var ph: float = v * 1.6
+		var pts = PackedVector2Array()
+		for i in 13:
+			var y: float = -h * i / 12.0
+			var x: float = sin(i * .9 + ph + now * 2.0) * (30.0 - i * .8)
+			pts.append(base + Vector2(x, y))
+		pn.polyline(pts, Color("#2f6a24") if v % 2 else Color("#3f8a2a"), 5)
+		for j in range(2, 12, 3):
+			var lp: Vector2 = pts[j]
+			pn.ellipse(lp + Vector2(6, -2), 7, 3, Color("#6ac04a"), .6 + v)
+		if v == 0:
+			pn.circ(pts[12], 5, f.ch.acc if f.ch.key == "chrys" else Color("#ff6ab0"))
+	# thorny ring at the feet
+	for t in 7:
+		var x2: float = -36 + t * 12
+		pn.tri(base + Vector2(x2 - 5, 0), base + Vector2(x2, -14 * k), base + Vector2(x2 + 5, 0), Color("#2f6a24"))
+
+## Captain's anchor: a black iron anchor with a ring.
+static func anchor(pn: Pen, p: Vector2, rot: float) -> void:
+	pn.push(Transform2D(rot, p))
+	var c := Color("#2a2e36")
+	pn.line(Vector2(-22, 0), Vector2(20, 0), c, 6)
+	pn.ring(Vector2(-26, 0), 6, c, 3)
+	pn.line(Vector2(-12, -10), Vector2(-12, 10), c, 5)
+	var arc = Pen.qcurve(Vector2(16, -18), Vector2(30, 0), Vector2(16, 18), 8)
+	pn.polyline(arc, c, 6)
+	pn.tri(Vector2(16, -18), Vector2(10, -26), Vector2(22, -22), c)
+	pn.tri(Vector2(16, 18), Vector2(10, 26), Vector2(22, 22), c)
+	pn.pop()
+
 ## Confetti's toy blaster: an orange-and-green ray gun with a glowing bulb tip.
 static func toy_blaster(pn: Pen, hand: Vector2, fc: float, t: float) -> void:
 	pn.push(Transform2D(0, Vector2(fc, 1), 0, hand))
@@ -386,21 +563,74 @@ static func teeth_box(pn: Pen, p: Vector2, fc: float, k: float, kr: float, s := 
 	pn.pop()
 	pn.pop()
 
-## Parachute over a fighter leaving the ship: a striped canopy in its colours, lines down to the hands.
+## Parachute over a fighter leaving the ship, in the fighter's accent colour. Five cuts, one per fighter
+## (`chute` in its data, otherwise picked from its name): striped, starred, checkered, dotted, a square wing.
+const CHUTE_N := 5
+static func chute_style(pl: Dictionary) -> int:
+	return int(pl.get("chute", absi(hash(str(pl.key))) % CHUTE_N))
+
 static func _chute(pn: Pen, f, head: Vector2, sh: Vector2, hand: Vector2, fc: float, pl: Dictionary) -> void:
 	var k: float = f.chute
 	var sway: float = sin(f.anim * 2.4) * .14
 	var c = head + Vector2(-fc * 6.0, -64.0 - 46.0 * k)
 	var rx: float = 22.0 + 66.0 * k
 	var ry: float = 10.0 + 34.0 * k
-	var n = 6
-	var cols = [pl.main, pl.acc]
+	var acc: Color = pl.acc
+	var lite: Color = acc.lightened(.55)
+	var style := chute_style(pl)
+	var lc = Color(1, 1, 1, .75)
+	if style == 4:
+		# square wing (ram-air): a flat arched panel with cells and ribs
+		var pts = PackedVector2Array()
+		for i in 13:
+			var u: float = -1.0 + i / 6.0
+			pts.append(c + Vector2(u * rx * 1.05, -ry * .55 * (1.0 - u * u * .35)).rotated(sway))
+		for i in 13:
+			var u2: float = 1.0 - i / 6.0
+			pts.append(c + Vector2(u2 * rx * 1.05, -ry * .1 * (1.0 - u2 * u2 * .35)).rotated(sway))
+		pn.poly(pts, acc)
+		for i in 7:
+			var u3: float = -1.0 + i / 3.0
+			var top = c + Vector2(u3 * rx * 1.05, -ry * .55 * (1.0 - u3 * u3 * .35)).rotated(sway)
+			var bot = c + Vector2(u3 * rx * 1.05, -ry * .1 * (1.0 - u3 * u3 * .35)).rotated(sway)
+			pn.line(top, bot, pl.mainD, 2.0)
+		pn.line(c + Vector2(-rx, -ry * .32).rotated(sway), c + Vector2(rx, -ry * .32).rotated(sway), lite, 2.0)
+		for i in 4:
+			var p4 = c + Vector2((-1.0 + i * 2.0 / 3.0) * rx * .95, -ry * .08).rotated(sway)
+			pn.line(p4, hand if i % 2 == 0 else sh, lc, 1.3)
+		return
+	var n = 8 if style == 2 else 6
+	var cols = [pl.main, acc]
+	match style:
+		1, 3: cols = [acc, acc.darkened(.12)]
+		2: cols = [acc, Color(1, 1, 1)]
 	for i in n:
 		var a0 = PI + i * PI / n
 		var a1 = PI + (i + 1) * PI / n
 		var pts = Pen.ellipse_pts(c, rx, ry, sway, a0, a1, 8)
 		pts.insert(0, c + Vector2(0, ry * .25).rotated(sway))
 		pn.poly(pts, cols[i % 2])
+	match style:
+		1:   # a big star on the canopy
+			var sc = c + Vector2(0, -ry * .5).rotated(sway)
+			var st = PackedVector2Array()
+			for i in 10:
+				var r: float = (ry * .38 if i % 2 == 0 else ry * .16)
+				var an: float = -PI / 2 + i * PI / 5 + sway
+				st.append(sc + Vector2(cos(an), sin(an)) * r)
+			pn.poly(st, lite)
+		2:   # checkered: a second, inner row of panels the other way round
+			for i in n:
+				var b0 = PI + i * PI / n
+				var b1 = PI + (i + 1) * PI / n
+				var ip = Pen.ellipse_pts(c, rx * .55, ry * .55, sway, b0, b1, 6)
+				ip.insert(0, c + Vector2(0, ry * .25).rotated(sway))
+				pn.poly(ip, cols[(i + 1) % 2])
+		3:   # polka dots
+			for i in 7:
+				var an2: float = PI + (i + .5) * PI / 7
+				var rr: float = .55 + .25 * float(i % 2)
+				pn.circ(c + Vector2(cos(an2) * rx * rr, sin(an2) * ry * rr).rotated(sway), 2.0 + 4.0 * k, lite)
 	# scalloped hem and a vent at the top
 	for i in n:
 		var a = PI + (i + .5) * PI / n
@@ -408,7 +638,6 @@ static func _chute(pn: Pen, f, head: Vector2, sh: Vector2, hand: Vector2, fc: fl
 		pn.ellipse(p, rx / n, ry * .18, cols[(i + 1) % 2], sway, 0.0, PI)
 	pn.ellipse(c + Vector2(0, -ry).rotated(sway), 5.0 * k + 1.0, 3.0 * k + 1.0, pl.mainD)
 	# lines from the hem to the hands and shoulders
-	var lc = Color(1, 1, 1, .75)
 	for i in 4:
 		var a = PI + (i + .5) * PI / 4
 		var p = c + Vector2(cos(a) * rx * .95, ry * .2).rotated(sway)
@@ -566,6 +795,124 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 				pn.circ(HF.call(14, -2), 1.5, Color(1, 1, 1, .7))
 				if hurt1:
 					crack.call([H.call(-10, -8), H.call(-4, -2), H.call(-9, 4)], Color("#8a7f6f"), 2)
+		"goggles":
+			# a soldier's helmet with flip-up goggles and a chin strap
+			pn.circ(head, 15, pl.skin if not fl else main_c)
+			pn.poly(PackedVector2Array([H.call(-17, -2), H.call(-15, -13), H.call(-6, -20), H.call(8, -20), H.call(16, -12), H.call(18, -2)]), main_c)
+			if not ghost:
+				pn.rect(head.x - 18, head.y - 4, 36, 4, pl.mainD)
+				for d6 in [-1.0, 1.0]:
+					var gg = H.call(fc * (d6 * 7 + 2), -9)
+					pn.circ(gg, 5.5, Color("#3a3226"))
+					pn.circ(gg, 3.8, Color(.55, .85, 1.0, .85))
+					pn.circ(gg + Vector2(-1.2, -1.2), 1.2, Color(1, 1, 1, .8))
+				pn.ellipse(HF.call(8, 3), 3.5, 1.0 if ko else 2.2, INKC)
+				pn.line(HF.call(-12, 0), HF.call(-6, 13), pl.mainD, 2)
+				pn.line(HF.call(9, 10), HF.call(15, 9), Color("#8a4a3a"), 2)
+				if hurt1: crack.call([HF.call(-6, -16), HF.call(-1, -10), HF.call(-5, -6)], CRACK, 2)
+				if hurt2: pn.rect(head.x - 15, head.y + 3, 30, 4, Color("#e8dcc8"))
+		"panda":
+			for d7 in [-1.0, 1.0]:
+				pn.circ(H.call(d7 * 13, -13), 7, Color("#1c1c20") if not fl else main_c)
+			pn.circ(head, 17, main_c)
+			if not ghost:
+				for d8 in [-1.0, 1.0]:
+					var pe = HF.call(4 + d8 * 7, -3)
+					pn.ellipse(pe, 5.5, 7.0, Color("#1c1c20"), d8 * fc * .4)
+					pn.circ(pe + Vector2(fc, -1), 1.2 if ko else 2.0, Color.WHITE)
+				pn.ellipse(HF.call(14, 6), 4, 3, Color("#1c1c20"))
+				pn.line(HF.call(9, 11), HF.call(15, 11), Color("#1c1c20"), 2)
+				if f.regen_t > 3.0 and f.hp < f.hpmax * .75 and not ko:
+					pn.circ(H.call(-fc * 20, -26), 4, Color(.5, 1, .5, .6 + .3 * sin(f.anim * 6.0)))
+				if hurt1: crack.call([H.call(-10, -12), H.call(-4, -6), H.call(-9, 0)], Color("#8a7f6f"), 2)
+				if hurt2: pn.rect(head.x - 16, head.y - 15, 32, 5, Color("#e8dcc8"))
+		"aqua":
+			# a head of water: a drop-shaped face with a curling wave crest that flows back, bubbles inside
+			var wv: float = sin(f.anim * 3.0)
+			var drop := PackedVector2Array()
+			for i5 in 20:
+				var a5: float = TAU * i5 / 20.0
+				var rr5: float = 17.0 + (4.0 if sin(a5) < -.6 else 0.0)
+				drop.append(head + Vector2(cos(a5) * 16.0, sin(a5) * rr5 - (6.0 * maxf(0.0, -sin(a5)) if not ko else 0.0)))
+			pn.poly(drop, main_c)
+			if not ghost:
+				# the wave crest
+				var cr0: Vector2 = H.call(fc * 4, -20)
+				pn.tri(cr0, H.call(-fc * (24 + wv * 3), -16), H.call(-fc * 6, -8), Color.WHITE if fl else pl.acc)
+				pn.tri(H.call(-fc * (24 + wv * 3), -16), H.call(-fc * (30 + wv * 4), -6), H.call(-fc * 18, -10), Color(pl.acc, .8))
+				pn.circ(H.call(-fc * 4, 6), 2.5, Color(1, 1, 1, .5))
+				pn.circ(H.call(-fc * 9, -2), 1.6, Color(1, 1, 1, .45))
+				for d9 in [-1.0, 1.0]:
+					pn.ellipse(HF.call(4 + d9 * 5, -2), 2.0, 1.0 if ko else 3.0, Color("#0d2a44"))
+				pn.line(HF.call(2, 7), HF.call(9, 6), Color("#0d2a44"), 1.6)
+				if hurt1: pn.circ(H.call(-fc * 14, -4), 3, Color(1, 1, 1, .6))
+				if hurt2: crack.call([H.call(-6, -14), H.call(0, -6), H.call(-4, 2)], Color(1, 1, 1, .8), 2)
+		"chrys":
+			# a chrysanthemum: two rings of pink petals around a golden face, two leaves at the neck
+			if not ghost:
+				for lf in [-1.0, 1.0]:
+					pn.ellipse(H.call(lf * 15, 15), 10, 4, Color("#3f9a3a"), lf * .5)
+			var pc: Color = Color.WHITE if fl else pl.acc
+			var sway: float = sin(f.anim * 2.5) * .08
+			for ring_i in 2:
+				var n_p: int = 12 if ring_i == 0 else 9
+				var rr: float = 19.0 if ring_i == 0 else 13.0
+				var col: Color = pc.darkened(.18) if ring_i == 0 else pc
+				for i4 in n_p:
+					var a4: float = TAU * float(i4) / n_p + sway + ring_i * .3
+					if ko: a4 += .15 * sin(float(i4))
+					pn.ellipse(head + Vector2(cos(a4), sin(a4)) * rr, 7.0 - ring_i, 3.6, col, a4)
+			pn.circ(head, 10, Color("#ffd24a") if not fl else main_c)
+			if not ghost:
+				for d9 in [-1.0, 1.0]:
+					pn.ellipse(HF.call(2 + d9 * 4, -2), 1.6, 1.0 if ko else 2.4, INKC)
+				pn.line(HF.call(0, 5), HF.call(5, 5), Color("#8a4a2a"), 1.5)
+				if hurt1: pn.ellipse(H.call(-fc * 16, -8), 6, 2.6, Color("#7a5a3a"), 1.0)
+				if hurt2: pn.ellipse(H.call(fc * 14, 10), 6, 2.6, Color("#7a5a3a"), -.6)
+		"raven":
+			if not ghost:
+				for i2 in 3:
+					pn.tri(H.call(-fc * (2 + i2 * 4), -14), H.call(-fc * (10 + i2 * 7), -26 - i2 * 3 + sin(f.anim * 4 + i2) * 2), H.call(-fc * (8 + i2 * 4), -12), pl.mainD)
+			pn.circ(head, 15, main_c)
+			if not ghost:
+				pn.poly(PackedVector2Array([HF.call(8, -6), HF.call(34, 2), HF.call(8, 6)]), Color("#3a3a44"))
+				pn.line(HF.call(9, 0), HF.call(30, 2), Color("#18181c"), 1.5)
+				var rc = Color("#553a3a") if ko else pl.acc
+				pn.circ(HF.call(5, -5), 3.2, rc)
+				if not ko: glows.append([pn.M * HF.call(5, -5), rc, 4.0])
+				if hurt1: crack.call([H.call(-9, -10), H.call(-3, -4), H.call(-8, 2)], Color("#6a6a7a"), 2)
+		"shark":
+			# a long snout pointing forward, a white jaw full of teeth, a small black eye and gills
+			pn.poly(PackedVector2Array([HF.call(-16, 10), HF.call(-16, -8), HF.call(-4, -18), HF.call(16, -12), HF.call(34, -2), HF.call(26, 8), HF.call(4, 14)]), main_c)
+			if not ghost:
+				var open: float = 6.0 if (f.atk != "" or f.st == "dive" or f.rage()) else 2.0
+				pn.poly(PackedVector2Array([HF.call(-10, 8), HF.call(26, 6), HF.call(20, 12 + open), HF.call(0, 16 + open)]), pl.skin)
+				var tth = PackedVector2Array()
+				for i3 in 6:
+					tth.append(HF.call(2 + i3 * 4, 8 + (i3 % 2) * 4))
+				pn.polyline(tth, Color.WHITE, 2)
+				pn.circ(HF.call(12, -5), 1.6 if ko else 3.0, INKC)
+				for g2 in 3:
+					pn.line(HF.call(-6 - g2 * 4, -4), HF.call(-8 - g2 * 4, 6), pl.mainD, 2)
+				pn.tri(H.call(-fc * 2, -16), H.call(-fc * 12, -34), H.call(-fc * 14, -12), pl.mainD)
+				if hurt1: crack.call([HF.call(-8, -10), HF.call(-2, -4), HF.call(-7, 2)], Color(1, 1, 1, .7), 2)
+		"pirate":
+			# a tricorn hat with gold trim, an eye patch and a black beard
+			pn.circ(head, 16, pl.skin if not fl else main_c)
+			if not ghost:
+				pn.poly(PackedVector2Array([HF.call(-14, 4), HF.call(-6, 18), HF.call(6, 20), HF.call(16, 10), HF.call(16, 2), HF.call(4, 8)]), Color("#1c1410"))
+				pn.line(HF.call(-16, -6), HF.call(16, -9), Color("#1c1410"), 2)
+				pn.rect(head.x + fc * 2 - 5, head.y - 8, 10, 7, Color("#1c1410"))
+				var pe2 = HF.call(-6, -4)
+				pn.circ(pe2, 1.6 if ko else 3.0, INKC)
+				var mad2 = f.st in ["anchor", "cannon"] or f.rage()
+				if mad2 and not ko: pn.line(pe2 + Vector2(-4, -5), pe2 + Vector2(4, -3), INKC, 2)
+			var hat0 = PackedVector2Array([H.call(-26, -10), H.call(-14, -30), H.call(0, -38), H.call(14, -30), H.call(26, -10), H.call(0, -18)])
+			pn.poly(hat0, Color("#1a1828") if not fl else main_c)
+			if not ghost:
+				pn.polyline(PackedVector2Array([H.call(-26, -10), H.call(0, -18), H.call(26, -10)]), pl.acc, 3)
+				pn.circ(H.call(0, -26), 4, Color("#f2f0e8"))
+				pn.line(H.call(-2, -26), H.call(2, -26), INKC, 1)
 		"golem":
 			var gp = PackedVector2Array([H.call(-20, 14), H.call(-22, -8), H.call(-12, -20), H.call(12, -20), H.call(22, -8), H.call(20, 14)])
 			pn.poly(gp, main_c)
@@ -688,6 +1035,19 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 						for i in 5:
 							pp2.append(H.call(-fc * (6 + i * 6), -24 - sin(i * .7) * 6 + sin(f.anim * 6 + i) * 2))
 						pn.polyline(pp2, pl.acc, 7)
+				"sentry":
+					# a boxy robot head with a spinning radar dish and one big targeting lens
+					pn.rrect(head.x - 15, head.y - 13, 30, 26, 5, main_c)
+					if not ghost:
+						pn.rect(head.x - 15, head.y + 6, 30, 7, pl.mainD)
+						var dsh = H.call(0, -20)
+						pn.line(H.call(0, -13), dsh, pl.mainD, 3)
+						var spin = sin(f.anim * 3.0)
+						pn.ellipse(dsh + Vector2(0, -4), 12.0 * absf(spin) + 2.0, 5, pl.mainD.lightened(.2))
+						var ln = HF.call(5, -3)
+						pn.circ(ln, 7, Color("#1c2026"))
+						pn.circ(ln, 4.5, eye)
+						if lit: glows.append([pn.M * ln, eye, 7.0])
 				"dome":
 					pn.circ(head + Vector2(0, -1), 16, main_c)
 					if not ghost:
@@ -781,6 +1141,17 @@ static func throwable(pn: Pen, type: String, pos: Vector2, rot: float) -> void:
 			pn.circ(pos + Vector2(5, -23), 3.0 + randf() * 2.0, Color(1, .75, .2, .9))
 
 static func projectile(pn: Pen, pr: Dictionary) -> void:
+	if spec_projectile(pn, pr):
+		return
+	if pr.type == "bullet":
+		var dv2 = Vector2(pr.vx, pr.vy).normalized()
+		var q0 = Vector2(pr.x, pr.y)
+		pn.line(q0 - dv2 * 34, q0, Color(1, .8, .3, .35), 5)
+		pn.line(q0 - dv2 * 14, q0, Color(1, .95, .6), 3)
+		return
+	if pr.type == "anchor":
+		anchor(pn, Vector2(pr.x, pr.y), pr.rot)
+		return
 	if pr.type == "laser":
 		var dv = Vector2(pr.vx, pr.vy).normalized()
 		var p0 = Vector2(pr.x, pr.y)
@@ -802,3 +1173,136 @@ static func projectile(pn: Pen, pr: Dictionary) -> void:
 	throwable(pn, pr.type, Vector2(pr.x, pr.y), pr.rot)
 	if pr.type == "shuriken":
 		pn.ring(Vector2(pr.x, pr.y), 15, Color(1, 1, 1, .18), 2)
+
+# =============================== fighters' Specials ===============================
+## Aquarius as water: a living puddle (body 0) that, while gathering back (body 0..1), rises as a column.
+static func puddle(pn: Pen, f, body: float, now: float) -> void:
+	var base = Vector2(f.x, D.GY + 2)
+	var w: float = 62.0 * (1.0 - body * .5)
+	var pts := PackedVector2Array()
+	var n := 18
+	for i in n + 1:
+		var u: float = float(i) / n
+		var x: float = lerpf(-w, w, u)
+		var hump: float = sin(u * PI) * (12.0 + 5.0 * sin(now * 6.0 + u * 9.0)) + sin(now * 9.0 + u * 14.0) * 2.0
+		pts.append(base + Vector2(x - f.vx * .03 * sin(u * PI), -hump))
+	for i in range(n, -1, -1):
+		var u2: float = float(i) / n
+		pts.append(base + Vector2(lerpf(-w, w, u2), 3))
+	pn.poly(pts, Color(.25, .62, .92, .78))
+	pn.polyline(pts.slice(0, n + 1), Color(.75, .95, 1, .9), 3)
+	pn.ellipse(base + Vector2(-w * .3, -8), w * .2, 3, Color(1, 1, 1, .55))
+	# eyes peeking out of the water, so you can tell it is him
+	if body <= 0.0:
+		var fc: float = signf(f.vx) if absf(f.vx) > 10 else f.face
+		pn.circ(base + Vector2(fc * 10 - 6, -14), 3.2, Color.WHITE)
+		pn.circ(base + Vector2(fc * 10 + 6, -14), 3.2, Color.WHITE)
+		pn.circ(base + Vector2(fc * 11 - 6, -14), 1.6, Color("#0d2a44"))
+		pn.circ(base + Vector2(fc * 11 + 6, -14), 1.6, Color("#0d2a44"))
+	if body > 0.0:
+		var h: float = 190.0 * body
+		var cw: float = 30.0 * (1.0 - body * .4)
+		var col := PackedVector2Array([base + Vector2(-cw, 0), base + Vector2(cw, 0), base + Vector2(cw * .6 + sin(now * 11) * 4, -h), base + Vector2(-cw * .6 + sin(now * 9) * 4, -h)])
+		pn.poly(col, Color(.35, .72, .98, .5 * (1.0 - body * .6)))
+
+## Ice around a fighter frozen by Aquarius.
+static func ice_block(pn: Pen, f, now: float) -> void:
+	if f.roots_t <= 0 or not f.ice or f.hidden:
+		return
+	var k: float = clampf(f.roots_t / .3, 0, 1)
+	var sc: float = f.ch.get("scale", 1.0)
+	var h: float = 180.0 * sc * k
+	var w: float = 50.0 * sc
+	var b = Vector2(f.x, D.GY + f.y)
+	var pts := PackedVector2Array([b + Vector2(-w, 4), b + Vector2(w, 4), b + Vector2(w * .9, -h * .7), b + Vector2(w * .5, -h), b + Vector2(-w * .4, -h * .95), b + Vector2(-w * .95, -h * .6)])
+	pn.poly(pts, Color(.75, .93, 1, .42))
+	pn.polyline(pts + PackedVector2Array([pts[0]]), Color(.9, 1, 1, .8), 2.5)
+	pn.line(b + Vector2(-w * .5, -h * .2), b + Vector2(-w * .2, -h * .8), Color(1, 1, 1, .6), 3)
+	pn.line(b + Vector2(w * .3, -h * .3), b + Vector2(w * .5, -h * .6), Color(1, 1, 1, .4), 2)
+
+## Status over a fighter: stars for Wolf's daze, a cyan shield for Guard's stance.
+static func status(pn: Pen, f, now: float) -> void:
+	if f.hidden:
+		return
+	var sc: float = f.ch.get("scale", 1.0)
+	if f.dazed_t > 0:
+		for i in 3:
+			var a: float = now * 6.0 + i * TAU / 3.0
+			var p = Vector2(f.x + cos(a) * 26, D.GY + f.y - 205 * sc + sin(a) * 7)
+			star(pn, p, 7, Color("#ffe27a"))
+	if f.st == "spec" and f.spk == "stance" and not f.spx.get("countered", false):
+		var c = Vector2(f.x + f.face * 30, D.GY + f.y - 110)
+		pn.ring(c, 70, Color(.37, .95, 1, .55 + .25 * sin(now * 20)), 5, -PI / 2 if f.face > 0 else PI / 2, PI / 2 if f.face > 0 else PI * 1.5)
+
+static func star(pn: Pen, p: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 10:
+		var a: float = -PI / 2 + i * PI / 5
+		pts.append(p + Vector2(cos(a), sin(a)) * (r if i % 2 == 0 else r * .45))
+	pn.poly(pts, col)
+
+## Effects of the Specials that outlive the move.
+static func spfx(pn: Pen, q: Dictionary, now: float) -> void:
+	var a: float = clampf(1.0 - q.t / q.l, 0, 1)
+	match q.k:
+		"quake":
+			for i in 4:
+				var x: float = q.x - q.dir * i * 16
+				var h: float = (34.0 - i * 7) * a
+				pn.tri(Vector2(x - 12, D.GY + 2), Vector2(x + 12, D.GY + 2), Vector2(x + q.dir * 4, D.GY - h), Color("#8d8577", a))
+			pn.line(Vector2(q.x - q.dir * 120, D.GY + 1), Vector2(q.x, D.GY + 1), Color(.2, .15, .1, .6 * a), 3)
+		"steam":
+			for i in 7:
+				var ang: float = i * 1.1 + now * .6
+				var r: float = q.r * (.4 + .3 * sin(now * 1.3 + i))
+				pn.circ(Vector2(q.x + cos(ang) * r, D.GY - 60 - absf(sin(ang)) * 60), 40 + 10 * sin(now * 2 + i), Color(1, 1, 1, .16 * a))
+		"howl":
+			for i in 3:
+				var rr: float = 40.0 + (q.t * 420.0) - i * 40
+				if rr > 10:
+					pn.ring(Vector2(q.x, q.y), rr, Color(q.c, .55 * a), 4, -PI / 3 if q.dir > 0 else PI * 2 / 3, PI / 3 if q.dir > 0 else PI * 4 / 3)
+		"slash":
+			if q.t >= .3:
+				var k: float = clampf((q.t - .3) / .25, 0, 1)
+				var c = Vector2(q.x, q.y)
+				pn.line(c + Vector2(-70, 40), c + Vector2(70, -40), Color(1, 1, 1, 1.0 - k), 6 * (1.0 - k) + 1)
+			else:
+				pn.line(Vector2(q.x - 50, q.y + 30), Vector2(q.x + 50, q.y - 30), Color(1, 1, 1, .25), 1)
+
+## Projectiles of the Specials.
+static func spec_projectile(pn: Pen, pr: Dictionary) -> bool:
+	var p = Vector2(pr.x, pr.y)
+	match pr.type:
+		"sparkball":
+			pn.circ(p, 18, Color(.5, .9, 1, .3))
+			pn.circ(p, 11, Color(.75, .97, 1))
+			for i in 4:
+				var a: float = pr.t * 30.0 + i * 1.7
+				pn.line(p, p + Vector2(cos(a), sin(a)) * 22, Color(1, 1, .6, .8), 2)
+			return true
+		"boomer":
+			pn.push(Transform2D(pr.rot, p))
+			pn.line(Vector2(-26, 0), Vector2(14, 0), Color("#6b4a2a"), 7)
+			pn.circ(Vector2(18, 0), 11, Color("#5a3a22"))
+			pn.circ(Vector2(18, 0), 6, Color("#8a6a42"))
+			pn.pop()
+			pn.ring(p, 30, Color(1, 1, 1, .15), 2)
+			return true
+		"crow":
+			var fl: float = sin(pr.t * 30.0)
+			var dir: float = signf(pr.vx)
+			pn.ellipse(p, 11, 6, Color("#1a1828"))
+			pn.circ(p + Vector2(dir * 10, -3), 5, Color("#1a1828"))
+			pn.tri(p + Vector2(dir * 14, -4), p + Vector2(dir * 21, -2), p + Vector2(dir * 14, 0), Color("#ffb02a"))
+			pn.tri(p + Vector2(-4, -2), p + Vector2(4, -2), p + Vector2(-dir * 4, -16 * fl - 4), Color("#2c2a3e"))
+			return true
+		"rocket":
+			pn.push(Transform2D(pr.rot, p))
+			pn.rect(-16, -4, 24, 8, Color("#9aa4b2"))
+			pn.tri(Vector2(8, -4), Vector2(16, 0), Vector2(8, 4), Color("#ff6a3a"))
+			pn.tri(Vector2(-16, -4), Vector2(-22, -8), Vector2(-12, -4), Color("#5a6470"))
+			pn.tri(Vector2(-16, 4), Vector2(-22, 8), Vector2(-12, 4), Color("#5a6470"))
+			pn.circ(Vector2(-20, 0), 4 + randf() * 3, Color(1, .7, .2, .9))
+			pn.pop()
+			return true
+	return false
