@@ -164,15 +164,35 @@ var _cl_seq = 0
 var _cl_loaded = false
 var day = {}              # sun/moon positions etc.
 
+var foe_mode := "bot"      # "bot" (Easy / Medium) or "ai"
+
+## The brain the chosen opponent plays with: each has its own network and memory.
+func brain_level() -> String:
+	return "ai" if foe_mode == "ai" else ("easy" if diff <= 0 else "medium")
+
+## Menu: Bot or AI, and the Bot's level. The current brain keeps what it learned (saved) before the switch.
+func set_opponent(mode: String, d := -1) -> void:
+	foe_mode = "ai" if mode == "ai" else "bot"
+	if d >= 0: Save.set_value("diff", d)
+	diff = 2 if foe_mode == "ai" else clampi(int(Save.get_value("diff", 1)), 0, 1)
+	Save.set_value("foe", foe_mode)
+	if brain == null or brain.level != brain_level():
+		if brain != null: brain.save()
+		brain = Brain.new(true, brain_level())
+
 func _ready() -> void:
 	randomize()
 	_setup_input()
-	brain = Brain.new()
+	diff = int(Save.get_value("diff", 1))
+	# the opponent: the Bot (Easy / Medium) or the AI (no levels, the network trained the longest)
+	foe_mode = str(Save.get_value("foe", "ai" if diff >= 2 else "bot"))
+	if foe_mode != "ai": foe_mode = "bot"
+	diff = 2 if foe_mode == "ai" else clampi(diff, 0, 1)
+	brain = Brain.new(true, brain_level())
 	sea = Sea.new(self)
 	sea.new_match()
 	var md = Save.get_value("mood", {})
 	mood = md if md is Dictionary else {}
-	diff = int(Save.get_value("diff", 1))
 	tod_mode = str(Save.get_value("tod", "cycle"))
 	no_block = bool(Save.get_value("noblock", false))
 	_build_layers()

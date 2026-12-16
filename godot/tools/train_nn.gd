@@ -9,7 +9,11 @@ extends SceneTree
 ## Every answer it gives is judged 0.9 s later (damage dealt minus taken) and every tactic at its end and at the end
 ## of the round; the network learns by backpropagation with a replay memory.
 ##
-## Run:  godot --headless --path . -s tools/train_nn.gd -- rounds=600 [fresh] [eval=40] [out=res://ai/net.json] [seed=1]
+## Run:  godot --headless --path . -s tools/train_nn.gd -- rounds=600 [fresh] [eval=40] [out=res://ai/net.json] [seed=1] [diff=1] [level=]
+##   diff=N  the bot's reflexes (0 easy, 1 medium, 2 the AI): evaluation runs with them; level= is stored in the report
+##   train_diff=N  reflexes while learning, if different (Medium's 12 % exploration teaches the AI more than its own 4 %)
+## The shipped networks: Bot Easy  rounds=600 diff=0 out=res://ai/net_easy.json, Bot Medium  rounds=800 diff=1
+## out=res://ai/net_medium.json, AI  rounds=5000 diff=2 train_diff=1 out=res://ai/net.json (all fresh).
 ##   fresh   start from random weights (otherwise continue from the out file)
 ##   eval=N  before and after training, N rounds per opponent with learning off: the network and the classic bot
 ## Output: the weights and a training report (learning curve, evaluation) in the out file.
@@ -64,7 +68,7 @@ func _run() -> void:
 	game.ui.visible = false
 	for c in game.get_children():
 		if c is CanvasItem: c.visible = false
-	game.diff = 1
+	game.diff = int(opt.get("diff", "1"))   # the bot's reflexes: 0 easy, 1 medium, 2 = the AI
 	game.autopilot = Callable(self, "_p1_input")
 	t_start = Time.get_ticks_msec()
 	var out: String = opt.get("out", "res://ai/net.json")
@@ -93,6 +97,8 @@ func _run() -> void:
 	var total := int(opt.get("rounds", "300"))
 	learner.frozen = false
 	game.brain = learner
+	var play_diff: int = game.diff
+	game.diff = int(opt.get("train_diff", str(play_diff)))   # training may explore more than the level plays
 	for r in total:
 		round_i = r
 		if r % 60 == 0:
@@ -105,6 +111,7 @@ func _run() -> void:
 		if (r + 1) % 150 == 0:
 			_save(out, report, r + 1)
 	if ev_n > 0:
+		game.diff = play_diff
 		report["after_net"] = await _evaluate(learner, ev_n)
 		report["after_classic"] = report.get("before_classic", {})
 	_save(out, report, total)
@@ -304,7 +311,7 @@ func _report_block(n: int) -> void:
 
 func _save(out: String, report: Dictionary, rounds: int) -> void:
 	# rounds = training rounds only; evaluation rounds (learning off) are not counted
-	var meta := {rounds=rounds, trained_rounds=rounds, layers=Brain.LAYERS, params=learner.net.n_params(),
+	var meta := {diff=int(opt.get("diff", "1")), train_diff=int(opt.get("train_diff", opt.get("diff", "1"))), level=opt.get("level", ""), rounds=rounds, trained_rounds=rounds, layers=Brain.LAYERS, params=learner.net.n_params(),
 		samples=learner.net.samples, opponents=OPPS, curve=curve, mistakes=learner.mistakes, corrected=learner.corrected,
 		note="win = rounds won by the bot (draw = half), ratio = damage dealt / taken; trained in the game engine by tools/train_nn.gd"}
 	for k in report: meta[k] = report[k]

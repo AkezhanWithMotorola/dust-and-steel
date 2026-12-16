@@ -79,9 +79,10 @@ func _run() -> void:
 	check(b.stm.regret.is_empty(), "short-term memory is cleared for a new match; the weights keep the lesson")
 	# long-term: training moves the output towards the reward (at least a quarter of the way in 40 steps)
 	var y0: float = b.net.forward(fx)[2]
-	for i in 40: b.learn_resp(fx, 2, 1.5)
+	var goal: float = clampf(y0 + 1.0, -2.5, 2.5)   # a reward above what the network expects now
+	for i in 40: b.learn_resp(fx, 2, goal)
 	var y1: float = b.net.forward(fx)[2]
-	check(y1 - y0 > .25 * (1.5 - y0) and b.replay.size() > 40, "learning raises the value of an answer that paid off (%.2f -> %.2f), replay %d" % [y0, y1, b.replay.size()])
+	check(y1 - y0 > .25 * (goal - y0) and b.replay.size() > 40, "learning raises the value of an answer that paid off (%.2f -> %.2f), replay %d" % [y0, y1, b.replay.size()])
 	var tk: int = b.pick_tactic(fx, 0.0)
 	check(tk >= 0 and tk < Brain.TACTICS.size() and b.tactic() == Brain.TACTICS[tk], "tactic chosen: " + b.tactic())
 	# sharing over the network: weights travel and are checked

@@ -347,6 +347,44 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Loading screen** (the computer fighters sparring): endless stripes at **20° and 30°** slide forward behind the card.
 - Tests: `tools/spec_test.gd` (every Special lands, the guard counter, Sentry's rockets, a clash starts from two punches, the faster tapper wins and the loser drops exactly 15, an idle player loses to the bot, the grab push, bots escaping on Hard, Aquarius's freeze, flow behind and backstab, the water form wanders and reforms, a kick on the puddle ends it).
 
+## Bot or AI: the opponent switch (1.16.0)
+- **Main menu → Opponent: Bot / AI.**
+  - **Bot** has two levels, **Easy** and **Medium**.
+  - **AI** has no levels: press it and the opponent fights at full strength with the network trained the longest.
+  - A line under the settings says what the chosen opponent was trained on.
+  - Old saves set to Hard start on the AI.
+- **Each opponent has its own network and its own memory** (`scripts/ai.gd`, `LEVELS`):
+
+  | Opponent | Network | Trained on | Reflexes (reaction, blocks, mistakes) | Memory file |
+  |---|---|---|---|---|
+  | Bot Easy | `ai/net_easy.json` | **600 fights** | slow, blocks rarely, 30 % random answers | `user://bot_memory_easy.json` |
+  | Bot Medium | `ai/net_medium.json` | **800 fights** | medium, 12 % random answers | `user://bot_memory_medium.json` |
+  | AI | `ai/net.json` | **5000 fights** | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
+
+- **Training.** All three were trained from random weights by `tools/train_nn.gd` in the 1.15 game (own Specials, clash, grab escape, Aquarius). Opponents: the hand-written bot, an older copy of itself, and seven scripted player styles.
+  - Easy and Medium learned with their own reflexes.
+  - The AI learned with Medium's 12 % exploration and plays with its own fast reflexes. Learning with its own 4 % exploration gave a weaker network: 60 % vs the hand-written bot instead of 69 %.
+  - Three AI runs with different seeds ended close together: 82–83 % on average against the styles. The best one against the hand-written bot is shipped.
+- **Results** (rounds won, evaluated with learning off, 60–80 rounds per rival, each opponent with its own reflexes):
+
+  | Opponent | vs the hand-written bot (same reflexes) | vs the 7 player styles, average | untrained, same test |
+  |---|---|---|---|
+  | Bot Easy (600) | 61 % | 70 % | 49 % / 54 % |
+  | Bot Medium (800) | 57 % | 80 % | 44 % / 62 % |
+  | **AI (5000)** | **69 %** | **84 %** | 51 % / 76 % |
+
+  Retrain:
+  - Easy: `godot --headless --path . -s tools/train_nn.gd -- rounds=600 fresh eval=60 diff=0 level=easy out=res://ai/net_easy.json`
+  - Medium: the same with `rounds=800 diff=1 level=medium out=res://ai/net_medium.json`
+  - AI: `rounds=5000 eval=80 diff=2 train_diff=1 level=ai out=res://ai/net.json seed=5`
+- **Updates:** when the game ships a newly trained network, the weights a player's opponent learned from an older one are replaced; the player model (habits) is kept.
+- **Multiplayer:** bot sharing carries the level. Networks of different levels are not averaged together.
+- Test: `tools/foe_test.gd`. It checks:
+  - three networks with 600 / 800 / 5000 fights;
+  - the switch, levels and memory files;
+  - the menu row fading for the AI;
+  - no mixing of levels over LAN.
+
 ## Checking duel flow
 
 Use a test profile. The game stores settings and match history as it plays.

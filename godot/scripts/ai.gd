@@ -19,12 +19,20 @@ extends RefCounted
 ##    (it is relearned a little at every decision, so old lessons are not forgotten), and the player model.
 ## 6) Mistakes: the bot does not always pick its best answer (more often on Easy). Every answer is judged by the
 ##    damage dealt minus taken in the next 0.9 s, and the network is corrected right away.
-## Everything is saved to user://bot_memory.json.
+## 7) Levels. The menu offers the Bot (Easy or Medium) or the AI. Each level has its own network, trained by
+##    tools/train_nn.gd for a different number of fights (LEVELS), and its own memory file.
+## Everything is saved to user://bot_memory.json (the AI) or user://bot_memory_<level>.json.
 
 const ACTS := ["p", "k", "b", "j", "s", "a", "r", "g"]
 const RESP := ["block", "back", "punch", "kick", "antiair", "special", "grab", "bait", "rush"]
 const PRETRAINED := "res://ai/brain.json"
 const PRE_NET := "res://ai/net.json"
+## The opponent levels: the network each starts from, how many fights it was trained on, its reflexes (game DIFF).
+const LEVELS := {
+	"easy": {net="res://ai/net_easy.json", mem="user://bot_memory_easy.json", fights=600, diff=0},
+	"medium": {net="res://ai/net_medium.json", mem="user://bot_memory_medium.json", fights=800, diff=1},
+	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=5000, diff=2},
+}
 const NN := preload("res://scripts/nn.gd")
 const TACTICS := ["pressure", "counter", "zone", "bait", "grapple"]
 const N_IN := 40
@@ -69,9 +77,13 @@ var stm := {}              # short-term memory, this match only
 var mistakes := 0          # answers that cost health (all time)
 var corrected := 0         # times short-term memory stopped the bot repeating a mistake
 var nn_rounds := 0         # rounds the network has fought (training included)
-var train_meta := {}       # from res://ai/net.json: how it was trained
+var train_meta := {}       # from the level's network file: how it was trained
+var level := "ai"          # easy / medium (the Bot) or ai
+var mem_path := "user://bot_memory.json"
 
-func _init(load_mem := true) -> void:
+func _init(load_mem := true, lvl := "ai") -> void:
+	level = lvl if LEVELS.has(lvl) else "ai"
+	mem_path = LEVELS[level].mem
 	var pre = Save.load_json(PRETRAINED)
 	q = pre.get("q", {})
 	prior = pre.get("prior", {})
@@ -83,14 +95,14 @@ func _init(load_mem := true) -> void:
 			if not q[a].has(r):
 				q[a][r] = 0.0
 	net = NN.new(LAYERS)
-	var pn = Save.load_json(PRE_NET)
+	var pn = Save.load_json(LEVELS[level].net)
 	if net.from_dict(pn.get("net", {})):
 		train_meta = pn.get("meta", {})
 		nn_rounds = int(train_meta.get("rounds", 0))
 	stm_reset()
 	if not load_mem:
 		return
-	var m = Save.load_json(Save.MEM_PATH)
+	var m = Save.load_json(mem_path)
 	if m.get("v", 0) in [2, 3]:
 		ng = m.get("ng", {})
 		hist = m.get("hist", "--")
@@ -105,7 +117,9 @@ func _init(load_mem := true) -> void:
 				if q.has(a):
 					q[a][r] = float(mq[a][r])
 	if m.get("v", 0) == 3:
-		net.from_dict(m.get("net", {}))   # keeps the pre-trained weights if the saved ones do not fit
+		# the weights it learned from this player, unless the game shipped a newly trained network since
+		if str(m.get("net_id", "")) == net_id():
+			net.from_dict(m.get("net", {}))   # keeps the pre-trained weights if the saved ones do not fit
 		mistakes = int(m.get("mistakes", 0))
 		corrected = int(m.get("corrected", 0))
 		nn_rounds = maxi(nn_rounds, int(m.get("nn_rounds", 0)))
@@ -115,13 +129,17 @@ func _init(load_mem := true) -> void:
 
 var no_save := false       # training: keep the player's memory file out of it
 
+## Which shipped network the saved weights grew from (a retrained network replaces older learned weights).
+func net_id() -> String:
+	return "%s:%d:%d" % [level, int(train_meta.get("rounds", 0)), int(train_meta.get("samples", 0))]
+
 func save() -> void:
 	if no_save:
 		return
 	var rp := []
 	for e in replay.slice(maxi(0, replay.size() - REPLAY_SAVE)):
 		rp.append([_r3(e[0]), e[1], snappedf(e[2], .001)])
-	Save.save_json(Save.MEM_PATH, {v=3, ng=ng, hist=hist, hit=hit, tot=tot, games=games, q=q, watched=watched, lessons=lessons,
+	Save.save_json(mem_path, {v=3, net_id=net_id(), level=level, ng=ng, hist=hist, hit=hit, tot=tot, games=games, q=q, watched=watched, lessons=lessons,
 		net=net.to_dict(), replay=rp, mistakes=mistakes, corrected=corrected, nn_rounds=nn_rounds})
 
 static func _r3(a) -> Array:
@@ -142,7 +160,7 @@ func reset() -> void:
 	var pre = Save.load_json(PRETRAINED)
 	q = pre.get("q", q)
 	net = NN.new(LAYERS)
-	net.from_dict(Save.load_json(PRE_NET).get("net", {}))
+	net.from_dict(Save.load_json(LEVELS[level].net).get("net", {}))
 	replay = []
 	mistakes = 0; corrected = 0
 	stm_reset()
@@ -315,7 +333,7 @@ func export_model() -> Dictionary:
 		keys = keys.slice(0, NG_MAX)
 	var ng2 := {}
 	for k in keys: ng2[k] = ng[k].duplicate()
-	return {v=MODEL_V, q=q.duplicate(true), ng=ng2, games=games, watched=watched, lessons=lessons, hit=hit, tot=tot, net=net.to_dict()}
+	return {v=MODEL_V, q=q.duplicate(true), ng=ng2, games=games, watched=watched, lessons=lessons, hit=hit, tot=tot, net=net.to_dict(), lvl=level}
 
 static func _ctx_ok(k: String) -> bool:
 	# "n", "pk|m", "-p|f": up to two past moves, a bar, a distance bucket
@@ -382,11 +400,12 @@ static func validate(m) -> Dictionary:
 		lessons=maxi(0, int(m.get("lessons", 0))), hit=maxi(0, int(m.get("hit", 0))), tot=maxi(0, int(m.get("tot", 0)))}
 	if out.get("net", false):
 		out.model["net"] = tmp
+		out.model["lvl"] = str(m.get("lvl", "ai"))
 	return out
 
 ## Host: folds a guest's checked model into this bot. w = how much the guest's experience counts.
 func merge(m: Dictionary, w: float) -> void:
-	if m.has("net"):
+	if m.has("net") and m.get("lvl", "ai") == level:   # networks of different levels are not mixed
 		# federated averaging: the host's weights move part of the way towards the guest's
 		for l in net.W.size():
 			for i in net.W[l].size(): net.W[l][i] = lerpf(net.W[l][i], m.net.W[l][i], w)
@@ -402,7 +421,7 @@ func merge(m: Dictionary, w: float) -> void:
 
 ## Guest: the trained model from the host replaces the response policy; habits are blended in.
 func apply_model(m: Dictionary) -> void:
-	if m.has("net"):
+	if m.has("net") and m.get("lvl", "ai") == level:
 		net = m.net.copy()   # the network the host trained on this match
 	for a in m.q:
 		for r in m.q[a]:

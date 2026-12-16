@@ -174,7 +174,7 @@ func _button(parent: Control, key: String, cb: Callable, big := false) -> Button
 		_texts.append([b, key])
 	return b
 
-func _seg(parent: Control, items: Array, current: String, cb: Callable) -> void:
+func _seg(parent: Control, items: Array, current: String, cb: Callable) -> HBoxContainer:
 	var h = HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 6)
@@ -193,8 +193,21 @@ func _seg(parent: Control, items: Array, current: String, cb: Callable) -> void:
 			cb.call(val))
 		h.add_child(b)
 		_texts.append([b, it[1]])
+	return h
 
 # ---------------------------------------------------------------- screens
+var foe_lv: Control       # the Bot's level row (hidden for the AI)
+var foe_ai_l: Label       # what the AI / Bot was trained on
+
+func _refresh_foe() -> void:
+	if foe_lv == null: return
+	var bot: bool = game.foe_mode != "ai"
+	foe_lv.modulate.a = 1.0 if bot else 0.0
+	for b in foe_lv.get_children():
+		b.disabled = not bot
+		b.mouse_filter = Control.MOUSE_FILTER_STOP if bot else Control.MOUSE_FILTER_IGNORE
+	if mem_l != null: _refresh()
+
 func _build_menu() -> void:
 	menu = _overlay()
 	var v = _card(menu, 720)
@@ -211,10 +224,19 @@ func _build_menu() -> void:
 	cols.add_child(c2)
 	_label(c1, "language")
 	_seg(c1, [["en", "lang_en"], ["ru", "lang_ru"]], Lang.lang, func(l): Lang.set_lang(l))
-	_label(c1, "difficulty")
-	_seg(c1, [["0", "easy"], ["1", "normal"], ["2", "hard"]], str(game.diff), func(d):
-		game.diff = int(d)
-		Save.set_value("diff", game.diff))
+	# the opponent: the Bot with two levels, or the AI (no levels: press and it fights at its best)
+	_label(c1, "opponent_k")
+	_seg(c1, [["bot", "foe_bot"], ["ai", "foe_ai"]], game.foe_mode, func(m):
+		game.set_opponent(m)
+		_refresh_foe())
+	# the Bot's level, right under it; for the AI the row fades out but keeps its place (nothing jumps)
+	foe_lv = _seg(c1, [["0", "easy"], ["1", "medium"]], str(clampi(int(Save.get_value("diff", 1)), 0, 1)), func(d):
+		game.set_opponent("bot", int(d))
+		_refresh_foe())
+	foe_ai_l = Label.new()
+	foe_ai_l.add_theme_font_size_override("font_size", 12)
+	foe_ai_l.add_theme_color_override("font_color", Color("#8ffff0"))
+	foe_ai_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label(c2, "tod")
 	_seg(c2, [["cycle", "cycle"], ["morning", "morning"], ["sunset", "sunset"], ["night", "night"]], game.tod_mode, func(t):
 		game.tod_mode = t
@@ -235,7 +257,9 @@ func _build_menu() -> void:
 	hchk.toggled.connect(func(on): Haptics.set_enabled(on))
 	var hbox = CenterContainer.new()
 	hbox.add_child(hchk)
-	c1.add_child(hbox)
+	c2.add_child(hbox)
+	v.add_child(foe_ai_l)   # one line under the settings: what the opponent was trained on
+	_refresh_foe()
 	_texts.append([hchk, "haptics"])
 	var gb = HBoxContainer.new()
 	gb.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -615,6 +639,8 @@ func _draw_pad() -> void:
 
 # ---------------------------------------------------------------- state
 func _refresh() -> void:
+	if foe_ai_l:
+		foe_ai_l.text = Lang.t("foe_ai_note" if game.foe_mode == "ai" else "foe_bot_note", {n=int(game.brain.train_meta.get("rounds", 0))})
 	for e in _texts:
 		var node = e[0]
 		var key: String = e[1]
