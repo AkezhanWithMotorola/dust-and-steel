@@ -123,8 +123,6 @@ var warm_q: Array = []
 var warm_total = 0
 var held = {}
 var prev = {}
-var block_was = false
-var move_was = 0
 var now = 0.0
 var T = {}                # blended time-of-day palette
 # multiplayer (net.gd): the host runs the match, the guest draws the host's snapshots
@@ -1333,6 +1331,46 @@ func cut_step(dt: float, pp: bool, bs: bool) -> void:
 func _empty_input() -> Dictionary:
 	return {l=false, r=false, up=false, b=false, bs=false, pp=false, kp=false, sp=false, ul=false, q=false, gb=false}
 
+const READ_TIME := .85
+const PRESS_TIME := 2.2
+
+# Only learn what actually appeared on screen, after both inputs were chosen.
+# A buffered combo, a missed grab or a button mashed in hit stun isn't a move.
+func _observe_player(p, bot, dt: float) -> void:
+	var event := ""
+	var mv := signf(p.vx) if p.st == "walk" and p.y >= 0 else 0.0
+	if p.t == 0.0 and p.atk != "":
+		event = p.atk if p.atk in ["p", "k", "s"] else "p"
+	elif p.t == 0.0 and p.st in ["grab", "ult", "block"]:
+		event = {"grab":"g", "ult":"s", "block":"b"}[p.st]
+	elif p.y < 0 and p.vy < 0 and not ai.get("airborne", false) and p.st in ["walk", "idle"]:
+		event = "j"
+	elif mv != 0 and mv != ai.get("walk_dir", 0.0):
+		event = "a" if mv == signf(bot.x - p.x) else "r"
+	ai.airborne = p.y < 0
+	ai.walk_dir = mv
+	if event != "":
+		brain.learn(event, Brain.dist_bucket(absf(p.x - bot.x)))
+	# Count inactivity only when the player is free to fight back.
+	ai.elapsed = ai.get("elapsed", 0.0) + dt
+	ai.heat = maxf(0.0, ai.get("heat", 0.0) - dt * .24)
+	if event in ["p", "k", "s", "g"]:
+		ai.quiet = 0.0
+		ai.heat = minf(1.0, ai.heat + .38)
+	elif p.st in ["idle", "walk", "block"] and p.shield_t <= 0:
+		ai.quiet = minf(PRESS_TIME, ai.get("quiet", 0.0) + dt)
+
+# Braking distance plus one slow frame. Don't retreat onto a hazard or
+# lose the last stretch of deck, even with a temporary speed boost.
+func _retreat_room(f, toward: float) -> float:
+	var edge: float = Sea.DECK_L + 14 if map == "ship" else 50.0
+	var room: float = f.x - edge if toward > 0 else W - edge - f.x
+	for prop in props:
+		if not prop.hz or prop.broken: continue
+		var behind: float = (f.x - prop.x) * toward
+		if behind > 0: room = minf(room, behind - 36)
+	return room
+
 func ai_input(f, o, dt: float) -> Dictionary:
 	var Dd: Dictionary = DIFF[min(2, diff + 1)] if f.boss else DIFF[diff]
 	var I = _empty_input()
@@ -1399,12 +1437,19 @@ func ai_input(f, o, dt: float) -> Dictionary:
 				ai.blk = eta + .05
 				I.b = true
 				return I
+	var studying: bool = not f.boss and ai.get("elapsed", 0.0) < READ_TIME and ai.get("heat", 0.0) == 0
+	if studying and ai.mode_t <= 0 and not can_finish(f, o):
+		if d > 155 and ai.cd <= 0: I[tw] = true
+		return I
+	var quiet: float = ai.get("quiet", 0.0) / PRESS_TIME
+	var pressure: bool = not f.boss and quiet >= 1.0 and o.atk == ""
+	var heat: float = ai.get("heat", 0.0)
 	# arena objects: grab a rock/pot/barrel nearby, throw it from range
 	if not f.boss and f.atk == "" and f.y >= 0 and (f.st == "idle" or f.st == "walk"):
 		if f.thr != null and d > 150 and randf() < dt * 2.5:
 			I.pp = true
 			return I
-		if f.thr == null and d > 190 and f.inv.size() < 4 and _near_pickable(f) != null and randf() < dt * 1.5:
+		if not pressure and f.thr == null and d > 190 and f.inv.size() < 4 and _near_pickable(f) != null and randf() < dt * 1.5:
 			I.q = true
 			return I
 	if can_finish(f, o) and randf() < dt * (3.0 if f.bkey == "chameleon" else 1.2):
@@ -1429,8 +1474,11 @@ func ai_input(f, o, dt: float) -> Dictionary:
 	if o.shield_t > 0: return I
 	# Use the visible motion at startup to estimate whether contact is possible.
 	var toward := signf(o.x - f.x)
-	var edge: float = (Sea.DECK_L + 14 if map == "ship" else 50.0)
-	var room: float = f.x - edge if toward > 0 else W - edge - f.x
+	var room := _retreat_room(f, toward)
+	var brake := 30.0 + maxf(0, -f.vx * toward) * .07
+	var safe_back: bool = room > brake and d < 170 and not pressure and f.y >= 0
+	if pressure and ai.mode in ["bait", "antiair"]:
+		ai.mode = ""; ai.mode_t = 0.0; ai.cd = 0.0
 	var armed: bool = f.wp != null
 	var reach: float = (D.WP[f.wp.type].r if armed else 68.0) * (1.25 if f.boss else 1.0) + 24.0
 	var kick_reach: float = 93.0 * (1.25 if f.boss else 1.0) + 24.0
@@ -1444,7 +1492,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 	var guard: bool = o.st == "block" and o.t > .55
 	var can_grab: bool = grounded and f.grab_cd <= 0 and o.st != "hurt" and not o.hidden
 	var no_blk: bool = no_block or ai.counter > 0 or b_cont >= 1.25 or f.y < 0
-	if not no_blk and ai.blk > 0:
+	if not no_blk and ai.blk > 0 and not pressure:
 		ai.blk -= dt
 		I.b = true
 		return I
@@ -1491,7 +1539,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 			"antiair":
 				if o.y < -15 and o.vy > -260 and kick: I.kp = true
 			"bait":
-				if room > 42 and ai.mode_t > .23: I[aw] = true
+				if safe_back and ai.mode_t > .23: I[aw] = true
 				elif whiff and (jab or kick):
 					I.pp = jab; I.kp = not jab
 		if I.pp or I.kp or I.gb:
@@ -1500,34 +1548,37 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		ai.mv = "none"
 		return I
 	if ai.cd <= 0:
-		ai.cd = Dd.iv * randf_range(.75, 1.25)
+		ai.cd = Dd.iv * randf_range(.75, 1.25) * (.65 if pressure else 1.0 - .25 * heat)
 		ai.mv = "none"
 		var roll := randf()
 		var pr: Dictionary = brain.predict(Brain.dist_bucket(d)) if d < 275 else {}
 		var response := ""
 		# Make room for a retreat, never walk backwards into a wall or off the ship.
 		var behind: bool = timer < 10 and f.hp / f.hpmax < o.hp / o.hpmax
-		var retreat: bool = room > 82 and d < 158 and not guard and not behind
+		var retreat: bool = safe_back and room > 82 and d < 158 and not guard and not behind
 		var special: bool = f.en >= 100 and d < 215 and o.y > -55
-		if guard and can_grab and d < 165 and roll < Dd.agg:
+		if guard and can_grab and d < 165 and (pressure or roll < Dd.agg):
 			response = "grab"
 		elif guard and jab and not armed:
 			response = "punch"
 		elif behind and d > 130:
 			response = "special" if special else "rush"
-		elif not pr.is_empty() and randf() < Dd.lrn * clampf(pr.conf * 1.5, 0, 1):
+		elif pressure and d >= 275:
+			response = "rush"
+		elif not pr.is_empty() and (pressure or randf() < Dd.lrn * clampf(pr.conf * 1.5 + .6 * heat, 0, 1)):
 			var allowed = func(r: String) -> bool:
 				match r:
-					"block": return not no_blk and not guard and d < 155
+					"block": return not pressure and not no_blk and not guard and d < 155
 					"back", "bait": return retreat
 					"special": return special
 					"grab": return can_grab and d < 150 and (guard or pr.best == "b")
 					"punch": return jab
 					"kick": return kick
-					"antiair": return d < 180 and (o.y < -15 or pr.best == "j")
+					"antiair": return not pressure and d < 180 and (o.y < -15 or pr.best == "j")
+					"rush": return not (jab or kick)
 				return true
 			_ai_close_pending(f, o)
-			response = brain.choose(pr, Dd.eps, allowed, Brain.features(pr.p, f, o, room))
+			response = brain.choose(pr, Dd.eps, allowed, Brain.features(pr.p, f, o, maxf(room, 0), quiet, heat))
 			ai.read = pr.best
 			ai.pend = {p=pr.p, resp=response, t=.9, hf=f.hp, ho=o.hp}
 		elif special and roll < .6:
@@ -1563,7 +1614,9 @@ func ai_input(f, o, dt: float) -> Dictionary:
 				ai.mode = response
 				ai.mode_t = .48 if response in ["bait", "antiair"] else .7
 				ai.mv = aw if response == "bait" else ("none" if response == "antiair" else tw)
-	if ai.mv == aw and room < 40: ai.mv = "none"
+	if ai.mv == aw and not safe_back:
+		ai.mv = "none"
+		ai.cd = minf(ai.cd, Dd.iv * .35)
 	if ai.mv == tw and (jab or kick) and ai.mode == "":
 		ai.mv = "none"
 		ai.cd = minf(ai.cd, Dd.iv * .45)
@@ -1624,7 +1677,6 @@ func start_round() -> void:
 	round_winner = -1
 	hitstop = 0.0; slow = 0.0; shake = 0.0; white = 0.0; blur.t = 0.0
 	quake = {}; shock = []; flash_t = 0.0
-	block_was = false; move_was = 0
 	var keep = [F[0].ul, F[1].ul] if round_n > 1 else [0.0, 0.0]
 	reset_fighters()
 	F[0].ul = keep[0]; F[1].ul = keep[1]
@@ -1868,26 +1920,9 @@ func step(dt: float) -> void:
 	var pi = raw
 	if not fight or cut_combo or (cut != null and cut.a == F[0]):
 		pi = none
-	# learning: log the player's choices
 	var a = F[0]
 	var b = F[1]
-	if fight and cut == null and fin == null and grab == null and a.st not in ["hurt", "ko"] and not mp_playing:
-		var dist = Brain.dist_bucket(absf(a.x - b.x))
-		var ev = ""
-		if pi.gb and a.grab_cd <= 0: ev = "g"
-		elif pi.pp: ev = "p"
-		elif pi.kp: ev = "k"
-		elif pi.sp and a.en >= 100: ev = "s"
-		elif pi.up and a.y >= 0: ev = "j"
-		elif pi.b and not block_was: ev = "b"
-		else:
-			var mv = (1 if pi.r else 0) - (1 if pi.l else 0)
-			if mv != 0 and mv != move_was and a.atk == "":
-				ev = "a" if (mv > 0) == (b.x > a.x) else "r"
-			move_was = mv
-		if ev != "" and (a.atk == "" or (ev in ["p", "k"] and a.atk in ["p", "k"] and a.t > a.A.a0 and a.buf == "")):
-			brain.learn(ev, dist)
-	block_was = pi.b
+	var observe: bool = fight and not mp_playing and cut == null and grab == null and fin == null
 	if raw.pp: a.last_p = clk
 	if raw.bs: a.last_b = clk
 	if mp_playing: _watch(dt)
@@ -1909,6 +1944,8 @@ func step(dt: float) -> void:
 		var cr = raw2 if (mp_playing and cut.d == b) else raw
 		cut_step(dt, cr.pp, cr.bs)
 	upd(a, b, pi, dt)
+	if observe and not a.overboard and a.hp > 0:
+		_observe_player(a, b, dt)
 	upd(b, a, ii, dt)
 	_separate(a, b)
 	if fight and cut == null and grab == null and fin == null:

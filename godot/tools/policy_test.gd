@@ -16,7 +16,19 @@ func run() -> void:
 		quit(1)
 		return
 	var model = brain.policy
-	check(model.meta.rounds == 1000 and model.meta.decisions > 0, "completed training series")
+	var meta = model.meta
+	check(meta.rounds == 3000 and meta.base_rounds == 1000 and meta.added_rounds == 2000
+		and meta.base_sha256 == FileAccess.get_sha256("res://tools/policy_1000.json"), "training continued from the released checkpoint")
+	var stats = meta.new_results
+	check(meta.new_decisions > 0 and stats.wins + stats.losses + stats.draws == 2000, "completed training series")
+	check(model.hidden.any(func(row): return row[18] != 0 and row[19] != 0), "learned weights for both new inputs")
+	var cold := 0
+	var hot := 0
+	seed(3121)
+	for i in 1000:
+		if brain.sample_response({"kick":.2, "punch":0.0}, 0.0) == "punch": cold += 1
+		if brain.sample_response({"kick":.2, "punch":0.0}, 1.0) == "punch": hot += 1
+	check(hot > cold + 100 and hot < 400, "higher temperature diversifies close choices without erasing preferences")
 	var p = fighter.new(0, 0)
 	var b = fighter.new(1, 5)
 	var pr = brain.predict("n")

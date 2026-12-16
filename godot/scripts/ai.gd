@@ -29,7 +29,7 @@ var lessons = 0    # answers learned from multiplayer
 var _obs = {}      # per watched side: {a, t, hp_self, hp_other, resp}
 
 const POLICY := "res://ai/policy.json"
-const INPUTS := 18
+const INPUTS := 20
 const HIDDEN := 12
 var policy := {}
 
@@ -198,7 +198,7 @@ func watch_tick(dt: float, hp: Dictionary, other_of: Dictionary) -> void:
 # The last coefficient in each row is the bias. Old builds and missing
 # or incompatible policy files still work with just the adaptive table.
 static func valid_policy(model: Dictionary) -> bool:
-	if model.get("version") != 1 or model.get("responses") != RESP: return false
+	if model.get("version") != 2 or model.get("responses") != RESP: return false
 	var hidden = model.get("hidden")
 	var output = model.get("output")
 	if not hidden is Array or hidden.size() != HIDDEN: return false
@@ -211,14 +211,14 @@ static func valid_policy(model: Dictionary) -> bool:
 				if typeof(w) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(w): return false
 	return true
 
-static func features(probs: Dictionary, f, o, room: float) -> Array:
+static func features(probs: Dictionary, f, o, room: float, quiet := 0.0, heat := 0.0) -> Array:
 	var x := []
 	for a in ACTS: x.append(probs.get(a, 0.0))
 	x.append_array([absf(o.x - f.x) / 140.0 - 1.0,
 		clampf((f.vx - o.vx) * signf(o.x - f.x) / 400.0, -1, 1),
 		clampf((f.y - o.y) / 160.0, -1, 1), minf(room / 160.0, 1.0),
 		float(o.st == "block"), float(o.st == "hurt"), float(o.atk != ""),
-		float(f.wp != null), f.hp / f.hpmax, o.hp / o.hpmax])
+		float(f.wp != null), f.hp / f.hpmax, o.hp / o.hpmax, quiet, heat])
 	return x
 
 static func dot(row: Array, x: Array) -> float:
@@ -231,7 +231,22 @@ func activate(x: Array) -> Array:
 	for row in policy.hidden: h.append(tanh(dot(row, x)))
 	return h
 
-## Best response to a predicted distribution. eps = exploration rate.
+# Temperature affects the choice between viable actions, never their legality.
+# Subtracting the best score keeps the exponential finite even for a sharp policy.
+static func sample_response(scores: Dictionary, heat: float) -> String:
+	var peak: float = scores.values().max()
+	var temperature := lerpf(.035, .15, clampf(heat, 0, 1))
+	var total := 0.0
+	for r in scores:
+		scores[r] = exp((scores[r] - peak) / temperature)
+		total += scores[r]
+	var draw := randf() * total
+	for r in scores:
+		draw -= scores[r]
+		if draw <= 0: return r
+	return scores.keys().back()
+
+## Condition the network on the prediction and the pace of the current exchange.
 func choose(pr: Dictionary, eps: float, allowed: Callable, x: Array) -> String:
 	var opts: Array = []
 	for r in RESP:
@@ -242,19 +257,24 @@ func choose(pr: Dictionary, eps: float, allowed: Callable, x: Array) -> String:
 	if randf() < eps:
 		return opts[randi() % opts.size()]
 	var h := activate(x) if not policy.is_empty() else []
-	var best: String = opts[0]
-	var bv = -INF
+	var scores := {}
+	var heat: float = x[-1]
+	var attack_prob := 0.0
+	for a in ["p", "k", "s"]: attack_prob += pr.p.get(a, 0.0)
 	for r in opts:
 		var v = 0.0
 		for a in pr.p:
 			v += float(pr.p[a]) * float(q.get(a, {}).get(r, 0.0))
 		if not h.is_empty():
 			v = lerpf(v, dot(policy.output[RESP.find(r)], h), .75)
-		v += randf() * 0.05
-		if v > bv:
-			bv = v
-			best = r
-	return best
+		# Favor quick interrupts against repeated attacks and answers to a habitual guard or jump.
+		if heat > .35:
+			var risk := heat * attack_prob
+			if r == "punch": v += .24 * risk
+			if r == "grab": v += .3 * heat * pr.p.get("b", 0.0)
+			if r == "antiair": v += .25 * heat * pr.p.get("j", 0.0)
+		scores[r] = v
+	return sample_response(scores, heat)
 
 ## Online Q update with the observed outcome of a response.
 func reward(pred_p: Dictionary, resp: String, r: float, alpha: float) -> void:

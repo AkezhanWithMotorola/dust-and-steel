@@ -3,10 +3,11 @@ extends "res://scripts/game.gd"
 ## godot --headless tools/train_policy.tscn -- evaluate
 ## Run the actual duel step without rendering, matchmaking, rewards or profile writes.
 const DT := 1.0 / 60.0
-const STYLES := ["masher", "kicker", "turtle", "jumper", "rusher", "mixed"]
-const TRAIN_SEED := 73001
+const STYLES := ["masher", "kicker", "turtle", "jumper", "rusher", "mixed", "patient", "switch"]
+const BASE := "res://tools/policy_1000.json"
+const TRAIN_SEED := 75001
 const TEST_SEED := 91001
-const ROUNDS := 1000
+const ROUNDS := 2000
 const TEST_ROUNDS := 240
 
 class Learner extends Brain:
@@ -19,27 +20,28 @@ class Learner extends Brain:
 	func _init() -> void:
 		super(false)
 
-	func initialize_weights() -> void:
+	func load_checkpoint() -> bool:
+		var model = Save.load_json(BASE)
+		if model.get("version") != 1 or model.get("meta", {}).get("rounds") != 1000:
+			return false
+		# Zero weights for inactivity and heat leave all prior scores intact.
+		if not model.get("hidden") is Array: return false
+		for row in model.hidden:
+			if not row is Array or row.size() != 19: return false
+			row.insert(18, 0.0)
+			row.insert(19, 0.0)
+		model.version = 2
+		if not valid_policy(model): return false
+		policy = model
 		rng.seed = TRAIN_SEED
-		training = true
-		policy = {version=1, responses=RESP, hidden=[], output=[]}
-		for i in HIDDEN:
-			var row := []
-			for j in INPUTS: row.append(rng.randf_range(-.35, .35))
-			row.append(0.0)
-			policy.hidden.append(row)
-		for r in RESP:
-			var row := []
-			row.resize(policy.hidden.size() + 1)
-			row.fill(0.0)
-			policy.output.append(row)
+		return true
 
 	func save() -> void:
 		pass
 
 	func choose(pr: Dictionary, eps: float, allowed: Callable, x: Array) -> String:
 		sample = x
-		return super(pr, maxf(eps, .48 - .35 * games / ROUNDS) if training else eps, allowed, x)
+		return super(pr, maxf(eps, .30 - .24 * games / ROUNDS) if training else eps, allowed, x)
 
 	func reward(pred_p: Dictionary, resp: String, r: float, alpha: float) -> void:
 		super(pred_p, resp, r, alpha)
@@ -56,7 +58,7 @@ class Learner extends Brain:
 		var x: Array = event[0]
 		var h := activate(x)
 		var out: Array = policy.output[event[1]]
-		var rate := .018 / (1.0 + updates / 4000.0)
+		var rate := .007 / (1.0 + updates / 12000.0)
 		var step_size := rate * clampf(event[2] - dot(out, h), -1.5, 1.5)
 		for i in h.size():
 			var delta: float = step_size * out[i] * (1.0 - h[i] * h[i])
@@ -78,13 +80,18 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args == PackedStringArray(["train"]):
 		brain = Learner.new()
-		brain.initialize_weights()
+		if not brain.load_checkpoint():
+			push_error("Invalid base policy")
+			get_tree().quit(1)
+			return
+		brain.training = true
 		var result := run_duels(ROUNDS, TRAIN_SEED)
 		if result.is_empty() or brain.updates == 0:
 			get_tree().quit(1)
 			return
-		brain.policy.meta = {rounds=ROUNDS, seed=TRAIN_SEED, hz=60, styles=STYLES,
-			decisions=brain.updates, results=result}
+		brain.policy.meta = {rounds=1000 + ROUNDS, base_rounds=1000, added_rounds=ROUNDS,
+			base_sha256=FileAccess.get_sha256(BASE), seed=TRAIN_SEED, hz=60, styles=STYLES,
+			decisions=int(brain.policy.meta.decisions) + brain.updates, new_decisions=brain.updates, new_results=result}
 		if not Brain.valid_policy(brain.policy):
 			get_tree().quit(1)
 			return
@@ -96,10 +103,10 @@ func _ready() -> void:
 		file.close()
 		print("TRAINED ", brain.policy.meta)
 	elif args == PackedStringArray(["evaluate"]):
-		for variant in ["table", "neural"]:
+		for variant in ["base_1000", "trained_3000"]:
 			brain = Learner.new()
-			if variant == "table": brain.policy = {}
-			elif brain.policy.is_empty():
+			if (variant == "base_1000" and not brain.load_checkpoint()) or brain.policy.is_empty() or (
+				variant == "trained_3000" and brain.policy.get("meta", {}).get("rounds") != 3000):
 				get_tree().quit(1)
 				return
 			var result := run_duels(TEST_ROUNDS, TEST_SEED)
@@ -114,7 +121,10 @@ func _ready() -> void:
 	get_tree().quit()
 
 func run_duels(count: int, base: int) -> Dictionary:
-	var result := {wins=0, losses=0, draws=0, frames=0}
+	last_fall = -1
+	last_corner = -1
+	var result := {wins=0, losses=0, draws=0, frames=0, wins_by_style={}}
+	for key in STYLES: result.wins_by_style[key] = 0
 	var arenas: Array = D.MAP_IDS + ["ship"]
 	var heroes: Array = D.roster(0)
 	var rivals: Array = D.roster(1)
@@ -147,7 +157,9 @@ func run_duels(count: int, base: int) -> Dictionary:
 			push_error("Incomplete duel %d, phase %s" % [i, ph])
 			return {}
 		if round_winner < 0: result.draws += 1
-		elif round_winner == 1: result.wins += 1
+		elif round_winner == 1:
+			result.wins += 1
+			result.wins_by_style[style] += 1
 		else: result.losses += 1
 		if (i + 1) % 100 == 0: print(i + 1, " duels ", result)
 	return result
@@ -158,6 +170,9 @@ func _read_input() -> Dictionary:
 	var b = F[1]
 	var toward := "r" if p.x < b.x else "l"
 	var d := absf(p.x - b.x)
+	if style == "patient" or (style == "switch" and now < 4.0):
+		input.b = style == "patient" and fmod(now, 3.0) > 1.5
+		return input
 	decision -= DT
 	if p.st == "hurt":
 		hold = ""
