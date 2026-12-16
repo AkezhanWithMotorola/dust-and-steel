@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds every version of Dust and Steel. Needs Godot 4.3+ with export templates installed.
+# Builds every version of Dust and Steel. Needs Godot 4.8 with export templates installed.
 #   GODOT=/Applications/Godot.app/Contents/MacOS/Godot ./build.sh [poki|web|android|desktop|all]
 # Android also needs: Java 17 + Android SDK set in Godot (Editor Settings → Export → Android).
 set -euo pipefail
@@ -24,7 +24,7 @@ if [[ $what == android || $what == all ]]; then
   # the external disk can be mounted under a different name ("Untitled", "Untitled 1"…): point the
   # Android template, SDK and JDK paths at wherever this checkout is right now
   ROOT="$(cd .. && pwd)"
-  for f in export_presets.cfg ../_godot_tmp/editor_data/editor_settings-4.3.tres; do
+  for f in export_presets.cfg ../_godot_tmp/editor_data/editor_settings-4.8.tres; do
     [[ -f "$f" ]] && sed -i '' -E "s#\"/Volumes/[^\"]*/dust-and-steel/#\"$ROOT/#g" "$f"
   done
   # apksigner needs Java on PATH

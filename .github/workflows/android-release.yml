@@ -28,7 +28,7 @@ permissions:
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
   PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
-  GODOT_VERSION: "4.3"
+  GODOT_VERSION: "4.8"
 
 jobs:
   prepare:
@@ -92,6 +92,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # Godot 4.8 exports against Android 16 (API 36) and checks that these SDK packages are installed.
+      - name: Install the Android SDK packages Godot needs
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" "platforms;android-36" > /dev/null
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: cache
         with:
@@ -108,8 +111,8 @@ jobs:
           curl -fsSL --retry 4 -o editor.zip "${BASE}_linux.x86_64.zip"
           curl -fsSL --retry 4 -o templates.tpz "${BASE}_export_templates.tpz"
           sha512sum --check <<'SUMS'
-          fd52bb4ba8acc30ca5accd1c566d470ad7282f891ccc0995dfafabcf92bcf76280ce182bf9d80ebd885f3ed2165d01e1fc3f2928436b15498dfbd98656c2a45a  editor.zip
-          476366caf0fd45a8f24136cf9cf1dc0bc2b96f7c82d53e5f82200b55aefd07b286d283fd6f1ce29e0de70648c5a51d3b12f96c6d4fafd4e8c4878ecda6406d6a  templates.tpz
+          3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b  editor.zip
+          1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307  templates.tpz
           SUMS
           unzip -qo editor.zip
           mv "Godot_v$GODOT_VERSION-stable_linux.x86_64" godot

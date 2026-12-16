@@ -1,6 +1,6 @@
 # Dust and Steel / Пыль и сталь — Godot 4
 
-Godot 4.3+ port of the HTML fighting game (`../index.html`). One project builds every version:
+Godot 4.8 port of the HTML fighting game (`../index.html`). One project builds every version:
 
 | Preset | What | Output |
 |---|---|---|
@@ -16,7 +16,7 @@ The bot estimates where a moving fighter will be at contact. It can step in agai
 Footsteps follow the distance travelled. A change of direction reverses the stride, and the knees absorb landings. Pausing a solo fight freezes the camera, including any impact shake. The menu layout and controls stay the same.
 
 ## Build
-1. Install Godot 4.3+ and its export templates (Editor → Manage Export Templates).
+1. Install Godot 4.8 and its export templates (Editor → Manage Export Templates).
 2. For Android: Java 17 + Android SDK, set in Editor Settings → Export → Android. Godot creates a debug keystore; for Google Play set a release keystore in the Android preset.
 3. Run:
 ```bash
@@ -61,7 +61,7 @@ Or open `project.godot` in the editor → Project → Export.
 - Instead of weapons, throwables fall: knives (×3), shuriken (×3), bombs (×2). Pick one up and press Punch to throw it at the boss.
 - The boss does not fall when beaten: it laughs and runs out of the arena.
 - Test: `godot --fixed-fps 60 --path . -s tools/boss_test.gd`
-- A copy of Godot 4.3 lives next to the project: `../_godot_tmp/Godot.app`
+- A copy of Godot lives next to the project: `../_godot_tmp/Godot.app`
 
 ## Stereo
 Every sound is played where it happens (fighter, projectile, campfire, lava) and follows its source while it plays,
@@ -384,6 +384,14 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   - the switch, levels and memory files;
   - the menu row fading for the AI;
   - no mixing of levels over LAN.
+
+## Godot 4.8 and the Godot splash screen (1.17.0)
+- The project runs on **Godot 4.8** (was 4.3). It opened without changes; Godot 4.8 adds a `.uid` file next to each script and shader, and they are kept in git.
+- **Boot splash:** the standard "Godot Engine" logo on Godot's grey, shown for at least 1.5 s at start (`application/boot_splash/minimum_display_time`).
+- **Android:** built with the 4.8 templates, target API 36 (Android 16), minimum API 24. Exporting needs Android SDK **build-tools 36.1.0** and **platforms;android-36**; the release workflow installs them.
+- The release workflow downloads Godot 4.8 and checks its SHA-512 sums.
+- `build.sh` and local builds need Godot 4.8 and its export templates.
+- Every test passes on 4.8 (`nn`, `smoke`, `flow`, `feature`, `sea`, `boss`, `arena`, `lose`, `roster`, `fin`, `extra`, `new`, `spec`, `foe`), and so do the four LAN modes (duel, `old`, co-op, host leaving).
 
 ## Checking duel flow
 
