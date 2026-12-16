@@ -599,8 +599,8 @@ func do_hit(f, o) -> void:
 
 ## Against a wall the victim has nowhere to fly, so the attacker recoils instead: no endless pinning.
 func _wall_push(f, o, A: Dictionary) -> void:
-	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
-	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
+	var lo := _arena_edge()
+	var hi := W - lo
 	var pinned: bool = (f.face < 0 and o.x <= lo + 8) or (f.face > 0 and o.x >= hi - 8)
 	if pinned and f.y >= -10:
 		f.vx = -f.face * A.kb * .55
@@ -654,8 +654,8 @@ func _separate(a, b) -> void:
 		return
 	if a.st == "ko" or b.st == "ko" or b.st == "flee" or b.st == "float" or fin != null or b.hidden or grab != null or a.overboard or b.overboard:
 		return
-	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
-	var hi: float = Sea.DECK_R - 14 if map == "ship" else 910.0
+	var lo := _arena_edge()
+	var hi := W - lo
 	var s: float = signf(dx) if absf(dx) > .01 else (1.0 if a.x < (lo + hi) / 2 else -1.0)
 	var mid: float = clampf((a.x + b.x) / 2, lo + hw, hi - hw)
 	a.x = mid - s * hw
@@ -748,6 +748,52 @@ func _pick_fall(o, thrown: bool) -> void:
 	o.spin_a = 0.0
 	if s == 4: o.koV = 3.4   # hits the ground hard enough to bounce twice
 
+const FALL_LENGTH := 165.0
+const WIN_GAP := 140.0
+
+func _arena_edge() -> float:
+	return Sea.DECK_L + 14.0 if map == "ship" else 50.0
+
+# Pick a compatible pose once. Moving the feet every time the angle changes
+# made a bouncing body slide through the winner and across the deck rail.
+func _align_fall(f) -> void:
+	var edge := _arena_edge()
+	var travel: float = f.vx * (f.throw_t if f.throw_t > 0 else .55)
+	var left := minf(f.x, f.x + travel) - edge
+	var right := W - edge - maxf(f.x, f.x + travel)
+	if minf(left, right) >= FALL_LENGTH: return
+	var inward := 1.0 if left < right else -1.0
+	if f.ko_style == 2 or -f.face * f.ko_dir() != inward:
+		f.ko_style = 1 if f.face == inward else 0
+
+func _winner_retreat(f, o, dt: float) -> void:
+	if f.y < 0: return
+	f.vx = 0.0
+	if o.st != "ko" or o.overboard or f.sp.get("backed", false): return
+	var head: float = o.x - o.face * o.ko_dir() * FALL_LENGTH
+	var left := minf(o.x, head)
+	var right := maxf(o.x, head)
+	var edge := _arena_edge()
+	var away := -1.0 if f.x < (left + right) * .5 else 1.0
+	if left - edge < WIN_GAP: away = 1.0
+	elif W - edge - right < WIN_GAP: away = -1.0
+	var target := left - WIN_GAP if away < 0 else right + WIN_GAP
+	var remaining: float = (target - f.x) * away
+	if remaining <= .5:
+		if o.ko_land and absf(o.vx) < 20: f.sp.backed = true
+		return
+	f.t = 0.0
+	f.face = -away
+	if (f.x - (left + right) * .5) * away < 0 and not f.sp.get("hopped", false):
+		# Trapped on the short side. Cross once, then finish on foot.
+		f.sp.hopped = true
+		f.vy = -720.0
+		f.vx = away * minf(500.0, remaining / .75)
+		sfx("whoosh", f, -8.0)
+	else:
+		f.vx = away * minf(250.0, remaining / maxf(dt, .001))
+		if randf() < dt * 6: puff(f.x, 1)
+
 func knock_out(f, o) -> void:
 	if o.st == "ko" or o.st == "flee":
 		return
@@ -786,6 +832,7 @@ func knock_out(f, o) -> void:
 		if o.ko_style == 3:   # knees buckle: the blow does not lift it, it sinks where it stands
 			o.vx = f.face * 70
 			o.vy = 0.0
+	_align_fall(o)
 
 func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.overboard:
@@ -866,7 +913,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		f.steam = false
 		parts.append({x=f.hand_pos.x, y=GY + f.y - 210, vx=-f.face * 20, vy=-40.0, l=.8, t=0.0, c=Color(1, 1, 1, .33), cl=5.0, k="cloud"})
 	# breaker: escape a combo with Block, costs half the special bar
-	if f.st == "hurt" and I.get("bs", false) and f.chain >= 2 and f.en >= 50 and o.st != "ko":
+	if I.get("bs", false) and _can_break(f, o):
 		f.en -= 50; f.chain = 0
 		f.face = 1.0 if o.x > f.x else -1.0
 		set_st(f, "parry")
@@ -896,14 +943,16 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			else:
 				f.spin_a = 0.0
 		f.koA += f.koV * dt
-		if f.koA >= 1.5:
+		if f.y < 0 or f.vy < 0:
+			f.koA = minf(f.koA, 1.45)
+		elif f.koA >= 1.5:
 			f.koA = 1.5
 			if f.koV > 1.2:
 				f.koV = -f.koV * (.6 if f.ko_style == 4 else .32)
 				if not f.ko_land:
 					f.ko_land = true
 					f.t = 0.0
-				puff(f.x - f.face * 60, 10)
+				puff(f.x - f.face * f.ko_dir() * 60, 10)
 				sfx("thud", f)
 				shake = max(shake, 8.0)
 			else:
@@ -994,29 +1043,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	elif f.st == "ult":
 		f.vx = 0.0
 	elif f.st == "win":
-		if f.y >= 0: f.vx = 0.0
-		# never stand on a fallen body: step back first, facing it, then celebrate
-		# a body on the ground stretches from the feet to the head: measure to the nearest point of it
-		var head_x: float = o.x - o.face * o.ko_dir() * 150.0 * clampf(o.koA / 1.4, 0, 1)
-		var bmin: float = min(o.x, head_x)
-		var bmax: float = max(o.x, head_x)
-		var gap: float = 0.0 if (f.x > bmin and f.x < bmax) else min(absf(f.x - bmin), absf(f.x - bmax))
-		if o.st == "ko" and gap < 140 and f.y >= 0 and not f.sp.get("backed", false):
-			var away = -1.0 if (bmin + bmax) / 2 > f.x else 1.0
-			var room = (f.x > 70.0) if away < 0 else (f.x < 890.0)
-			if room:
-				f.vx = away * 230.0
-				f.face = -away
-				f.t = 0.0
-				if randf() < dt * 6: puff(f.x, 1)
-			else:
-				# stuck between the wall and the body: hop over it to the open side
-				f.vy = -720.0
-				f.vx = -away * 330.0
-				f.t = 0.0
-				sfx("whoosh", f, -8.0)
-		elif o.st == "ko" and gap >= 140 and o.koA > 1.2:
-			f.sp["backed"] = true
+		_winner_retreat(f, o, dt)
 		if (f.win_v == 1 or f.win_v == 4) and f.y >= 0 and f.t > .3:
 			f.hop_t -= dt
 			if f.hop_t <= 0:
@@ -1066,9 +1093,9 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			f.face = want
 		if I.get("fin", false) and gr and can_finish(f, o):
 			start_finish(f, o)
-		elif I.get("gb", false) and gr and f.grab_cd <= 0 and grab == null and cut == null and fin == null and ph == "fight" and o.y >= 0 and o.shield_t <= 0 and not (o.st in ["ko", "ult", "grabbed", "fin_d"]) and not o.hidden and absf(o.x - f.x) < 92:
+		elif I.get("gb", false) and _can_grab(f, o):
 			start_grab(f, o)
-		elif I.get("ul", false) and f.ul >= 100 and gr and ph == "fight" and cut == null and not ult_used and o.shield_t <= 0 and o.st != "ko":
+		elif I.get("ul", false) and _can_ultra(f, o):
 			start_ult(f, o)
 		elif I.get("b", false) and gr:
 			if f.st != "block": set_st(f, "block")
@@ -1115,10 +1142,16 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 			f.x = clampf(f.x, 50, 910)
 	_hazard_check(f, o)
 	if f.st == "ko":
-		# Make room progressively as the body tips over. A fixed bound used
-		# to snap the feet 165 pixels away from the wall in a single frame.
-		var inset := 50.0 + 165.0 * sin(clampf(f.koA, 0, PI / 2))
-		f.x = maxf(f.x, inset) if f.face * f.ko_dir() > 0 else minf(f.x, W - inset)
+		# Knockback can still cause a live ring-out. Once the result is
+		# settled, the rail is a hard stop just like any other wall.
+		var edge := _arena_edge() if ph != "fight" else 50.0
+		var facing_left: bool = f.face * f.ko_dir() > 0
+		var lo := edge + (FALL_LENGTH if facing_left else 0.0)
+		var hi := W - edge - (0.0 if facing_left else FALL_LENGTH)
+		var stop := clampf(f.x, lo, hi)
+		if stop != f.x:
+			f.x = stop
+			f.vx = 0.0
 	if f.advance_stride(dt) and f.st == "walk":
 		sfx("step_boss" if f.boss else "step", f, -4.0)
 	var tg: Dictionary = f.target(grab != null and grab.ph == "crush")
@@ -1363,7 +1396,7 @@ func _observe_player(p, bot, dt: float) -> void:
 # Braking distance plus one slow frame. Don't retreat onto a hazard or
 # lose the last stretch of deck, even with a temporary speed boost.
 func _retreat_room(f, toward: float) -> float:
-	var edge: float = Sea.DECK_L + 14 if map == "ship" else 50.0
+	var edge := _arena_edge()
 	var room: float = f.x - edge if toward > 0 else W - edge - f.x
 	for prop in props:
 		if not prop.hz or prop.broken: continue
@@ -1811,6 +1844,8 @@ func end_round(w: int, why: String) -> void:
 func toggle_pause() -> void:
 	if ph == "menu" or ph == "over" or ph == "sel" or loading != null:
 		return
+	# Consume presses made under the pause card, including the resume key.
+	if paused or ui.pause.visible: _read_input()
 	if mp_playing:
 		# the other player keeps playing: the pause card only offers to leave
 		if ui.pause.visible: ui.hide_all()
@@ -1853,6 +1888,10 @@ func _read_input() -> Dictionary:
 		kp=e.call("kick"), sp=e.call("special"), ul=e.call("ultra"), q=e.call("swap"), gb=e.call("grab"),
 		fin=(held.block and e.call("punch")) or (held.punch and e.call("block"))}
 	prev = held.duplicate()
+	if paused or (mp_playing and ui.pause.visible):
+		# Keep physical history for edge detection, send neutral controls to the host.
+		for a in acts: held[a] = false
+		return _empty_input()
 	return I
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -2140,7 +2179,7 @@ func _process(delta: float) -> void:
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
 		cine += ((1.0 if in_cine else 0.0) - cine) * (1.0 - exp(-rdt * 7))
 		obj_a += ((0.0 if c != null else 1.0) - obj_a) * (1.0 - exp(-rdt * 5))
-		var hide_pad: bool = grab != null or fin != null or ph in ["boss_in", "voyage"]
+		var hide_pad: bool = grab != null or fin != null or ph in ["boss_in", "voyage", "end"] or not sea.falling.is_empty()
 		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * (1.0 - exp(-rdt * 7))
 		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * (1.0 - exp(-rdt * 7))
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else (F[0].x + F[1].x) / 2)
@@ -2792,7 +2831,7 @@ func _make_props(m: String) -> Array:
 	return out
 
 func _near_pickable(f):
-	if f.y < 0:
+	if f.y < 0 or f.inv.size() >= 4:
 		return null
 	var best = null
 	var bd = 64.0
@@ -3378,9 +3417,11 @@ func can_finish(f, o) -> bool:
 		return false
 	if o.hp <= 0 or o.hp > o.hpmax * D.FIN_HP or o.shield_t > 0 or o.hidden or f.hidden:
 		return false
-	if o.st in ["ko", "ult", "grabbed", "rise", "fin_d", "flee"] or f.st in ["ko", "hurt", "ult", "grab", "fin", "rise"]:
+	if f.hp <= 0 or f.overboard or o.overboard or o.st in ["ko", "ult", "grabbed", "rise", "fin_d", "flee"]:
 		return false
-	return absf(o.x - f.x) < 150 and o.y > -10 and f.y > -10
+	if f.st not in ["idle", "walk", "block"] and not (f.st == "atk" and f.combo == 0 and f.atk in ["p", "k", "w"]):
+		return false
+	return absf(o.x - f.x) < 150 and o.y > -10 and f.y >= 0
 
 func start_finish(f, o) -> void:
 	Haptics.play("finisher")
@@ -3946,6 +3987,7 @@ func _fin_kill(a, d) -> void:
 	set_st(d, "ko")
 	d.koA = 0.0; d.koV = 2.5; d.ko_land = false
 	_pick_fall(d, false)
+	_align_fall(d)
 	set_st(a, "idle")
 	a.x = clampf(a.x, 50, 910)
 	slow = .9; shake = max(shake, 12.0)
@@ -4172,15 +4214,37 @@ func _send_snap() -> void:
 	sfx_out = []
 	hap_out = []
 
+func _can_break(f, o) -> bool:
+	return f.st == "hurt" and f.chain >= 2 and f.en >= 50 and o.st != "ko" and cut == null
+
+func _can_initiate(f, o) -> bool:
+	return (ph == "fight" and loading == null and cut == null and grab == null and fin == null
+		and f.y >= 0 and f.hp > 0 and o.hp > 0 and f.atk == "" and f.st in ["idle", "walk", "block"]
+		and not f.overboard and not o.overboard and not f.hidden and not o.hidden and o.shield_t <= 0)
+
+func _can_grab(f, o) -> bool:
+	return (_can_initiate(f, o) and f.grab_cd <= 0 and o.y >= 0
+		and o.st not in ["ko", "ult", "grabbed", "fin_d"] and absf(o.x - f.x) < 92)
+
+func _can_ultra(f, o) -> bool:
+	return _can_initiate(f, o) and f.ul >= 100 and not ult_used and o.st != "ko"
+
 ## The buttons a fighter can use right now (the host tells player 2).
 func avail_of(f, o) -> Dictionary:
-	var free: bool = ph == "fight" and not (f.st in ["ko", "hurt", "ult", "flee"]) and grab == null and fin == null
-	var ring: bool = cut != null and cut.stage == "combo" and cut.d == f
+	var live: bool = (ph == "fight" and loading == null and f.hp > 0 and not f.overboard
+		and not o.overboard and not f.hidden and grab == null and fin == null)
+	var ring: bool = live and cut != null and cut.stage == "combo" and cut.d == f
+	var parry: bool = ring and f.wp == null and cut.n < CHT.size() and cut.lock != cut.n
+	var control: bool = live and (cut == null or (cut.stage == "wind" and cut.d == f))
+	var free: bool = control and f.st in ["idle", "walk", "block"] and f.atk == ""
+	var ground: bool = free and f.y >= 0
+	var follow: bool = control and f.atk in ["p", "k"] and f.combo < 2 and f.t > f.A.a0
 	return {
-		left=free, right=free, jump=free and f.y >= 0, punch=free or (ring and f.wp == null), kick=free,
-		block=free or ring, special=free and f.en >= 100, ultra=free and f.ul >= 100 and not ult_used,
-		grab=free and f.grab_cd <= 0, swap=_can_swap(f) and (not f.inv.is_empty() or _near_pickable(f) != null),
-		finish=can_finish(f, o), parry=ring and f.wp == null,
+		left=ground, right=ground, jump=ground, punch=free or parry or (follow and f.wp == null),
+		kick=free or follow, block=ground or (ring and cut.n < CHT.size()) or (control and _can_break(f, o)),
+		special=free and f.en >= 100, ultra=_can_ultra(f, o), grab=_can_grab(f, o),
+		swap=live and _can_swap(f) and (not f.inv.is_empty() or _near_pickable(f) != null),
+		finish=can_finish(f, o), parry=parry,
 	}
 
 ## Buttons of the fighter on this device.

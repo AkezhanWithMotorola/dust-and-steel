@@ -509,7 +509,6 @@ func _build_revive() -> void:
 
 func _draw_pad() -> void:
 	var f = game.F[game.me()]
-	var c = game.cut
 	var av: Dictionary = game.my_avail()
 	for p in _pads:
 		var on = Input.is_action_pressed(p.a)
@@ -526,9 +525,10 @@ func _draw_pad() -> void:
 		if p.a == "ultra":
 			if av.get("ultra", false): fill = Color(1, .24, .18, .53); ring = Color("#ffcf6b")
 			else: fill = Color(1, 1, 1, .05); ring = Color(1, 1, 1, .12)
-		if c != null and c.stage == "combo" and c.d == f:
-			if p.a == "block": fill = Color(1, 1, 1, .4); ring = Color.WHITE
-			if p.a == "punch" and f.wp == null: fill = Color(1, .81, .42, .6); ring = Color.WHITE
+		if p.a == "punch" and av.get("parry", false):
+			fill = Color(1, .81, .42, .6); ring = Color.WHITE
+		if f.st == "hurt" and p.a == "block" and av.get("block", false):
+			fill = Color(1, 1, 1, .4); ring = Color.WHITE
 		pad.draw_circle(p.p, p.r, fill)
 		pad.draw_arc(p.p, p.r, 0, TAU, 40, ring, 2, true)
 		var t: String = p.t

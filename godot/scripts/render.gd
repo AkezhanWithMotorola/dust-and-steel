@@ -482,7 +482,10 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 			if it.type == "gloves": s += " " + str(int(ceil(it.t))) + Lang.t("sec")
 			tags.append(("▸" if i == f.cur else "") + s)
 	if f.boots > 0 and not f.boss: tags.append(Lang.t("boots_t", {n=int(ceil(f.boots))}))
-	tags.append(Lang.t("grab_cd", {n=int(ceil(f.grab_cd))}) if f.grab_cd > 0 else Lang.t("grab_ready"))
+	if f.grab_cd > 0:
+		tags.append(Lang.t("grab_cd", {n=int(ceil(f.grab_cd))}))
+	elif g._can_grab(f, g.F[1 - f.i]):
+		tags.append(Lang.t("grab_ready"))
 	var name_w = bold().get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x + 12
 	var tx = x + name_w if dir > 0 else x + w - name_w
 	var tag_s = " · ".join(PackedStringArray(tags))
@@ -1630,13 +1633,16 @@ static func _boss_fx(g, pn: Pen, now: float) -> void:
 		for s2 in [-1.0, 1.0]:
 			pn.line(p0 + Vector2(s2 * 10, 4), p0 + Vector2(s2 * 10 + leg * s2, 12), Color("#3b7a3e"), 3)
 	# finisher prompt over a low-HP enemy
-	if g.can_finish(g.F[g.me()], g.F[1 - g.me()]):
+	if g.my_avail().get("finish", false):
 		var e = g.F[1 - g.me()]
 		var pulse = .6 + .4 * sin(now * 10.0)
 		var hp2 = Vector2(e.x, GY + e.y - 250)
 		pn.circ(hp2 + Vector2(0, -26), 14 * pulse + 4, Color(.9, .1, .1, .35))
 		text(pn.ci, hp2 + Vector2(0, -26), "☠", 22, Color(1, .9, .9), 0, 3, Color(.3, 0, 0))
-		text(pn.ci, hp2, Lang.t("fin_hint_touch" if g.ui.touch else "fin_hint"), 17, Color(1, .85, .85, .7 + .3 * pulse), 0, 5, Color(.35, 0, 0, .9))
+		var hint := Lang.t("fin_hint_touch" if g.ui.touch else "fin_hint")
+		var margin := bold().get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x * .5 + 12.0
+		hp2.x = clampf(hp2.x, margin, W - margin)
+		text(pn.ci, hp2, hint, 17, Color(1, .85, .85, .7 + .3 * pulse), 0, 5, Color(.35, 0, 0, .9))
 	if g.pilot != null:
 		var p = g.pilot
 		var pos = Vector2(p.x, GY + p.y)
