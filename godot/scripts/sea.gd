@@ -190,7 +190,7 @@ func _ship_event(dt: float) -> void:
 			ship.st = "call"; ship.t = 0.0
 	elif st == "call":
 		ship.t += dt
-		if ship.t > 1.1 and g.ph == "fight" and g.cut == null and g.grab == null and g.fin == null:
+		if ship.t > 1.1 and _live() and g.F[0].hp > 0 and g.F[1].hp > 0:
 			ship.st = "board"; ship.t = 0.0
 			g.ph = "voyage"; g.pT = 0.0
 			voyage_t = 0.0
@@ -297,9 +297,10 @@ func _fish(dt: float) -> void:
 			q.r = atan2(q.vy, q.vx)
 			# a flying fish slaps whoever it meets
 			for f in g.F:
-				if not _live() or f.hidden or f.st == "ko" or f.shield_t > 0:
+				if q.get("slapped", false) or not _live() or f.hidden or f.st == "ko" or f.shield_t > 0:
 					continue
 				if absf(q.x - f.x) < 26 and q.y > GY + f.y - 170 and q.y < GY + f.y - 20 and q.t > .2:
+					q.slapped = true
 					slip(f, signf(q.vx), true)
 					q.vx *= -.3; q.vy = -200
 			if q.y >= GY - 6 and q.vy > 0 and q.x > DECK_L and q.x < DECK_R:
@@ -325,6 +326,7 @@ func _fish(dt: float) -> void:
 				var moving: bool = f.st == "walk" or absf(f.vx) > 60 or f.atk != ""
 				if moving and absf(f.x - q.x) < 22:
 					slip(f, f.face if absf(f.vx) < 30 else signf(f.vx), false)
+					q.slapped = false; q.t = 0.0
 					q.air = true; q.vy = -380.0; q.vx = -signf(f.vx + .01) * 160
 					break
 	fish = fish.filter(func(q): return q.life > 0)
@@ -382,7 +384,9 @@ func _overboard(dt: float) -> void:
 			splash(f.x, 3)
 			g.shake = max(g.shake, 14.0)
 			f.hp = 0.0
-			if g.ph == "fight":
+			if g.ph == "fight" and falling.size() == 2:
+				if g.F[0].hidden and g.F[1].hidden: g.end_round(-1, Lang.t("draw"))
+			elif g.ph == "fight":
 				var w = 1 - f.i
 				g.set_st(g.F[w], "idle")
 				g.end_round(w, Lang.t("ship_drown", {p=g.pname(f)}))

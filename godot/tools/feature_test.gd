@@ -39,6 +39,7 @@ func _run() -> void:
 	game.ui._refresh()
 	await frames(20)
 	_shot("a_select_shop")
+	game.map_mode = "canyon"
 	game.sel = [2, 7]
 	game.ui._on_fight()
 	await until(func(): return game.loading != null)
@@ -52,6 +53,7 @@ func _run() -> void:
 		await process_frame
 	print("loading progress steps: ", seen.size(), " sounds loaded=", root.get_node("Sfx").is_loaded(), " bunty after buy=", game.bunty)
 	await until(func(): return game.ph == "fight")
+	game.boss_plan = {} # the test summons its own boss below
 	var a = game.F[0]
 	var b = game.F[1]
 	print("player weapon: ", a.wp.type if a.wp != null else "none")
@@ -89,13 +91,22 @@ func _run() -> void:
 	print("enemy swing haptic: ", H.played.has("foe_swing"))
 	await until(func(): return b.atk == "", 90)
 	await frames(30)
+	H.stop()
 	H.played.clear()
+	# The first punch may have knocked the player out of reach.
+	a.x = 400.0; b.x = 460.0; b.face = -1.0
+	a.vx = 0.0; a.vy = 0.0; a.y = 0.0
+	b.vx = 0.0; b.vy = 0.0; b.y = 0.0
 	b.seq = ["p", "p"]
 	game.set_st(a, "idle"); a.atk = ""
 	game.start_atk(b, "p", 2)
 	var f0 = Engine.get_process_frames()
-	await until(func(): return b.beat_done, 60)
-	var on_impact: bool = b.t >= b.A.a0 and not H.played.has("foe_swing")
+	var landed = await until(func(): return b.beat_done, 60)
+	var on_impact: bool = landed and b.t >= b.A.a0 and H.played.count("foe_beat2") == 1 and not H.played.has("foe_swing")
+	if not on_impact:
+		push_error("Expected one third-hit beat on contact")
+		quit(1)
+		return
 	print("enemy combo beat: ", H.played, " on impact=", on_impact, " frames=", Engine.get_process_frames() - f0)
 	await until(func(): return b.atk == "", 90)
 	# --- boss
