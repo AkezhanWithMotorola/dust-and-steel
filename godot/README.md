@@ -393,6 +393,27 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - `build.sh` and local builds need Godot 4.8 and its export templates.
 - Every test passes on 4.8 (`nn`, `smoke`, `flow`, `feature`, `sea`, `boss`, `arena`, `lose`, `roster`, `fin`, `extra`, `new`, `spec`, `foe`), and so do the four LAN modes (duel, `old`, co-op, host leaving).
 
+## Start-up screen with the bouncing ball (1.18.0)
+- The game now starts on `scenes/boot.tscn` (`scripts/boot.gd`). It redraws the **"Circle Jump"** splash from [godot-awesome-splash](https://github.com/duongvituan/godot-awesome-splash) by duongvituan (MIT) without the addon.
+- **While the game loads, a white ball keeps bouncing** on a black screen, squashing on the ground and stretching in the air. A faint line at the bottom shows the real progress.
+- **Loading is real:**
+  - the main scene with every script, shader and data file is loaded on a worker thread (`ResourceLoader.load_threaded_request`);
+  - every sound is synthesised in slices per frame (`Sfx.load_step`), so matches later start without waiting for sounds.
+- **The Godot logo never shows before everything is in memory.** Godot's own boot image is switched off (black screen only).
+- When everything is loaded and the ball touches the ground:
+  1. the ball makes one big jump while the letters **GODOT** pop up from the middle;
+  2. it hops once more and bursts into the Godot logo (a ring flies out);
+  3. the letters dip, **"Game engine"** fades in, and the game's menu takes over (about 3.3 s).
+- Assets in `splash/`:
+  - the Godot logo (by Andrea Calabró, CC BY 4.0, as shipped with godot-awesome-splash);
+  - the fonts Lilita One and Roboto Condensed Light (SIL Open Font License; license texts next to them);
+  - the MIT license of godot-awesome-splash.
+- Test: `tools/boot_test.gd`. Loading is slowed down there with extra sound jobs. It checks that:
+  - the ball bounces until everything is loaded;
+  - the logo is never drawn before that;
+  - the final animation plays in full;
+  - the game's main scene takes over.
+
 ## Checking duel flow
 
 Use a test profile. The game stores settings and match history as it plays.
