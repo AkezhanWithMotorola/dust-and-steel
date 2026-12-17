@@ -4,9 +4,9 @@
 # Works in chunks: each chunk runs WORKERS copies of the game (tools/train_nn.gd, one per core) for CHUNK rounds
 # in total, continuing from the last checkpoint; the copies average their weights every 100 rounds. After every
 # chunk the network is evaluated with learning off (EVAL rounds against each rival, the AI's own reflexes) and the
-# best one so far is kept. Stops at TARGET rounds or when the file $DIR/STOP appears; run it again to resume.
+# best one so far is kept (250 rounds per rival by default: with fewer, a 1-2 % gain is just noise). Stops at TARGET rounds or when the file $DIR/STOP appears; run it again to resume.
 #
-#   GODOT=/path/to/godot TARGET=4000000 CHUNK=40000 tools/train_long.sh
+#   GODOT=/path/to/godot TARGET=4000000 CHUNK=100000 tools/train_long.sh
 #   cp train_run/best.json ai/net.json        # ship the best network
 #
 # The rivals vary every round (tools/train_nn.gd vary): random player characters, the hand-written bot at a
@@ -15,17 +15,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-godot}"
 TARGET="${TARGET:-4000000}"
-CHUNK="${CHUNK:-40000}"
+CHUNK="${CHUNK:-100000}"
 WORKERS="${WORKERS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
 DIR="${DIR:-train_run}"
-EVAL="${EVAL:-60}"
+EVAL="${EVAL:-250}"
 mkdir -p "$DIR/sync" "$DIR/log"
 DIR="$(cd "$DIR" && pwd)"
 
 meta() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['meta'].get(sys.argv[2], 0))" "$1" "$2"; }
 score() { python3 -c "import json,sys; d=json.load(open(sys.argv[1]))['net']; print(round(sum(v['win'] for v in d.values())/len(d), 4))" "$1"; }
 evaluate() {   # evaluate <network> <report>
-  "$GODOT" --headless --path . -s tools/train_nn.gd -- eval_only eval="$EVAL" diff=2 start_from="$1" report="$2" > "$DIR/log/eval.log" 2>&1
+  "$GODOT" --headless --path . -s tools/train_nn.gd -- eval_only eval="$EVAL" diff=2 fast start_from="$1" report="$2" > "$DIR/log/eval.log" 2>&1
 }
 
 if [[ ! -f "$DIR/ckpt.json" ]]; then
