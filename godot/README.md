@@ -44,6 +44,9 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
 | `scripts/nn.gd` | small neural network (multilayer perceptron, backpropagation, Adam) |
+| `scripts/boot.gd` | start-up screen: the bouncing ball while the game loads, the update download, the Godot logo |
+| `scripts/updater.gd` | updates from GitHub Releases: check, download, integrity, install, permissions |
+| `scripts/update_ui.gd` | the update card with the changelog and the small download plate |
 | `scripts/specials.gd` | every fighter's own Special, Aquarius's water form and its dodge network, the clash tap duel |
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
@@ -413,6 +416,42 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   - the logo is never drawn before that;
   - the final animation plays in full;
   - the game's main scene takes over.
+
+## Updates from GitHub inside the game (1.19.0)
+- **`scripts/updater.gd`** (autoload `Updater`) watches the GitHub releases of this repository. It checks at start-up and then every 20 minutes for a newer `vX.Y.Z` release with a `dust-and-steel-X.Y.Z.apk` asset.
+- **At start-up** (`scripts/boot.gd`), if a newer version is out:
+  - it is downloaded right on the start-up screen;
+  - a bar shows the percentage and megabytes, and the ball keeps bouncing until the file is in;
+  - after 3 s a tap lets the player in early, and the download goes on in the background.
+- **Integrity before installing.** The downloaded file must match:
+  - the size GitHub reports;
+  - the ZIP header of an APK;
+  - the **SHA-256 digest GitHub publishes for the asset**.
+
+  A file that fails is deleted and never installed. Only a file that passes goes to Android's package installer, which also refuses an APK signed with another key.
+- **Integrity of the installed game.** At start-up the SHA-256 of the installed APK is compared with the digest of the official release of the same version. The screen says "verified" or "differs from the official build". Local builds signed with another key always differ.
+- **Permissions at start-up** (once per version):
+  - installing packages, which is needed to update;
+  - access to all files, as requested. The updater itself does not need it, and Google Play would not accept it.
+
+  Both open Android's settings screens.
+- **Notification during play.** If a new version comes out while the game runs, the menu shows a card: "New version X", with the changelog in three groups (**Added / Fixed / Coming next**) and **Download / Later**.
+  - The download runs in the background. During a fight only a **small plate** at the top shows "Update X is downloading · 40%".
+  - When the file is downloaded and verified, the menu offers **Install**. During a fight the plate says it installs after the fight.
+  - On desktop and web, Download opens the release page instead.
+  - It is an in-game notification: an Android system notification would need a native plugin.
+- **Changelog:** `CHANGELOG.md` has a section per version (`## 1.19.0` → `### Добавлено / Исправлено / Будет`). The release workflow puts that section into the GitHub release, and the game parses the release notes into the three groups.
+- APK permissions added: `REQUEST_INSTALL_PACKAGES`, `MANAGE_EXTERNAL_STORAGE`.
+- Test: `tools/update_test.gd` against `tools/update_server.py`, a stand-in for GitHub that streams a fake APK slowly. It checks:
+  - version comparison and changelog parsing;
+  - every integrity check;
+  - the start-up download: bar, bouncing ball, verification, installer, game;
+  - the menu card with all three groups;
+  - the background download with the plate during a fight;
+  - Install;
+  - a tampered file rejected and deleted.
+
+  Run: `python3 tools/update_server.py 8765 & godot --headless --fixed-fps 60 --path . -s tools/update_test.gd -- port=8765`
 
 ## Checking duel flow
 

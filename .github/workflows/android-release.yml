@@ -142,11 +142,16 @@ jobs:
           ~/godot/godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.apk"
           test -s "$RUNNER_TEMP/unsigned.apk"
           echo "Exported $VERSION (code $CODE) from $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
+          # the release notes: this version's section of CHANGELOG.md (Added / Fixed / Coming next);
+          # the game shows them in its update notification
+          awk -v v="## $VERSION" '$0 == v {f = 1; next} /^## / {if (f) exit} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: android-unsigned-${{ github.run_id }}
-          path: ${{ runner.temp }}/unsigned.apk
+          path: |
+            ${{ runner.temp }}/unsigned.apk
+            ${{ runner.temp }}/notes.md
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -218,7 +223,11 @@ jobs:
             fi
             gh release upload "$TAG" "$FILE"
           else
-            gh release create "$TAG" "$FILE" --target "$GITHUB_SHA" --title "Dust and Steel $VERSION" --generate-notes
+            if [[ -s notes.md ]]; then
+              gh release create "$TAG" "$FILE" --target "$GITHUB_SHA" --title "Dust and Steel $VERSION" --notes-file notes.md
+            else
+              gh release create "$TAG" "$FILE" --target "$GITHUB_SHA" --title "Dust and Steel $VERSION" --generate-notes
+            fi
           fi
           SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json

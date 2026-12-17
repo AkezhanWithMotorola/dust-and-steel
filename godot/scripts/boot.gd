@@ -5,6 +5,12 @@ extends Node2D
 ## (ResourceLoader on a worker thread) and every synthesised sound (Sfx, a slice per frame).
 ## Then the ball makes one big jump, the letters G O D O T pop up, the ball bursts into the Godot logo,
 ## "Game engine" fades in, and the game takes over.
+##
+## Updates (scripts/updater.gd): at start the game asks for the install permission (and all-files access),
+## checks GitHub for a newer release and checks its own installed APK against the official one. If a newer
+## version is out (Android), it is downloaded right here: a bar with the progress, the ball bouncing on and on
+## until the file is in; then its integrity is checked (size, APK header, SHA-256 from GitHub) and only a file
+## that passes goes to Android's installer. A tap lets the player in early; the download goes on in the background.
 
 const MAIN := "res://scenes/main.tscn"
 const W := 960.0
@@ -34,6 +40,13 @@ var progress := 0.0
 var failed := false
 ## For tests: was the logo ever drawn while the game was still loading?
 var logo_before_loaded := false
+var upd_mode := false        # a newer version is being fetched here
+var upd_t := 0.0             # time since the update started
+var upd_end := -1.0          # after the installer opened / a failure: time left before going on
+var upd_msg := ""
+var skipped := false
+var int_msg := ""
+var int_col := Color.WHITE
 
 func _ready() -> void:
 	logo_tex = load("res://splash/godot_logo.png")
@@ -42,6 +55,13 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color.BLACK)
 	if ResourceLoader.load_threaded_request(MAIN, "PackedScene", true) != OK:
 		failed = true
+	if Updater.enabled:
+		# permissions once per version, so a refusal is not asked again on every start
+		if Save.get_value("perm_ver", "") != Net.GAME_VER:
+			Save.set_value("perm_ver", Net.GAME_VER)
+			Updater.ask_permissions()
+		Updater.check()
+		Updater.check_integrity()
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 1.0 / 20.0)
@@ -53,8 +73,9 @@ func _process(delta: float) -> void:
 		if u >= 1.0:
 			u -= 1.0
 			bounces += 1
+		_update_step(dt)
 		# the final jump starts from the ground, after at least one whole bounce
-		if ready_to_go and bounces >= 1 and u < was:
+		if ready_to_go and _updates_done() and bounces >= 1 and u < was:
 			outro = 0.0
 	else:
 		outro += dt
@@ -80,6 +101,57 @@ func _load_step() -> void:
 	if main_scene != null: scene_p = 1.0
 	progress = scene_p * .7 + Sfx.progress() * .3
 	ready_to_go = main_scene != null and Sfx.is_loaded()
+
+## The update part of the start: start the download when a newer version is found, follow it, install.
+func _update_step(dt: float) -> void:
+	if not Updater.enabled:
+		return
+	if Updater.integrity_step() and int_msg == "":
+		if Updater.integrity == "ok":
+			int_msg = Lang.t("boot_int_ok"); int_col = Color("#9dffb0")
+		elif Updater.integrity == "differs":
+			int_msg = Lang.t("boot_int_diff", {v=Net.GAME_VER}); int_col = Color("#ffcf6b")
+	var st: String = Updater.state
+	if not upd_mode and st == "available" and Updater.can_download_here():
+		upd_mode = true
+		Updater.download()
+	if not upd_mode or skipped:
+		return
+	upd_t += dt
+	if upd_end > 0:
+		upd_end = maxf(0.0, upd_end - dt)
+	var v: String = Updater.info.get("version", "")
+	match st:
+		"downloading":
+			var size: float = Updater.info.get("size", 0) / 1048576.0
+			upd_msg = Lang.t("boot_upd", {v=v, p=int(Updater.progress() * 100.0)}) + "   " + \
+				Lang.t("boot_upd_mb", {a="%.1f" % (size * Updater.progress()), b="%.1f" % size})
+		"verifying":
+			upd_msg = Lang.t("boot_verify")
+		"ready":
+			if upd_end < 0:
+				upd_msg = Lang.t("boot_install")
+				Updater.install()
+				upd_end = 1.6
+		"failed":
+			if upd_end < 0:
+				upd_msg = Lang.t("boot_upd_fail")
+				upd_end = 2.0
+
+## Whether the update side lets the game start: nothing to fetch, fetched and handed over, failed, or skipped.
+func _updates_done() -> bool:
+	if not Updater.enabled or skipped:
+		return true
+	if upd_mode:
+		return upd_end == 0.0
+	var checked: bool = Updater.checked_once or t > 6.0
+	var whole: bool = Updater.integrity != "checking" or t > 10.0
+	return checked and whole and not (Updater.state == "available" and Updater.can_download_here())
+
+func _input(event: InputEvent) -> void:
+	if upd_mode and not skipped and upd_t > 3.0 and Updater.state in ["downloading", "verifying"]:
+		if (event is InputEventScreenTouch or event is InputEventMouseButton or event is InputEventKey) and event.is_pressed():
+			skipped = true   # the download carries on in the background; the menu shows it
 
 func _start_game() -> void:
 	var game := main_scene.instantiate()
@@ -139,10 +211,26 @@ func _draw_loading() -> void:
 	var v := -HOP * 4.0 * (1.0 - 2.0 * u) / PERIOD
 	_shadow(y, grow)
 	_ball(y, v, 1.0, grow)
-	# a faint line at the bottom shows how much is loaded
-	var bw := 180.0
-	draw_rect(Rect2(W / 2 - bw / 2, 492, bw, 2), Color(1, 1, 1, .12))
-	draw_rect(Rect2(W / 2 - bw / 2, 492, bw * progress, 2), Color(1, 1, 1, .45))
+	if upd_mode and not skipped:
+		# the update: a proper bar with what it is doing
+		var bw2 := 420.0
+		var pr: float = Updater.progress()
+		draw_rect(Rect2(W / 2 - bw2 / 2, 440, bw2, 8), Color(1, 1, 1, .14))
+		draw_rect(Rect2(W / 2 - bw2 / 2, 440, bw2 * pr, 8), Color(1, 1, 1, .85))
+		_text_c(upd_msg, 430, 19, Color(1, 1, 1, .9))
+		if upd_t > 3.0 and Updater.state in ["downloading", "verifying"]:
+			_text_c(Lang.t("boot_skip"), 478, 15, Color(1, 1, 1, .45 + .15 * sin(t * 3.0)))
+	else:
+		# a faint line at the bottom shows how much is loaded
+		var bw := 180.0
+		draw_rect(Rect2(W / 2 - bw / 2, 492, bw, 2), Color(1, 1, 1, .12))
+		draw_rect(Rect2(W / 2 - bw / 2, 492, bw * progress, 2), Color(1, 1, 1, .45))
+	if int_msg != "":
+		_text_c(int_msg, 524, 14, Color(int_col, .7))
+
+func _text_c(txt: String, y: float, size: int, col: Color) -> void:
+	var w := f_info.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	draw_string(f_info, Vector2(W / 2 - w / 2, y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 
 func _draw_outro(o: float) -> void:
 	var fade := 1.0 - clampf((o - 2.9) / .35, 0.0, 1.0)
