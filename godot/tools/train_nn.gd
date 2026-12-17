@@ -25,6 +25,7 @@ extends SceneTree
 ##           Worker 0 evaluates and writes the out file; rounds= counts all workers together.
 ##   start_from=FILE  continue from this network instead of the out file
 ##   eval_only eval=N report=FILE [with_classic]  only measure the network, write the results as JSON
+##   lr=X    learning rate (default the game's own, 0.002); tools/train_long.sh lowers it as training goes on
 ##   prev_rounds=N  the network was already trained on N rounds (continuing): stored rounds = N + this run
 ##   fast    skip purely visual effects (particles, pop-ups, sounds) while training
 ## Output: the weights and a training report (learning curve, evaluation) in the out file.
@@ -98,6 +99,7 @@ func _run() -> void:
 	var out: String = opt.get("out", "res://ai/net.json")
 	learner = Brain.new(false)
 	learner.no_save = true
+	learner.lr = float(opt.get("lr", str(Brain.LR)))
 	if opt.has("fresh"):
 		learner.net = NN.new(Brain.LAYERS)
 		learner.net.init_random(Brain.LAYERS, int(opt.get("seed", "1")))

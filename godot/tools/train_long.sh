@@ -44,8 +44,10 @@ while true; do
   (( n > 0 )) || break
   rm -f "$DIR"/sync/*
   seed=$(( done_r / 1000 + 11 ))
+  # the learning rate goes down as training goes on: big steps early, fine tuning later
+  lr=$(python3 -c "import sys; print(round(0.002 / (1 + int(sys.argv[1]) / 50000) ** 0.5, 6))" "$done_r")
   common=(rounds="$n" workers="$WORKERS" sync="$DIR/sync" sync_every=100 diff=2 train_diff=1 vary fast level=ai
-    start_from="$DIR/ckpt.json" prev_rounds="$done_r" seed="$seed")
+    start_from="$DIR/ckpt.json" prev_rounds="$done_r" seed="$seed" lr="$lr")
   t0=$(date +%s)
   for (( k = 1; k < WORKERS; k++ )); do
     "$GODOT" --headless --path . -s tools/train_nn.gd -- "${common[@]}" worker=$k out="$DIR/w$k.json" > "$DIR/log/w$k.log" 2>&1 &
@@ -62,6 +64,6 @@ while true; do
   if python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)" "$s" "$best"; then
     cp "$DIR/ckpt.json" "$DIR/best.json"; echo "$s" > "$DIR/best_score.txt"; mark=" (best)"
   fi
-  echo "$(date '+%F %T')  $r rounds  score $s$mark  chunk $(( $(date +%s) - t0 ))s" | tee -a "$DIR/progress.txt"
+  echo "$(date '+%F %T')  $r rounds  score $s$mark  lr $lr  chunk $(( $(date +%s) - t0 ))s" | tee -a "$DIR/progress.txt"
 done
 echo "done: $(meta "$DIR/ckpt.json" rounds) rounds, best score $(cat "$DIR/best_score.txt") → $DIR/best.json"
