@@ -644,7 +644,7 @@ func _draw_pad() -> void:
 # ---------------------------------------------------------------- state
 func _refresh() -> void:
 	if foe_ai_l:
-		foe_ai_l.text = Lang.t("foe_ai_note" if game.foe_mode == "ai" else "foe_bot_note", {n=int(game.brain.train_meta.get("rounds", 0))})
+		foe_ai_l.text = Lang.t("foe_ai_note" if game.foe_mode == "ai" else "foe_bot_note", {n=_group(int(game.brain.train_meta.get("rounds", 0)))})
 	for e in _texts:
 		var node = e[0]
 		var key: String = e[1]
@@ -1095,3 +1095,12 @@ func _mp_fighter_button(parent: Control, id: int, on: bool, bw := 112.0) -> void
 	var n = _label(v, "", 13, Color("#ffcf6b"))
 	n.text = _pname(id)
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+## 1605000 -> "1 605 000"
+static func _group(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	while s.length() > 3:
+		out = " " + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return s + out

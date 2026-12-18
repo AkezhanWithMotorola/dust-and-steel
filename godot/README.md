@@ -362,7 +362,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   |---|---|---|---|---|
   | Bot Easy | `ai/net_easy.json` | **600 fights** | slow, blocks rarely, 30 % random answers | `user://bot_memory_easy.json` |
   | Bot Medium | `ai/net_medium.json` | **800 fights** | medium, 12 % random answers | `user://bot_memory_medium.json` |
-  | AI | `ai/net.json` | **5000 fights** | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
+  | AI | `ai/net.json` | **1 605 000 fights** (1.20.0; was 5000) | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
 
 - **Training.** All three were trained from random weights by `tools/train_nn.gd` in the 1.15 game (own Specials, clash, grab escape, Aquarius). Opponents: the hand-written bot, an older copy of itself, and seven scripted player styles.
   - Easy and Medium learned with their own reflexes.
@@ -383,7 +383,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Updates:** when the game ships a newly trained network, the weights a player's opponent learned from an older one are replaced; the player model (habits) is kept.
 - **Multiplayer:** bot sharing carries the level. Networks of different levels are not averaged together.
 - Test: `tools/foe_test.gd`. It checks:
-  - three networks with 600 / 800 / 5000 fights;
+  - three networks with 600 / 800 / 1 605 000 fights;
   - the switch, levels and memory files;
   - the menu row fading for the AI;
   - no mixing of levels over LAN.
@@ -464,3 +464,26 @@ godot --headless --fixed-fps 60 --path . -s tools/arena_test.gd
 ~~~
 
 The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
+
+## The AI trained on 1.6 million fights (1.20.0)
+- **`tools/train_long.sh`** keeps training the AI's network from the shipped one, in chunks of 100 000 rounds, on every CPU core (4 copies of the game that average their weights every 100 rounds), and resumes after a restart. `GODOT=… TARGET=4000000 DIR=train_run tools/train_long.sh`; a file `train_run/STOP` stops it.
+- **Varied rivals every round** (`tools/train_nn.gd vary`): the hand-written bot at a random level, older copies of the network (a pool of 8), the seven player styles, and random "personas" with their own reaction time, range, kicks, grabs, jumps, blocks and mood swings in the middle of a round. The network itself also plays with different reflexes round to round.
+- **Learning rate** goes down as training goes on: `0.002 / sqrt(1 + rounds / 50000)`.
+- **Picking a network:** after each chunk it plays 250 rounds against each of 9 rivals with learning off; the best one is kept. A candidate is then re-checked on rounds it was not picked on (`eval_seed=777`, 400 per rival) before it ships. With only 60 rounds per rival, a network that looked 1.8 % better turned out 1 % weaker.
+- **Result** (rounds won, 400 rounds per rival, eval_seed 777):
+
+  | Rival | AI 5000 | **AI 1 605 000** |
+  |---|---|---|
+  | hand-written bot | 61 % | **65 %** |
+  | masher | 76 % | **82 %** |
+  | turtle | 86 % | **88 %** |
+  | mixed | 85 % | **87 %** |
+  | grabber | 89 % | **90 %** |
+  | jumper | 99 % | 99 % |
+  | rusher | 87 % | 86 % |
+  | persona | 80 % | 78 % |
+  | kicker | 74 % | 73 % |
+  | **average** | **81.9 %** | **83.1 %** |
+
+- **Honest note:** the score stayed flat around 82 % from 5000 to 1.3 million rounds and only then moved up. The network is small (2078 weights); the gain is real but modest. Training goes on toward 4 million rounds; a better network replaces this one only if it wins the re-check.
+- `ai/net.json` `meta.curve` holds the score after every chunk; `meta.before_net` / `meta.after_net` the table above.

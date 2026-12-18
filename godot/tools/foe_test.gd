@@ -1,6 +1,6 @@
 extends SceneTree
 ## 1.16 test: the opponent switch in the menu. The Bot has two levels (Easy, Medium), the AI has none.
-## Each one plays with its own network (trained on 600, 800 and 5000 fights) and keeps its own memory file.
+## Each one plays with its own network (trained on 600, 800 and 1605000 fights) and keeps its own memory file.
 ## Run: godot --headless --fixed-fps 60 --path . -s tools/foe_test.gd
 
 var game
@@ -38,14 +38,14 @@ func _run() -> void:
 	check(game.diff == 1 and game.brain.level == "medium" and game.brain.mem_path.ends_with("_medium.json"), "Bot Medium: diff 1, medium network and its own memory")
 	check(game.brain.net.W[0][0] != w_easy, "Easy and Medium play with different networks")
 	game.set_opponent("ai")
-	check(game.foe_mode == "ai" and game.diff == 2 and game.brain.level == "ai" and int(game.brain.train_meta.get("rounds", 0)) == 5000, "AI: no level, full reflexes, the 5000-fight network")
+	check(game.foe_mode == "ai" and game.diff == 2 and game.brain.level == "ai" and int(game.brain.train_meta.get("rounds", 0)) == 1605000, "AI: no level, full reflexes, the 1605000-fight network")
 	check(int(save.get_value("diff", 1)) == 1, "the Bot's level is remembered while the AI is on")
 	game.set_opponent("bot")
 	check(game.diff == 1 and game.brain.level == "medium", "back to the Bot: Medium again")
 	# the menu: the level row only for the Bot
 	var ui = game.ui
 	game.set_opponent("ai"); ui._refresh_foe()
-	check(ui.foe_lv.modulate.a == 0.0 and ui.foe_lv.get_child(0).disabled and "5000" in ui.foe_ai_l.text, "menu: AI hides the levels (" + ui.foe_ai_l.text + ")")
+	check(ui.foe_lv.modulate.a == 0.0 and ui.foe_lv.get_child(0).disabled and "1 605 000" in ui.foe_ai_l.text, "menu: AI hides the levels (" + ui.foe_ai_l.text + ")")
 	game.set_opponent("bot", 0); ui._refresh_foe()
 	check(ui.foe_lv.modulate.a == 1.0 and not ui.foe_lv.get_child(0).disabled and "600" in ui.foe_ai_l.text, "menu: Bot shows Easy / Medium (" + ui.foe_ai_l.text + ")")
 	# multiplayer sharing: networks of different levels are not mixed
