@@ -183,7 +183,7 @@ func _evaluate(b, n: int) -> Dictionary:
 	b.frozen = true
 	game.brain = b
 	evaluating = true
-	seed(4242)   # the same rivals and arenas for every network that is evaluated
+	seed(int(opt.get("eval_seed", "4242")))   # the same rivals and arenas for every network that is evaluated (eval_seed=N for an independent re-check)
 	var out := {}
 	for opp in OPPS:
 		if opp == "self": continue
