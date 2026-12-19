@@ -5,12 +5,16 @@ run-name: Auto release · ${{ github.event_name }} · ${{ github.sha }}
 # godot/export_presets.cfg and, if there is no release with that version's APK yet, starts
 # android-release.yml for the tag vX.Y.Z. That workflow builds and signs the APK, creates the
 # tag and the release on this commit, and fills the notes from CHANGELOG.md.
+# It also runs when the release workflows change, so a fix to them releases a pending version.
 # Nobody has to push a tag. Run it by hand from the Actions tab to retry a failed release.
 
 on:
   push:
     branches: [main]
-    paths: ["godot/export_presets.cfg"]
+    paths:
+      - godot/export_presets.cfg
+      - .github/workflows/android-release.yml
+      - .github/workflows/auto-release.yml
   workflow_dispatch:
 
 concurrency:
@@ -39,7 +43,6 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          HAS_KEYS: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
         run: |
           set -euo pipefail
           VERSION=$(sed -n 's/^version\/name="\(.*\)"$/\1/p' godot/export_presets.cfg | head -1)
@@ -58,10 +61,6 @@ jobs:
             fi
           elif ! grep -q 'HTTP 404' err; then
             cat err >&2
-            exit 1
-          fi
-          if [[ "$HAS_KEYS" != true ]]; then
-            echo "::error::Version $VERSION is not released: the Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set in Settings → Secrets and variables → Actions. Add them, then run Auto release by hand."
             exit 1
           fi
           echo "start=true" >> "$GITHUB_OUTPUT"

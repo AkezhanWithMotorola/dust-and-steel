@@ -19,8 +19,9 @@ if [[ $what == web || $what == all ]]; then
   build --export-release "Web" build/web/index.html
 fi
 if [[ $what == android || $what == all ]]; then
-  # Release APK signed with the Dust-GD key. Keystore + password live outside the project (../signing).
-  KS="${KEYSTORE:-../signing/dust-gd.keystore}"
+  # Release APK signed with the temporary public key in signing-temp/ (the same one GitHub releases use).
+  # KEYSTORE / KEY_ALIAS / KEY_PASS choose another key.
+  KS="${KEYSTORE:-signing-temp/dust-temp.keystore}"
   # the external disk can be mounted under a different name ("Untitled", "Untitled 1"…): point the
   # Android template, SDK and JDK paths at wherever this checkout is right now
   ROOT="$(cd .. && pwd)"
@@ -32,8 +33,8 @@ if [[ $what == android || $what == all ]]; then
   export PATH="$JAVA_HOME/bin:$PATH"
   if [[ -f "$KS" ]]; then
     export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$(cd "$(dirname "$KS")" && pwd)/$(basename "$KS")"
-    export GODOT_ANDROID_KEYSTORE_RELEASE_USER="${KEY_ALIAS:-dust-gd}"
-    export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="${KEY_PASS:-$(cat ../signing/password.txt)}"
+    export GODOT_ANDROID_KEYSTORE_RELEASE_USER="${KEY_ALIAS:-dust-temp}"
+    export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="${KEY_PASS:-dust-temp-public}"
     build --export-release "Android" build/android/dust-and-steel.apk
   else
     build --export-debug "Android" build/android/dust-and-steel.apk
