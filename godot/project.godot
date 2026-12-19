@@ -7,10 +7,11 @@ config_version=5
 
 config/name="Dust and Steel"
 config/description="1v1 2D fighting duel in a living canyon. EN/RU."
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/boot.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
-boot_splash/minimum_display_time=1500
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0, 0, 0, 1)
 
 [audio]
 
@@ -24,6 +25,7 @@ Sfx="*res://scripts/audio.gd"
 Poki="*res://scripts/poki.gd"
 Haptics="*res://scripts/haptics.gd"
 Net="*res://scripts/net.gd"
+Updater="*res://scripts/updater.gd"
 
 [display]
 

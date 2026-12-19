@@ -96,6 +96,8 @@ var slow = 0.0
 var white = 0.0
 var blur = {x=0.0, y=0.0, t=0.0, s=0.0}
 var ai = {}
+## Training runs (tools/train_nn.gd): skip purely visual effects (particles, pop-up numbers, callouts, sounds).
+var sim_fast := false
 var autopilot = null       # training / tests: a Callable(dt) -> input dict that plays fighter 1 instead of the keys
 var sea                    # beach and ship life (sea.gd)
 var mood = {}              # arena mood per map: wins push it up, losses down (saved)
@@ -313,6 +315,7 @@ func _build_layers() -> void:
 
 # ======================= helpers =======================
 func sfx(k: String, src = null, db := 0.0) -> void:
+	if sim_fast: return
 	Sfx.play(k, src, db)
 	# a finisher is felt blow by blow: every impact sound of its timeline gives a beat
 	if fin != null and k in FIN_HAP and (human(fin.a) or human(fin.d)):
@@ -451,23 +454,28 @@ func say(key: String, args := {}, kind := "") -> void:
 	msg_kind = kind
 
 func pop(x: float, y: float, txt: String, c := Color("#fff3e4")) -> void:
+	if sim_fast: return
 	pops.append({x=x, y=y, txt=txt, c=c, t=0.0})
 
 func callout(f, txt: String, col := Color("#ffcf6b")) -> void:
+	if sim_fast: return
 	calls = calls.filter(func(c): return c.side != f.i)
 	calls.append({txt=txt, side=f.i, t=0.0, col=col})
 
 func sparks(x: float, y: float, col: Color, n: int, dir: float, spread := 2.4) -> void:
+	if sim_fast: return
 	for k in n:
 		var a = (randf() - .5) * spread + (0.0 if dir > 0 else PI)
 		var v = 180.0 + randf() * 380.0
 		parts.append({x=x, y=y, vx=cos(a) * v, vy=sin(a) * v - 60, l=.25 + randf() * .2, t=0.0, c=col, k="spark"})
 
 func chunks(x: float, y: float, col: Color, n: int) -> void:
+	if sim_fast: return
 	for k in n:
 		parts.append({x=x, y=y, vx=(randf() - .5) * 420, vy=-200 - randf() * 300, l=.9, t=0.0, c=col, r=randf() * 6, w=8 + randf() * 16, k="chunk"})
 
 func puff(x: float, n: int) -> void:
+	if sim_fast: return
 	for k in n:
 		parts.append({x=x + (randf() - .5) * 70, y=GY - 4, vx=(randf() - .5) * 160, vy=-30 - randf() * 60, l=.7, t=0.0, c=T.dust, cl=6 + randf() * 10, k="cloud"})
 
@@ -489,6 +497,7 @@ func _paint_rainbow(x: float) -> void:
 			d["rb"] = min(1.6, d.get("rb", 0.0) + .5)
 
 func leak_splash(o, dir: float, n: int) -> void:
+	if sim_fast: return
 	for k in n:
 		var c: Color = Color.from_hsv(randf(), .7, 1.0) if o.rain else fluid_c(o)
 		parts.append({x=o.x + (randf() - .5) * 20, y=GY + o.y - 100 - randf() * 30, vx=dir * (60 + randf() * 200), vy=-120 - randf() * 200, l=2.0, t=0.0, c=c, k="liq", rain=o.rain})

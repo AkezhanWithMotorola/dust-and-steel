@@ -31,7 +31,7 @@ const PRE_NET := "res://ai/net.json"
 const LEVELS := {
 	"easy": {net="res://ai/net_easy.json", mem="user://bot_memory_easy.json", fights=600, diff=0},
 	"medium": {net="res://ai/net_medium.json", mem="user://bot_memory_medium.json", fights=800, diff=1},
-	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=5000, diff=2},
+	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=4000000, diff=2},
 }
 const NN := preload("res://scripts/nn.gd")
 const TACTICS := ["pressure", "counter", "zone", "bait", "grapple"]
@@ -40,6 +40,7 @@ const LAYERS := [N_IN, 32, 16, 14]     # input layer, two hidden layers, output 
 const REPLAY_MAX := 3000
 const REPLAY_SAVE := 500
 const LR := .002
+var lr := LR               # learning rate (long training lowers it step by step)
 ## Each tactic leans on some answers and changes the reflexes (see game.gd ai_input).
 const TAC_BIAS := {
 	"pressure": {rush=.3, punch=.15, kick=.15, back=-.3, block=-.1},
@@ -564,7 +565,7 @@ func _train(x: PackedFloat32Array, a: int, r: float, w := 1.0) -> void:
 		var y2: PackedFloat32Array = net.forward(PackedFloat32Array(e[0]))
 		net.backward_one(e[1], y2[e[1]] - e[2])
 		n += 1
-	net.apply(LR, n)
+	net.apply(lr, n)
 
 ## Tactics: the output neurons 9-13. A tactic holds for a few seconds, then is judged by the health swing.
 func pick_tactic(x: PackedFloat32Array, eps: float) -> int:

@@ -44,6 +44,9 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
 | `scripts/nn.gd` | small neural network (multilayer perceptron, backpropagation, Adam) |
+| `scripts/boot.gd` | start-up screen: the bouncing ball while the game loads, the update download, the Godot logo |
+| `scripts/updater.gd` | updates from GitHub Releases: check, download, integrity, install, permissions |
+| `scripts/update_ui.gd` | the update card with the changelog and the small download plate |
 | `scripts/specials.gd` | every fighter's own Special, Aquarius's water form and its dodge network, the clash tap duel |
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
@@ -359,7 +362,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   |---|---|---|---|---|
   | Bot Easy | `ai/net_easy.json` | **600 fights** | slow, blocks rarely, 30 % random answers | `user://bot_memory_easy.json` |
   | Bot Medium | `ai/net_medium.json` | **800 fights** | medium, 12 % random answers | `user://bot_memory_medium.json` |
-  | AI | `ai/net.json` | **5000 fights** | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
+  | AI | `ai/net.json` | **4 000 000 fights** (1.21.0; 1.20.0: 1 605 000, before: 5000) | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
 
 - **Training.** All three were trained from random weights by `tools/train_nn.gd` in the 1.15 game (own Specials, clash, grab escape, Aquarius). Opponents: the hand-written bot, an older copy of itself, and seven scripted player styles.
   - Easy and Medium learned with their own reflexes.
@@ -380,7 +383,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Updates:** when the game ships a newly trained network, the weights a player's opponent learned from an older one are replaced; the player model (habits) is kept.
 - **Multiplayer:** bot sharing carries the level. Networks of different levels are not averaged together.
 - Test: `tools/foe_test.gd`. It checks:
-  - three networks with 600 / 800 / 5000 fights;
+  - three networks with 600 / 800 / 4 000 000 fights;
   - the switch, levels and memory files;
   - the menu row fading for the AI;
   - no mixing of levels over LAN.
@@ -393,6 +396,63 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - `build.sh` and local builds need Godot 4.8 and its export templates.
 - Every test passes on 4.8 (`nn`, `smoke`, `flow`, `feature`, `sea`, `boss`, `arena`, `lose`, `roster`, `fin`, `extra`, `new`, `spec`, `foe`), and so do the four LAN modes (duel, `old`, co-op, host leaving).
 
+## Start-up screen with the bouncing ball (1.18.0)
+- The game now starts on `scenes/boot.tscn` (`scripts/boot.gd`). It redraws the **"Circle Jump"** splash from [godot-awesome-splash](https://github.com/duongvituan/godot-awesome-splash) by duongvituan (MIT) without the addon.
+- **While the game loads, a white ball keeps bouncing** on a black screen, squashing on the ground and stretching in the air. A faint line at the bottom shows the real progress.
+- **Loading is real:**
+  - the main scene with every script, shader and data file is loaded on a worker thread (`ResourceLoader.load_threaded_request`);
+  - every sound is synthesised in slices per frame (`Sfx.load_step`), so matches later start without waiting for sounds.
+- **The Godot logo never shows before everything is in memory.** Godot's own boot image is switched off (black screen only).
+- When everything is loaded and the ball touches the ground:
+  1. the ball makes one big jump while the letters **GODOT** pop up from the middle;
+  2. it hops once more and bursts into the Godot logo (a ring flies out);
+  3. the letters dip, **"Game engine"** fades in, and the game's menu takes over (about 3.3 s).
+- Assets in `splash/`:
+  - the Godot logo (by Andrea Calabró, CC BY 4.0, as shipped with godot-awesome-splash);
+  - the fonts Lilita One and Roboto Condensed Light (SIL Open Font License; license texts next to them);
+  - the MIT license of godot-awesome-splash.
+- Test: `tools/boot_test.gd`. Loading is slowed down there with extra sound jobs. It checks that:
+  - the ball bounces until everything is loaded;
+  - the logo is never drawn before that;
+  - the final animation plays in full;
+  - the game's main scene takes over.
+
+## Updates from GitHub inside the game (1.19.0)
+- **`scripts/updater.gd`** (autoload `Updater`) watches the GitHub releases of this repository. It checks at start-up and then every 20 minutes for a newer `vX.Y.Z` release with a `dust-and-steel-X.Y.Z.apk` asset.
+- **At start-up** (`scripts/boot.gd`), if a newer version is out:
+  - it is downloaded right on the start-up screen;
+  - a bar shows the percentage and megabytes, and the ball keeps bouncing until the file is in;
+  - after 3 s a tap lets the player in early, and the download goes on in the background.
+- **Integrity before installing.** The downloaded file must match:
+  - the size GitHub reports;
+  - the ZIP header of an APK;
+  - the **SHA-256 digest GitHub publishes for the asset**.
+
+  A file that fails is deleted and never installed. Only a file that passes goes to Android's package installer, which also refuses an APK signed with another key.
+- **Integrity of the installed game.** At start-up the SHA-256 of the installed APK is compared with the digest of the official release of the same version. The screen says "verified" or "differs from the official build". Local builds signed with another key always differ.
+- **Permissions at start-up** (once per version):
+  - installing packages, which is needed to update;
+  - access to all files, as requested. The updater itself does not need it, and Google Play would not accept it.
+
+  Both open Android's settings screens.
+- **Notification during play.** If a new version comes out while the game runs, the menu shows a card: "New version X", with the changelog in three groups (**Added / Fixed / Coming next**) and **Download / Later**.
+  - The download runs in the background. During a fight only a **small plate** at the top shows "Update X is downloading · 40%".
+  - When the file is downloaded and verified, the menu offers **Install**. During a fight the plate says it installs after the fight.
+  - On desktop and web, Download opens the release page instead.
+  - It is an in-game notification: an Android system notification would need a native plugin.
+- **Changelog:** `CHANGELOG.md` has a section per version (`## 1.19.0` → `### Добавлено / Исправлено / Будет`). The release workflow puts that section into the GitHub release, and the game parses the release notes into the three groups.
+- APK permissions added: `REQUEST_INSTALL_PACKAGES`, `MANAGE_EXTERNAL_STORAGE`.
+- Test: `tools/update_test.gd` against `tools/update_server.py`, a stand-in for GitHub that streams a fake APK slowly. It checks:
+  - version comparison and changelog parsing;
+  - every integrity check;
+  - the start-up download: bar, bouncing ball, verification, installer, game;
+  - the menu card with all three groups;
+  - the background download with the plate during a fight;
+  - Install;
+  - a tampered file rejected and deleted.
+
+  Run: `python3 tools/update_server.py 8765 & godot --headless --fixed-fps 60 --path . -s tools/update_test.gd -- port=8765`
+
 ## Checking duel flow
 
 Use a test profile. The game stores settings and match history as it plays.
@@ -404,3 +464,51 @@ godot --headless --fixed-fps 60 --path . -s tools/arena_test.gd
 ~~~
 
 The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data and repeated language switches. The arena test uses a stationary opponent to isolate collisions. For the two-process LAN test, pass the same arena ID to both copies to force a particular vote, for example `-- host grotto` and `-- guest ip grotto`.
+
+## The AI trained on 1.6 million fights (1.20.0)
+- **`tools/train_long.sh`** keeps training the AI's network from the shipped one, in chunks of 100 000 rounds, on every CPU core (4 copies of the game that average their weights every 100 rounds), and resumes after a restart. `GODOT=… TARGET=4000000 DIR=train_run tools/train_long.sh`; a file `train_run/STOP` stops it.
+- **Varied rivals every round** (`tools/train_nn.gd vary`): the hand-written bot at a random level, older copies of the network (a pool of 8), the seven player styles, and random "personas" with their own reaction time, range, kicks, grabs, jumps, blocks and mood swings in the middle of a round. The network itself also plays with different reflexes round to round.
+- **Learning rate** goes down as training goes on: `0.002 / sqrt(1 + rounds / 50000)`.
+- **Picking a network:** after each chunk it plays 250 rounds against each of 9 rivals with learning off; the best one is kept. A candidate is then re-checked on rounds it was not picked on (`eval_seed=777`, 400 per rival) before it ships. With only 60 rounds per rival, a network that looked 1.8 % better turned out 1 % weaker.
+- **Result** (rounds won, 400 rounds per rival, eval_seed 777):
+
+  | Rival | AI 5000 | **AI 1 605 000** |
+  |---|---|---|
+  | hand-written bot | 61 % | **65 %** |
+  | masher | 76 % | **82 %** |
+  | turtle | 86 % | **88 %** |
+  | mixed | 85 % | **87 %** |
+  | grabber | 89 % | **90 %** |
+  | jumper | 99 % | 99 % |
+  | rusher | 87 % | 86 % |
+  | persona | 80 % | 78 % |
+  | kicker | 74 % | 73 % |
+  | **average** | **81.9 %** | **83.1 %** |
+
+- **Honest note:** the score stayed flat around 82 % from 5000 to 1.3 million rounds and only then moved up. The network is small (2078 weights); the gain is real but modest. Training goes on toward 4 million rounds; a better network replaces this one only if it wins the re-check.
+- `ai/net.json` `meta.curve` holds the score after every chunk; `meta.before_net` / `meta.after_net` the table above.
+
+## The AI trained on 4 million fights (1.21.0)
+- The long run reached **4 000 000 rounds** (about 24 hours of training on 4 cores, resumed after 3 container restarts). The network at 4 million replaces the 1 605 000 one.
+- **Re-check** on rounds neither network was picked on (400 rounds per rival, two different sets):
+
+  | Rival | 1 605 000 (seed 991) | **4 000 000 (seed 991)** | 1 605 000 (seed 777) | **4 000 000 (seed 777)** |
+  |---|---|---|---|---|
+  | hand-written bot | 61 % | **65 %** | 65 % | 64 % |
+  | kicker | 75 % | **79 %** | 73 % | **77 %** |
+  | persona | 77 % | **81 %** | 78 % | **80 %** |
+  | masher | 80 % | **84 %** | 82 % | 80 % |
+  | grabber | 92 % | 91 % | 90 % | 92 % |
+  | mixed | 84 % | 85 % | 87 % | 85 % |
+  | rusher | 88 % | 86 % | 86 % | 87 % |
+  | turtle | 87 % | 87 % | 88 % | 87 % |
+  | jumper | 99 % | 98 % | 99 % | 100 % |
+  | **average** | **82.6 %** | **84.0 %** | **83.1 %** | **83.6 %** |
+
+- **Honest note:** from 1.3 million rounds on the score stayed between 81 % and 85 % (one evaluation of 2250 rounds has about ±1.5 % of noise). The 4-million network is better than the 1.6-million one on both re-checks, by 0.5–1.4 %: a small gain. Against the 5000-round network of 1.16 it wins about 2 % more rounds on average and 3–4 % more against the hand-written bot. This network (2078 weights) looks close to its ceiling; a bigger jump would need a bigger network.
+- `meta.curve` in `ai/net.json` has the score after each of the 43 chunks.
+
+## Canyon dust on the start-up screen and a new icon (1.22.0)
+- The start-up screen (`scripts/boot.gd`) has a little dust from the first arena, the Dusty canyon: 14 motes drift over the ground the way the canyon's 26 do, in the canyon's morning dust colour, and every landing of the ball kicks up a puff of soft clouds that fly out, slow down, swell and fade (the same clouds a landing fighter raises). The big final jump comes down with a bigger puff. The dust fades in with the ball and out with the logo.
+- New icon (`icon.svg`): a sword with a steel blade, gold crossguard and pommel and a wrapped grip, stuck in the canyon ground at sunset, with dust where the blade goes in.
+- `tools/boot_test.gd` passes.

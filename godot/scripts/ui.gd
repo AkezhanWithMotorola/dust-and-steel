@@ -44,6 +44,7 @@ var price_lbls: Array = []  # [description label, fighter id] of fighters sold f
 var flash_l: Label
 var bal_l: Label
 var _texts: Array = []   # [node, key] pairs refreshed on language change
+var upd_ui               # update card and plate (scripts/update_ui.gd)
 var _pads = [
 	{a="swap", p=Vector2(46, 420), r=30, t="⇄"}, {a="jump", p=Vector2(120, 420), r=30, t="▲"},
 	{a="left", p=Vector2(46, 494), r=30, t="◀"}, {a="right", p=Vector2(194, 494), r=30, t="▶"},
@@ -74,6 +75,9 @@ func _ready() -> void:
 	_build_pad()
 	_build_revive()
 	_build_mp()
+	upd_ui = preload("res://scripts/update_ui.gd").new()
+	add_child(upd_ui)
+	upd_ui.setup(self)
 	Net.changed.connect(_mp_rebuild)
 	Lang.changed.connect(_refresh)
 	_refresh()
@@ -640,7 +644,7 @@ func _draw_pad() -> void:
 # ---------------------------------------------------------------- state
 func _refresh() -> void:
 	if foe_ai_l:
-		foe_ai_l.text = Lang.t("foe_ai_note" if game.foe_mode == "ai" else "foe_bot_note", {n=int(game.brain.train_meta.get("rounds", 0))})
+		foe_ai_l.text = Lang.t("foe_ai_note" if game.foe_mode == "ai" else "foe_bot_note", {n=_group(int(game.brain.train_meta.get("rounds", 0)))})
 	for e in _texts:
 		var node = e[0]
 		var key: String = e[1]
@@ -809,6 +813,7 @@ func tick() -> void:
 	if rv: rev_box.modulate.a = smoothstep(.3, .46, game.pT)
 	if pad.visible:
 		pad.queue_redraw()
+	upd_ui.tick(playing or cine_ph)
 
 # ---------------------------------------------------------------- multiplayer
 func _build_mp() -> void:
@@ -1090,3 +1095,12 @@ func _mp_fighter_button(parent: Control, id: int, on: bool, bw := 112.0) -> void
 	var n = _label(v, "", 13, Color("#ffcf6b"))
 	n.text = _pname(id)
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+## 1605000 -> "1 605 000"
+static func _group(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	while s.length() > 3:
+		out = " " + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return s + out
