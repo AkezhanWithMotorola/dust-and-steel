@@ -5,6 +5,8 @@ extends Node2D
 ## (ResourceLoader on a worker thread) and every synthesised sound (Sfx, a slice per frame).
 ## Then the ball makes one big jump, the letters G O D O T pop up, the ball bursts into the Godot logo,
 ## "Game engine" fades in, and the game takes over.
+## A little dust from the first arena (the Dusty canyon) lives here too: a few motes drift over the ground like
+## in the canyon, and every landing of the ball kicks up a puff, the same soft clouds a landing fighter raises.
 ##
 ## Updates (scripts/updater.gd): at start the game asks for the install permission (and all-files access),
 ## checks GitHub for a newer release and checks its own installed APK against the official one. If a newer
@@ -26,6 +28,8 @@ const TITLE_Y := 372.0       # baseline of the title
 const INFO := "Game engine"
 const INFO_Y := 418.0
 const OUT_T := 3.25          # length of the final animation, s
+const DUST := Color(1, .97, .88, .4)   # the canyon's morning dust (D.THEMES.morning.dust)
+const MOTES := 14            # drifting dust motes (the canyon has 26 over a whole arena)
 
 var logo_tex: Texture2D
 var f_title: Font
@@ -47,12 +51,17 @@ var upd_msg := ""
 var skipped := false
 var int_msg := ""
 var int_col := Color.WHITE
+var motes := []              # {x, y, v, s, p}: slow dust drifting to the right
+var puffs := []              # {x, y, vx, vy, t, l, r}: dust kicked up by a landing
+var landed_big := false      # the puff of the final big jump was made
 
 func _ready() -> void:
 	logo_tex = load("res://splash/godot_logo.png")
 	f_title = load("res://splash/LilitaOne-Regular.ttf")
 	f_info = load("res://splash/RobotoCondensed-Light.ttf")
 	RenderingServer.set_default_clear_color(Color.BLACK)
+	for i in MOTES:
+		motes.append({x=randf() * W, y=G - 40.0 + randf() * 190.0, v=8.0 + randf() * 18.0, s=1.0 + randf() * 2.0, p=randf() * TAU})
 	if ResourceLoader.load_threaded_request(MAIN, "PackedScene", true) != OK:
 		failed = true
 	if Updater.enabled:
@@ -73,16 +82,49 @@ func _process(delta: float) -> void:
 		if u >= 1.0:
 			u -= 1.0
 			bounces += 1
+			_puff(6, 1.0)
 		_update_step(dt)
 		# the final jump starts from the ground, after at least one whole bounce
 		if ready_to_go and _updates_done() and bounces >= 1 and u < was:
 			outro = 0.0
 	else:
 		outro += dt
+		if outro >= .9 and not landed_big:
+			landed_big = true
+			_puff(10, 1.5)   # the big jump comes down hard
 		if outro >= OUT_T:
 			_start_game()
 			return
+	_dust_step(dt)
 	queue_redraw()
+
+## Dust kicked up where the ball lands: soft clouds that fly out sideways, slow down, swell and fade.
+func _puff(n: int, power: float) -> void:
+	for k in n:
+		var side := -1.0 if k % 2 == 0 else 1.0
+		puffs.append({x=W / 2 + side * (8.0 + randf() * 22.0) * power, y=G - 3.0 - randf() * 4.0,
+			vx=side * (40.0 + randf() * 90.0) * power, vy=-20.0 - randf() * 45.0 * power,
+			t=0.0, l=.6 + randf() * .25, r=(5.0 + randf() * 7.0) * sqrt(power)})
+
+func _dust_step(dt: float) -> void:
+	for d in motes:
+		d.x += d.v * dt
+		if d.x > W + 5.0: d.x = -5.0
+	var drag := exp(-3.0 * dt)
+	for p in puffs:
+		p.t += dt
+		p.vx *= drag; p.vy *= drag
+		p.x += p.vx * dt; p.y += p.vy * dt
+	puffs = puffs.filter(func(p): return p.t < p.l)
+
+func _draw_dust(a: float) -> void:
+	if a <= 0.0:
+		return
+	for d in motes:
+		draw_circle(Vector2(d.x, d.y + sin(t * 1.4 + d.p) * 6.0), d.s, Color(DUST, DUST.a * .6 * a))
+	for p in puffs:
+		var k: float = 1.0 - p.t / p.l
+		draw_circle(Vector2(p.x, p.y), p.r * (1.0 + p.t * 2.0), Color(DUST, DUST.a * .7 * k * a))
 
 ## Loads a slice: the scene in the background, sounds on this thread within a time budget.
 func _load_step() -> void:
@@ -163,6 +205,8 @@ func _start_game() -> void:
 # ---------------------------------------------------------------- drawing
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, W, H), Color.BLACK)
+	var fade := 1.0 if outro < 0 else 1.0 - clampf((outro - 2.9) / .35, 0.0, 1.0)
+	_draw_dust(clampf(t / .45, 0.0, 1.0) * fade)
 	if outro < 0:
 		_draw_loading()
 	else:

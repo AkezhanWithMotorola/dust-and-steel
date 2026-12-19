@@ -507,3 +507,8 @@ The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data
 
 - **Honest note:** from 1.3 million rounds on the score stayed between 81 % and 85 % (one evaluation of 2250 rounds has about ±1.5 % of noise). The 4-million network is better than the 1.6-million one on both re-checks, by 0.5–1.4 %: a small gain. Against the 5000-round network of 1.16 it wins about 2 % more rounds on average and 3–4 % more against the hand-written bot. This network (2078 weights) looks close to its ceiling; a bigger jump would need a bigger network.
 - `meta.curve` in `ai/net.json` has the score after each of the 43 chunks.
+
+## Canyon dust on the start-up screen and a new icon (1.22.0)
+- The start-up screen (`scripts/boot.gd`) has a little dust from the first arena, the Dusty canyon: 14 motes drift over the ground the way the canyon's 26 do, in the canyon's morning dust colour, and every landing of the ball kicks up a puff of soft clouds that fly out, slow down, swell and fade (the same clouds a landing fighter raises). The big final jump comes down with a bigger puff. The dust fades in with the ball and out with the logo.
+- New icon (`icon.svg`): a sword with a steel blade, gold crossguard and pommel and a wrapped grip, stuck in the canyon ground at sunset, with dust where the blade goes in.
+- `tools/boot_test.gd` passes.
