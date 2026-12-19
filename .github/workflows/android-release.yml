@@ -196,14 +196,25 @@ jobs:
         env:
           # the temporary key is public on purpose (godot/signing-temp/README.md), so is its password
           PASS: dust-temp-public
+          EXPECTED: ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7
         run: |
           set -euo pipefail
           KEY=src/godot/signing-temp/dust-temp.keystore
           test -s "$KEY"
           apksigner sign --ks "$KEY" --ks-key-alias dust-temp --ks-pass env:PASS --key-pass env:PASS --out "$FILE" aligned.apk
           apksigner verify --verbose --print-certs "$FILE" > signature.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7' signature.txt
-          zipalign -c -p 4 "$FILE"
+          cat signature.txt
+          # every signer line (its wording differs between build-tools versions) must name this certificate
+          DIGESTS=$(grep -iE 'certificate SHA-256 digest: ' signature.txt | sed -E 's/.*digest: *//' | tr 'A-F' 'a-f' | sort -u)
+          if [[ "$DIGESTS" != "$EXPECTED" ]]; then
+            echo "::error::Signed with an unexpected certificate: '${DIGESTS//$'\n'/ }' (expected $EXPECTED)"
+            exit 1
+          fi
+          if ! zipalign -c -p 4 "$FILE"; then
+            echo "::error::The signed APK is not aligned"
+            zipalign -c -v -p 4 "$FILE" | grep -v '(OK' || true
+            exit 1
+          fi
           sha256sum "$FILE" >> "$GITHUB_STEP_SUMMARY"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
