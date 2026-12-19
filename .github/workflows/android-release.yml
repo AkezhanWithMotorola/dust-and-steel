@@ -182,29 +182,27 @@ jobs:
           if grep -q '^application-debuggable' metadata.txt; then exit 1; fi
           "$TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
 
-      - name: Sign with the release key and verify the certificate
+      # Only the key file of the built commit, nothing that runs: no project code on the signing runner.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          path: src
+          persist-credentials: false
+          sparse-checkout: godot/signing-temp/dust-temp.keystore
+          sparse-checkout-cone-mode: false
+
+      - name: Sign with the temporary public key and verify the certificate
         id: sign
         env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # the temporary key is public on purpose (godot/signing-temp/README.md), so is its password
+          PASS: dust-temp-public
         run: |
           set -euo pipefail
-          if [[ -z "$KEYSTORE" || -z "$ALIAS" || -z "$PASS" ]]; then
-            if [[ "$PUBLISH" == false ]]; then
-              echo "Signing secrets not configured. Verified the unsigned package only." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "::error::Android signing secrets missing. No unsigned APK will be published."
-            exit 1
-          fi
-          umask 077
-          KEY="$RUNNER_TEMP/release.keystore"
-          trap 'rm -f "$KEY"' EXIT
-          printf '%s' "$KEYSTORE" | base64 --decode > "$KEY"
-          apksigner sign --ks "$KEY" --ks-key-alias "$ALIAS" --ks-pass env:PASS --key-pass env:PASS --out "$FILE" aligned.apk
+          KEY=src/godot/signing-temp/dust-temp.keystore
+          test -s "$KEY"
+          apksigner sign --ks "$KEY" --ks-key-alias dust-temp --ks-pass env:PASS --key-pass env:PASS --out "$FILE" aligned.apk
           apksigner verify --verbose --print-certs "$FILE" > signature.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: f2a0f9aa1b4b9f7f15946eff109ec27f27d02113315c6b3c9eddd5a15808f3dc' signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7' signature.txt
           zipalign -c -p 4 "$FILE"
           sha256sum "$FILE" >> "$GITHUB_STEP_SUMMARY"
           echo "signed=true" >> "$GITHUB_OUTPUT"

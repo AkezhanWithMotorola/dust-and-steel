@@ -103,19 +103,15 @@ It closes only when all assets are ready, and plays a chime at that moment.
 While it loads, the two picked fighters spar on the paper stage under a small AI (`Render._spar_step`): they close in, punch, kick, chain short combos, block, jump and step back, with hit sparks and sounds. The tip text stays underneath.
 
 ## Signed Android APK
-`./build.sh android` builds a release APK signed with the "Dust-GD" key from `../signing/`.
+`./build.sh android` builds a release APK signed with the temporary public key in `signing-temp/` (see its README); `KEYSTORE`, `KEY_ALIAS` and `KEY_PASS` pick another key.
 Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 
 ### Automatic releases (GitHub Actions)
-`.github/workflows/android-release.yml` builds the signed APK on GitHub and publishes it as a release with the APK attached.
-1. Once: add three repository secrets (Settings → Secrets and variables → Actions):
-   - `ANDROID_KEYSTORE_BASE64`: the keystore as base64, e.g. `base64 -i ../signing/dust-gd.keystore | pbcopy` on macOS;
-   - `ANDROID_KEY_ALIAS`: `dust-gd`;
-   - `ANDROID_KEY_PASSWORD`: the password from `../signing/password.txt`.
-2. Each release: raise `version/name` (and `version/code`) in `export_presets.cfg` and `GAME_VER` in `scripts/net.gd`, add the version's section to `CHANGELOG.md`, and merge into `main`. That is all: `.github/workflows/auto-release.yml` runs on every push to `main` that touches `export_presets.cfg`, reads `version/name`, and if there is no release `vX.Y.Z` with its APK yet, starts `android-release.yml` for that tag. The release workflow builds and signs the APK, creates the tag and the release on that commit and takes the notes from `CHANGELOG.md`. No tag has to be pushed by hand.
-   - If the signing secrets are missing, Auto release fails at once with a message saying which ones to add; once they are in, run **Auto release** by hand from the Actions tab ("Run workflow") to release the current version.
-   - A version that is already released is skipped, so re-running it is safe.
-   - Pushing a tag `vX.Y.Z` or publishing a release by hand still works as before, and so does starting **Android release** from the Actions tab.
+`.github/workflows/android-release.yml` builds the APK on GitHub, signs it with the temporary public key `signing-temp/dust-temp.keystore` (checked against its certificate SHA-256) and publishes it as a release with the APK attached. No secrets are needed.
+- Each release: raise `version/name` (and `version/code`) in `export_presets.cfg` and `GAME_VER` in `scripts/net.gd`, add the version's section to `CHANGELOG.md`, and merge into `main`. That is all: `.github/workflows/auto-release.yml` runs on every push to `main` that touches `export_presets.cfg` or the two release workflows, reads `version/name`, and if there is no release `vX.Y.Z` with its APK yet, starts `android-release.yml` for that tag. The release workflow builds and signs the APK, creates the tag and the release on that commit and takes the notes from `CHANGELOG.md`. No tag has to be pushed by hand.
+  - A version that is already released is skipped, so re-running **Auto release** from the Actions tab is safe.
+  - Pushing a tag `vX.Y.Z` or publishing a release by hand still works as before, and so does starting **Android release** from the Actions tab.
+- **The temporary key is public.** The in-game updater only installs a file whose SHA-256 matches the GitHub release, but anyone could sign an APK that Android accepts as an update. Android only updates an app with an APK signed by the same key, so the 1.11.0 build (signed with the old Dust-GD key) has to be uninstalled once; the same will happen when a permanent key replaces this one.
 
 ## Arenas, arena objects and bosses
 - Pick Canyon, Snow Pass, Bamboo Temple, Storm Port, Sunny Beach, Steppe or Grotto. All seven are available in LAN voting. Random avoids repeating the previous random pick during a session.
