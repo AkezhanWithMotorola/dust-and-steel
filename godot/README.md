@@ -362,7 +362,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   |---|---|---|---|---|
   | Bot Easy | `ai/net_easy.json` | **600 fights** | slow, blocks rarely, 30 % random answers | `user://bot_memory_easy.json` |
   | Bot Medium | `ai/net_medium.json` | **800 fights** | medium, 12 % random answers | `user://bot_memory_medium.json` |
-  | AI | `ai/net.json` | **1 605 000 fights** (1.20.0; was 5000) | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
+  | AI | `ai/net.json` | **4 000 000 fights** (1.21.0; 1.20.0: 1 605 000, before: 5000) | fast, blocks and punishes, 4 % random answers | `user://bot_memory.json` |
 
 - **Training.** All three were trained from random weights by `tools/train_nn.gd` in the 1.15 game (own Specials, clash, grab escape, Aquarius). Opponents: the hand-written bot, an older copy of itself, and seven scripted player styles.
   - Easy and Medium learned with their own reflexes.
@@ -383,7 +383,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Updates:** when the game ships a newly trained network, the weights a player's opponent learned from an older one are replaced; the player model (habits) is kept.
 - **Multiplayer:** bot sharing carries the level. Networks of different levels are not averaged together.
 - Test: `tools/foe_test.gd`. It checks:
-  - three networks with 600 / 800 / 1 605 000 fights;
+  - three networks with 600 / 800 / 4 000 000 fights;
   - the switch, levels and memory files;
   - the menu row fading for the AI;
   - no mixing of levels over LAN.
@@ -487,3 +487,23 @@ The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data
 
 - **Honest note:** the score stayed flat around 82 % from 5000 to 1.3 million rounds and only then moved up. The network is small (2078 weights); the gain is real but modest. Training goes on toward 4 million rounds; a better network replaces this one only if it wins the re-check.
 - `ai/net.json` `meta.curve` holds the score after every chunk; `meta.before_net` / `meta.after_net` the table above.
+
+## The AI trained on 4 million fights (1.21.0)
+- The long run reached **4 000 000 rounds** (about 24 hours of training on 4 cores, resumed after 3 container restarts). The network at 4 million replaces the 1 605 000 one.
+- **Re-check** on rounds neither network was picked on (400 rounds per rival, two different sets):
+
+  | Rival | 1 605 000 (seed 991) | **4 000 000 (seed 991)** | 1 605 000 (seed 777) | **4 000 000 (seed 777)** |
+  |---|---|---|---|---|
+  | hand-written bot | 61 % | **65 %** | 65 % | 64 % |
+  | kicker | 75 % | **79 %** | 73 % | **77 %** |
+  | persona | 77 % | **81 %** | 78 % | **80 %** |
+  | masher | 80 % | **84 %** | 82 % | 80 % |
+  | grabber | 92 % | 91 % | 90 % | 92 % |
+  | mixed | 84 % | 85 % | 87 % | 85 % |
+  | rusher | 88 % | 86 % | 86 % | 87 % |
+  | turtle | 87 % | 87 % | 88 % | 87 % |
+  | jumper | 99 % | 98 % | 99 % | 100 % |
+  | **average** | **82.6 %** | **84.0 %** | **83.1 %** | **83.6 %** |
+
+- **Honest note:** from 1.3 million rounds on the score stayed between 81 % and 85 % (one evaluation of 2250 rounds has about ±1.5 % of noise). The 4-million network is better than the 1.6-million one on both re-checks, by 0.5–1.4 %: a small gain. Against the 5000-round network of 1.16 it wins about 2 % more rounds on average and 3–4 % more against the hand-written bot. This network (2078 weights) looks close to its ceiling; a bigger jump would need a bigger network.
+- `meta.curve` in `ai/net.json` has the score after each of the 43 chunks.

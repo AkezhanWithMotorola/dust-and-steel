@@ -31,7 +31,7 @@ const PRE_NET := "res://ai/net.json"
 const LEVELS := {
 	"easy": {net="res://ai/net_easy.json", mem="user://bot_memory_easy.json", fights=600, diff=0},
 	"medium": {net="res://ai/net_medium.json", mem="user://bot_memory_medium.json", fights=800, diff=1},
-	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=1605000, diff=2},
+	"ai": {net="res://ai/net.json", mem="user://bot_memory.json", fights=4000000, diff=2},
 }
 const NN := preload("res://scripts/nn.gd")
 const TACTICS := ["pressure", "counter", "zone", "bait", "grapple"]
