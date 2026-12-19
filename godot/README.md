@@ -112,7 +112,10 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
    - `ANDROID_KEYSTORE_BASE64`: the keystore as base64, e.g. `base64 -i ../signing/dust-gd.keystore | pbcopy` on macOS;
    - `ANDROID_KEY_ALIAS`: `dust-gd`;
    - `ANDROID_KEY_PASSWORD`: the password from `../signing/password.txt`.
-2. Each release: raise `version/code` in `export_presets.cfg`, commit, then push a tag: `git tag v1.5.2 && git push origin v1.5.2`. The version name is taken from the tag. You can also start it by hand from the Actions tab ("Run workflow").
+2. Each release: raise `version/name` (and `version/code`) in `export_presets.cfg` and `GAME_VER` in `scripts/net.gd`, add the version's section to `CHANGELOG.md`, and merge into `main`. That is all: `.github/workflows/auto-release.yml` runs on every push to `main` that touches `export_presets.cfg`, reads `version/name`, and if there is no release `vX.Y.Z` with its APK yet, starts `android-release.yml` for that tag. The release workflow builds and signs the APK, creates the tag and the release on that commit and takes the notes from `CHANGELOG.md`. No tag has to be pushed by hand.
+   - If the signing secrets are missing, Auto release fails at once with a message saying which ones to add; once they are in, run **Auto release** by hand from the Actions tab ("Run workflow") to release the current version.
+   - A version that is already released is skipped, so re-running it is safe.
+   - Pushing a tag `vX.Y.Z` or publishing a release by hand still works as before, and so does starting **Android release** from the Actions tab.
 
 ## Arenas, arena objects and bosses
 - Pick Canyon, Snow Pass, Bamboo Temple, Storm Port, Sunny Beach, Steppe or Grotto. All seven are available in LAN voting. Random avoids repeating the previous random pick during a session.

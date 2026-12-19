@@ -1,0 +1,77 @@
+name: Auto release
+run-name: Auto release · ${{ github.event_name }} · ${{ github.sha }}
+
+# A new version merged into main is released on its own: this reads version/name from
+# godot/export_presets.cfg and, if there is no release with that version's APK yet, starts
+# android-release.yml for the tag vX.Y.Z. That workflow builds and signs the APK, creates the
+# tag and the release on this commit, and fills the notes from CHANGELOG.md.
+# Nobody has to push a tag. Run it by hand from the Actions tab to retry a failed release.
+
+on:
+  push:
+    branches: [main]
+    paths: ["godot/export_presets.cfg"]
+  workflow_dispatch:
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write   # to start android-release.yml (GITHUB_TOKEN may dispatch workflows)
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: godot/export_presets.cfg
+          sparse-checkout-cone-mode: false
+
+      - name: Read the version and look for its release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEYS: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version\/name="\(.*\)"$/\1/p' godot/export_presets.cfg | head -1)
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::version/name in godot/export_presets.cfg is missing or not a version: '$VERSION'"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          FILE="dust-and-steel-$VERSION.apk"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json 2> err; then
+            if jq -e --arg f "$FILE" '.assets | any(.name == $f)' release.json > /dev/null; then
+              echo "$TAG is already released with $FILE. Nothing to do." >> "$GITHUB_STEP_SUMMARY"
+              echo "start=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif ! grep -q 'HTTP 404' err; then
+            cat err >&2
+            exit 1
+          fi
+          if [[ "$HAS_KEYS" != true ]]; then
+            echo "::error::Version $VERSION is not released: the Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set in Settings → Secrets and variables → Actions. Add them, then run Auto release by hand."
+            exit 1
+          fi
+          echo "start=true" >> "$GITHUB_OUTPUT"
+
+      - name: Start the Android release
+        if: steps.version.outputs.start == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run android-release.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f tag="$TAG" -f publish=true
+          echo "Started android-release.yml for $TAG from $GITHUB_REF_NAME ($GITHUB_SHA)." >> "$GITHUB_STEP_SUMMARY"
