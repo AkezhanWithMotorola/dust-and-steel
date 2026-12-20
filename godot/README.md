@@ -47,6 +47,10 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/boot.gd` | start-up screen: the bouncing ball while the game loads, the update download, the Godot logo |
 | `scripts/updater.gd` | updates from GitHub Releases: check, download, integrity, install, permissions |
 | `scripts/update_ui.gd` | the update card with the changelog and the small download plate |
+| `scripts/apk_sign.gd` | reads the signing certificate (SHA-256) of an APK from its v2/v3 signing block |
+| `scripts/backup.gd` | copies the progress to `Documents/DustAndSteel` and back for a reinstall |
+| `scripts/haptic_ai.gd` | vibration network: item, situation and blow strength in, a 320 ms vibration out; the teacher rules |
+| `scripts/haptics.gd` | phone vibration: hand-made patterns, priorities, the AI vibration switch |
 | `scripts/specials.gd` | every fighter's own Special, Aquarius's water form and its dodge network, the clash tap duel |
 | `scripts/lang.gd` | EN/RU strings |
 | `scripts/audio.gd` | synthesised sounds |
@@ -575,3 +579,46 @@ python3 tools/train_timed.py ../bench/run --base ../bench/base.json --hours 8
 ```
 
 The number of rounds depends on the hardware. Omit `--base` to begin from the current game weights. Run the same command again to resume from `latest.json`. A file named `STOP` in the run directory pauses training after the next batch. Move that file away before resuming. The trainer writes `final.json` after reaching the time target and leaves the game files untouched.
+
+## Vibration AI and the install fix (1.24.0)
+
+### Vibration AI
+- **`scripts/haptic_ai.gd`** is a small network (62 → 48 → 32 → 16) that turns a blow into a vibration. Inputs:
+  - the item, one of 36: fist, kick, weapons, gloves, boots, thrown things, projectiles, hazards, medkit, magazine, a picked-up weapon;
+  - the item's properties: mass, hardness, sharpness, ring, and its texture (thud, ring, crunch, buzz, prick, waves and others);
+  - the situation, one of 6: hurt (you were hit), hit (you hit), block, near (an explosion nearby), pick (pick-up), break (a weapon broke);
+  - damage, speed and distance.
+
+  The output is 16 frames of 20 ms with the amplitude of each. Neighbouring frames of nearly the same strength merge into one pulse.
+- **The teacher** (`teacher()`) holds the rules of a good vibration. The damage sets the strength, the mass sets the length, metal rings in bursts, snow crunches, lightning buzzes, a cactus pricks, a medkit beats in soft waves. A blow with bare hands keeps the patterns the game already had. The network learns these rules: it cannot be better than the teacher. Running a network instead of the rules keeps one smooth model for every item, situation and damage value, and new items only need their properties.
+- **In the game** `Haptics.feel(item, role, damage, speed, distance)` is called for weapon hits and blocks, projectiles, explosions nearby, hazards, pick-ups and broken weapons (`scripts/game.gd`). A strong vibration has a higher priority than a weak one. The settings menu has an "AI vibration" switch; off, the old patterns play.
+- **Trainer** `tools/train_haptic.gd`. Each epoch is 3000 random blows (item, situation, damage with the item's base damage, speed, distance) in batches of 32, Adam, the learning rate falls on a cosine curve over the time budget. After every epoch the network is measured on a fixed validation set (seed 777, 40 blows per item) that it never trains on:
+  - **mse**, the error against the teacher;
+  - **recog**, how often an item is recognised by its vibration alone (the nearest average vibration of an item), next to the teacher's own score;
+  - **order**, how often a harder blow vibrates harder.
+
+  The best epoch by mse is kept.
+- **The 2-hour run.** Four variants trained in parallel, one per CPU core, 115 minutes each:
+
+  | Variant | Network | Idea | Epochs | Best epoch | Val mse | Recog | Order |
+  |---|---|---|---:|---:|---:|---:|---:|
+  | 0 | 48·32 | plain | 2932 | 2846 | **0.000023** | 81.5 % | 1.00 |
+  | 1 | 64·32 | curriculum: base damage first, noise at the end | 2329 | 1639 | 0.000042 | 80.7 % | 1.00 |
+  | 2 | 32·24 | hard blows drawn more often | 4444 | 4002 | 0.000028 | 81.1 % | 1.00 |
+  | 3 | 48·32 | noisy inputs | 2912 | 2377 | 0.000148 | 85.7 % | 1.00 |
+
+  Variant 0 is in the game (`ai/haptic_net.json`, 5120 weights, 8,538,000 samples). The teacher itself recognises 82.5 % of items, so variant 0 is within 1 % of it. Variant 3's higher recognition comes from blurring the damage, which makes a kick feel wrong (its kick error is 0.0027, about 70 times that of variant 0), so it is not used. `meta.curve` keeps the scores per epoch.
+- Run: `godot --headless --path . -s tools/train_haptic.gd -- minutes=115 variant=0 out=/tmp/hap.json`. Check a network: `-- eval_only start_from=/tmp/hap.json report=/tmp/r.json`.
+- Test: `tools/haptic_test.gd` checks the training record, the error, recognition, all 108 item and situation pairs, that a bomb hits harder than a snowball, that a harder rock vibrates more, the in-fight hooks and the switch.
+
+### Why updates did not install, and the fix
+- **Two causes, each one enough for Android to refuse:**
+  - **Different signature.** Releases 1.22 and 1.23 are signed with the temporary project key (`signing-temp/`). APKs built in other places were signed with another key. Android updates an app only with an APK signed by the same key.
+  - **Lower version code.** CI used `15 + run number`, so 1.23.0 had code 22, lower than an earlier local build's 25. Android refuses a lower version code. Now the code comes from the version: `X.Y.Z` → `X·1000000 + Y·10000 + Z·100 + 99`, and a prerelease `-rc.N` uses `N` in place of 99. 1.24.0 is 1240099. This is in `.github/workflows/android-release.yml` and `export_presets.cfg`.
+- **The game checks the signature before installing.** `scripts/apk_sign.gd` reads the certificate from the APK signing block (v3, v3.1, v2) of the downloaded file and of the installed game. If they differ, the updater goes to state `conflict` and never opens the installer. Instead:
+  - `scripts/backup.gd` copies the progress (settings, Bunty, fighters, bot memory) to `Documents/DustAndSteel/save`; this needs access to all files, which the game asks for;
+  - the verified APK is copied to `Download`;
+  - the menu card explains: uninstall the game, install the file from Download.
+- **After the reinstall** the start-up screen sees a fresh install with a backup and restores the progress once, then reloads the settings.
+- `tools/update_test.gd` covers it with `tools/fixtures/signed_temp.apk`, a tiny APK signed with the temporary key: the certificate is read, a different installed key gives a conflict, the progress and the APK are copied, the installer stays closed and a fresh install gets its progress back.
+

@@ -14,4 +14,8 @@ Android lets an app be updated only by an APK signed with the same key. Builds s
 key (1.11.0) cannot be updated to these: uninstall once, then install. The same happens again when this key
 is replaced by a permanent one.
 
+From 1.24.0 the game sees this before the installer: when a downloaded update is signed with another key,
+it copies the progress to `Documents/DustAndSteel`, puts the APK in `Download`, explains the reinstall and
+restores the progress on the first start of the new install (see the main README, 1.24.0).
+
 `.gdignore` keeps this folder out of every Godot export.
