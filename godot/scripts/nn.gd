@@ -117,6 +117,41 @@ func backward_one(k: int, err: float) -> void:
 			delta = prev
 	samples += 1
 
+## Backpropagation for every output at once (regression, squared error): err[k] = prediction - target.
+func backward_vec(err: PackedFloat32Array) -> void:
+	var L: int = W.size()
+	var delta := PackedFloat32Array()
+	delta.resize(sizes[L])
+	for k in sizes[L]:
+		delta[k] = clampf(err[k], -4.0, 4.0)
+	for l in range(L - 1, -1, -1):
+		var n_in: int = sizes[l]
+		var n_out: int = sizes[l + 1]
+		var a_in: PackedFloat32Array = _acts[l]
+		var w: PackedFloat32Array = W[l]
+		var gw: PackedFloat32Array = _gW[l]
+		var gb: PackedFloat32Array = _gB[l]
+		var prev := PackedFloat32Array()
+		if l > 0:
+			prev.resize(n_in)
+			prev.fill(0.0)
+		for j in n_out:
+			var dj: float = delta[j]
+			if dj == 0.0:
+				continue
+			gb[j] += dj
+			var row: int = j * n_in
+			for i in n_in:
+				gw[row + i] += dj * a_in[i]
+				if l > 0:
+					prev[i] += w[row + i] * dj
+		_gW[l] = gw; _gB[l] = gb
+		if l > 0:
+			for i in n_in:
+				prev[i] *= 1.0 - a_in[i] * a_in[i]
+			delta = prev
+	samples += 1
+
 ## One Adam step on the gradients gathered since the last call (averaged over n samples).
 func apply(lr: float, n: int) -> void:
 	steps += 1

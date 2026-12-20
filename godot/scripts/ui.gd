@@ -260,8 +260,16 @@ func _build_menu() -> void:
 	var hchk = CheckBox.new()
 	hchk.button_pressed = Haptics.enabled
 	hchk.toggled.connect(func(on): Haptics.set_enabled(on))
+	var hrow = HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 18)
+	hrow.add_child(hchk)
+	var hai = CheckBox.new()   # items vibrate by the vibration AI (scripts/haptic_ai.gd)
+	hai.button_pressed = Haptics.ai_on
+	hai.toggled.connect(func(on): Haptics.set_ai(on))
+	hrow.add_child(hai)
+	_texts.append([hai, "haptic_ai"])
 	var hbox = CenterContainer.new()
-	hbox.add_child(hchk)
+	hbox.add_child(hrow)
 	c2.add_child(hbox)
 	v.add_child(foe_ai_l)   # one line under the settings: what the opponent was trained on
 	_refresh_foe()

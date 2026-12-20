@@ -593,6 +593,7 @@ func break_check(f) -> void:
 		var h: float = GY + f.y - 110
 		chunks(f.x + f.face * 50, h, Color("#a8743f"), 7)
 		sfx("snap", f)
+		if f.i == 0: Haptics.feel(f.wp.type, "break")
 		pop(f.x, h - 40, Lang.t("broke", {w=iname(f.wp)}), Color("#ffcf6b"))
 		remove_cur(f)
 
@@ -680,7 +681,9 @@ func do_hit(f, o) -> void:
 		do_parry(o, f, hx, hy)
 		return
 	if blocking:
-		if o.i == 0 or f.i == 0: Haptics.play("block")
+		if o.i == 0 or f.i == 0:
+			if f.atk == "w" and f.wp != null: Haptics.feel(f.wp.type, "block", A.dm)
+			else: Haptics.play("block")
 		o.hp -= 2 if (f.atk == "s" or f.atk == "w") else 1
 		o.vx = f.face * A.kb * .45
 		o.en = min(100.0, o.en + 6)
@@ -698,7 +701,9 @@ func do_hit(f, o) -> void:
 			dm *= .6
 			f.extra = {n=2, t=.08, dm=dm, o=o}
 		o.hp -= dm
-		if o.i == 0: Haptics.play("hurt_heavy" if dm >= 13 else "hurt")
+		var held: String = f.wp.type if (f.atk == "w" and f.wp != null) else ("gloves" if glove else "")
+		if held != "" and (o.i == 0 or f.i == 0): Haptics.feel(held, "hurt" if o.i == 0 else "hit", dm, .35)
+		elif o.i == 0: Haptics.play("hurt_heavy" if dm >= 13 else "hurt")
 		elif f.ch.get("zap", false): Haptics.play("zap")
 		elif f.cmb != "": Haptics.play("combo")
 		else: Haptics.play("hit_heavy" if dm >= 13 else "hit")
@@ -2476,6 +2481,7 @@ func step(dt: float) -> void:
 						pop(f.x, GY - 190, Lang.t("tur_mag") + " · " + str(f.ammo), Color("#ffd24a"))
 						sfx("crank", f, -2.0)
 						sfx("up", f)
+						if f.i == 0: Haptics.feel("mag", "pick")
 						d.life = -1.0
 						break
 				continue
@@ -2501,6 +2507,9 @@ func step(dt: float) -> void:
 						pop(f.x, GY - 190, Lang.t("pick_boots"), Color("#ff8fa3"))
 					d.life = -1.0
 					sfx("up", f)
+					if f.i == 0:
+						var it: String = d.type if d.type in ["medkit", "gloves", "boots"] or D.THROW.has(d.type) else "weapon"
+						Haptics.feel(it if HapticAI.ITEMS.has(it) else "weapon", "pick")
 					break
 	drops = drops.filter(func(d): return d.life > 0)
 	if ph == "intro":
@@ -3320,6 +3329,7 @@ func _update_proj(dt: float) -> void:
 			if v.st == "block" and v.face == -signf(pr.vx) and not v.boss:
 				sparks(pr.x, pr.y, Color("#8ffff0"), 8, -signf(pr.vx))
 				sfx("blk", v)
+				if v.i == 0: Haptics.feel(pr.type, "block", pr.dm)
 			else:
 				_proj_hit(v, pr.dm, pr, spec.get("stun", .22))
 				if spec.has("slow"): v.slow_t = spec.slow
@@ -3358,8 +3368,9 @@ func _proj_hit(b, dm: float, pr: Dictionary, stun: float) -> void:
 		return
 	var src = F[pr.get("owner", 0)]
 	var dir = 1.0 if pr.vx >= 0 else -1.0
-	if b.i == 0: Haptics.play("hurt")
-	elif src.i == 0: Haptics.play("hit")
+	var spd: float = clampf(Vector2(pr.vx, pr.vy).length() / 1350.0, 0.0, 1.0)
+	if b.i == 0: Haptics.feel(pr.type, "hurt", dm, spd, 0.0, "hurt")
+	elif src.i == 0: Haptics.feel(pr.type, "hit", dm, spd, 0.0, "hit")
 	b.hp -= dm
 	b.flash = .1
 	b.atk = ""
@@ -3391,9 +3402,13 @@ func _explode(pr: Dictionary, b) -> void:
 	white = max(white, .15)
 	shake = max(shake, 12.0)
 	do_blur(pr.x, pr.y, 1.2)
-	if not b.hidden and not (b.st in ["flee", "ko"]) and not (b.st in DEATH_STATES) and b.shield_t <= 0 and absf(b.x - pr.x) < D.THROW[pr.type].r:
+	var hit_b: bool = not b.hidden and not (b.st in ["flee", "ko"]) and not (b.st in DEATH_STATES) and b.shield_t <= 0 and absf(b.x - pr.x) < D.THROW[pr.type].r
+	if hit_b:
 		_proj_hit(b, pr.dm, pr, .5)
 		b.vy = -280
+	var me = F[0]
+	if (not hit_b or b != me) and absf(me.x - pr.x) < D.THROW[pr.type].r * 4.0:
+		Haptics.feel(pr.type, "near", pr.dm, 0.0, clampf(absf(me.x - pr.x) / (D.THROW[pr.type].r * 4.0), 0.0, 1.0))
 
 ## Positional ambience: campfire crackle at night, lava rumble on both sides in hell.
 func _ambient() -> void:
@@ -3642,6 +3657,7 @@ func try_pickup(f) -> bool:
 	f.atk = ""
 	pop(f.x, GY + f.y - 195, "+ " + iname(item), Color("#ffcf6b"))
 	sfx("up", f)
+	if f.i == 0: Haptics.feel(p.type, "pick")
 	puff(p.x, 4)
 	return true
 
@@ -3657,7 +3673,7 @@ func _hazard_check(f, o) -> void:
 		var hz: Dictionary = D.HAZARD[p.type]
 		var dir = signf(f.vx)
 		var dm: float = hz.dm * (.6 if f.boss else 1.0)
-		if f.i == 0 or o.i == 0: Haptics.play("hurt_heavy" if f.i == 0 else "boom")
+		if f.i == 0 or o.i == 0: Haptics.feel(p.type, "hurt" if f.i == 0 else "hit", dm, .2, 0.0, "hurt_heavy" if f.i == 0 else "boom")
 		f.hp -= dm
 		f.flash = .12
 		f.vx = -dir * 260
@@ -5329,6 +5345,7 @@ func _arena_mood(w: int) -> void:
 
 # ======================= multiplayer =======================
 ## Vibrations that belong to the whole arena, so player 2 feels them too (the rest it works out from its own hits).
+const HapticAI := preload("res://scripts/haptic_ai.gd")
 const HAP_SHARED := ["wave", "sway", "quake", "ko", "ult", "finisher", "boom", "fin_hit", "fin_heavy", "fin_kill"]
 
 func _on_net(m: Dictionary) -> void:

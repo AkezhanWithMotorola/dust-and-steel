@@ -68,8 +68,18 @@ jobs:
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
-          # The last manually signed update used code 15. A run keeps its number on retry.
-          echo "code=$((15 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          # versionCode from the version itself, so it only ever grows (Android refuses a lower one):
+          # X.Y.Z -> X*1000000 + Y*10000 + Z*100 + 99; a pre-release X.Y.Z-rc.N gets N instead of 99.
+          # (Until 1.23.0 it was 15 + the run number: 1.23.0 had 22, below builds made by hand.)
+          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z]*\.?([0-9]*))?$ ]]; then
+            PRE=${BASH_REMATCH[5]:-99}
+            if [[ -n "${BASH_REMATCH[4]}" && -z "${BASH_REMATCH[5]}" ]]; then PRE=0; fi
+            CODE=$(( 10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 10000 + 10#${BASH_REMATCH[3]} * 100 + (PRE > 98 ? 99 : 10#$PRE) ))
+          else
+            echo "::error::Use a version X.Y.Z or X.Y.Z-rc.N to get a versionCode"
+            exit 1
+          fi
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           if [[ "$PUBLISH" == true ]] && gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$FILE"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "$FILE is already published." >> "$GITHUB_STEP_SUMMARY"

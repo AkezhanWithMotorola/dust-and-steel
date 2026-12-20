@@ -2,6 +2,8 @@ extends Node
 ## Haptics: textured vibration patterns for phones (Input.vibrate_handheld with amplitude) and gamepads.
 ## A pattern is a list of [ms, amplitude 0..1, pause_ms]. Pulses play one after another, so a pattern
 ## can rise, fall, stutter or beat like a heart instead of one flat buzz.
+## Impacts with items (weapons, thrown things, arena objects, pick-ups) go through feel(): the vibration AI
+## (scripts/haptic_ai.gd, a neural network trained by tools/train_haptic.gd) makes their pattern.
 
 const PATTERNS := {
 	# menu
@@ -54,6 +56,10 @@ var _busy_until = 0.0       # stops cheap patterns from drowning important ones
 var _prio = 0
 var played: Array = []      # names, for tests
 var tap: Callable           # sees every pattern asked for (multiplayer forwards some to player 2)
+var ai = null               # the vibration AI, loaded on first use
+var ai_on := true           # settings: items vibrate by the AI (off: the plain hit / hurt patterns)
+var last_ai: Array = []     # the last pattern the AI made, for tests
+const HapticAI := preload("res://scripts/haptic_ai.gd")
 
 const PRIO := {"ko": 3, "finisher": 3, "fin_kill": 3, "fin_heavy": 3, "fin_hit": 3, "win_match": 3, "lose_match": 3, "overboard": 3, "ult": 2, "lose_round": 2, "win_round": 2,
 	"hurt_heavy": 2, "boom": 2, "quake": 2, "combo": 1, "hurt": 1, "foe_beat1": 1, "foe_beat2": 1, "foe_beat_named": 1, "grab": 1, "parry": 1, "slip": 1, "revive": 2}
@@ -61,6 +67,11 @@ const PRIO := {"ko": 3, "finisher": 3, "fin_kill": 3, "fin_heavy": 3, "fin_hit":
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	enabled = bool(Save.get_value("haptics", true))
+	ai_on = bool(Save.get_value("haptic_ai", true))
+
+func set_ai(on: bool) -> void:
+	ai_on = on
+	Save.set_value("haptic_ai", on)
 
 func set_enabled(on: bool) -> void:
 	enabled = on
@@ -74,15 +85,38 @@ func play(name: String) -> void:
 		return
 	if tap.is_valid():
 		tap.call(name)
+	_start(name, PATTERNS[name], PRIO.get(name, 0))
+
+## An impact with an item: the vibration AI makes the pattern from what the item is and how hard it hit.
+## role: hurt (it hit you), hit (you hit with it), block, near (went off near you), pick, break.
+## fallback: the plain pattern to use when the AI is switched off (and what multiplayer forwards).
+func feel(item: String, role: String, dm := 8.0, v := .5, dist := 0.0, fallback := "") -> void:
+	if fallback == "":
+		fallback = {"hurt": "hurt_heavy" if dm >= 13 else "hurt", "hit": "hit_heavy" if dm >= 13 else "hit", "block": "block",
+			"near": "boom", "pick": "coin", "break": "slip"}.get(role, "tap")
+	if not ai_on or not HapticAI.ITEMS.has(item):
+		play(fallback)
+		return
+	if tap.is_valid():
+		tap.call(fallback)
+	if ai == null:
+		ai = HapticAI.new()
+	var pat: Array = ai.pattern({item=item, role=role, dm=dm, v=v, dist=dist})
+	if pat.is_empty():
+		return
+	last_ai = pat
+	var pk: float = HapticAI.peak(pat)
+	_start("ai:%s:%s" % [item, role], pat, 2 if pk > .85 else (1 if pk > .45 else 0))
+
+func _start(name: String, pattern: Array, p: int) -> void:
 	var now = Time.get_ticks_msec() / 1000.0
-	var p: int = PRIO.get(name, 0)
 	if now < _busy_until and p < _prio:
 		return
 	played.append(name)
 	if played.size() > 64: played.pop_front()
 	if not enabled:
 		return
-	_queue = PATTERNS[name].duplicate(true)
+	_queue = pattern.duplicate(true)
 	_prio = p
 	var total = 0.0
 	for q in _queue: total += (q[0] + q[2]) / 1000.0

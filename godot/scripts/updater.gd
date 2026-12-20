@@ -5,8 +5,11 @@ extends Node
 ##   start-up and then every 20 minutes. Its notes give the changelog (Added / Fixed / Coming next sections).
 ## - Downloads the APK in the background (HTTPRequest straight to a file), then checks it before anything is
 ##   installed: the size GitHub reports, the ZIP header of an APK, and its SHA-256 against the digest GitHub
-##   publishes for the asset. Only then does it hand the file to Android's package installer, which also checks
-##   that the new APK is signed with the same key as the installed game.
+##   publishes for the asset. Then it reads the APK's signing certificate (scripts/apk_sign.gd): Android installs
+##   an update only over a game signed with the same key. If the keys differ (state "conflict") the installer
+##   would just say "App not installed", so instead the progress is copied to Documents/DustAndSteel
+##   (scripts/backup.gd), the APK to Download, and the player is told to uninstall and install it: the new game
+##   restores the progress on its first start.
 ## - Checks the installed game too: the SHA-256 of the installed APK against the digest of the official release
 ##   of this version (ok / differs / unknown).
 ## - Asks for the permission to install packages (and, as requested, for access to all files) at start-up.
@@ -21,7 +24,7 @@ const P_FILES := "android.permission.MANAGE_EXTERNAL_STORAGE"
 
 var api := "https://api.github.com/repos/%s/releases?per_page=15" % REPO
 var enabled := true            # off in headless runs (tests turn it on themselves)
-var state := "idle"            # idle, checking, none, available, downloading, verifying, ready, failed
+var state := "idle"            # idle, checking, none, available, downloading, verifying, ready, conflict, failed
 var info := {}                 # version, tag, file, url, size, digest, page, notes {added, fixed, next}
 var error := ""
 var integrity := "unknown"     # checking, ok, differs, unknown
@@ -40,6 +43,14 @@ var _task_ok := false
 var _want_install := false
 var _perm_queue: Array = []
 var _from_cache := false
+var new_cert := ""             # signing certificate (SHA-256) of the downloaded APK
+var my_cert_override := ""     # tests: the installed game's certificate
+var backup_files := -2         # conflict: files copied to Documents/DustAndSteel (-1 no access, -2 not yet)
+var apk_copy := ""             # conflict: the APK copied to Download
+var _my_cert := "?"
+var reload_after_restore := true   # tests: keep the running scene
+const ApkSignS := preload("res://scripts/apk_sign.gd")
+const Backup := preload("res://scripts/backup.gd")
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -73,6 +84,9 @@ func _notification(what: int) -> void:
 			_ask_next()
 		elif _want_install and can_install():
 			install()
+		elif state == "conflict" and backup_files < 0:
+			prepare_reinstall()
+		try_restore()
 
 # ---------------------------------------------------------------- versions and notes
 static func parse_version(s: String) -> Array:
@@ -237,7 +251,15 @@ func _start_verify(path: String) -> void:
 
 func _verified(ok: bool) -> void:
 	if ok:
-		state = "ready"
+		new_cert = ApkSignS.cert_sha256(dl_path)
+		var mine := installed_cert()
+		if mine != "" and new_cert != "" and mine != new_cert:
+			# Android refuses an update signed with another key: get the progress and the file out first
+			state = "conflict"
+			error = "sign"
+			prepare_reinstall()
+		else:
+			state = "ready"
 	else:
 		# a broken or tampered file is never installed: it is deleted
 		DirAccess.remove_absolute(dl_path)
@@ -248,6 +270,46 @@ func _verified(ok: bool) -> void:
 			state = "failed"
 	_from_cache = false
 	changed.emit()
+
+## Signing certificate of the installed game ("" when unknown: not Android, or unreadable).
+func installed_cert() -> String:
+	if my_cert_override != "":
+		return my_cert_override
+	if _my_cert == "?":
+		var apk := installed_apk()
+		_my_cert = ApkSignS.cert_sha256(apk) if apk != "" else ""
+	return _my_cert
+
+## Conflict: progress to Documents/DustAndSteel, the update to Download. Without access to all files it asks
+## for it and tries again when the player is back.
+func prepare_reinstall() -> void:
+	backup_files = Backup.backup(Net.GAME_VER)
+	if backup_files >= 0:
+		apk_copy = Backup.to_downloads(ProjectSettings.globalize_path(dl_path))
+	elif OS.has_feature("android") and not P_FILES in OS.get_granted_permissions():
+		OS.request_permission(P_FILES)
+	changed.emit()
+
+## A new install with a backup from the reinstall: bring the progress back (once). Called at start-up and
+## whenever the player comes back from the permission screen. Returns the number of files restored.
+var restored := -1
+func try_restore() -> int:
+	if restored >= 0 or not Save.fresh or not Backup.exists():
+		return -1
+	restored = Backup.restore()
+	if restored < 0:
+		return -1
+	Save.reload()
+	var lg: String = Save.get_value("lang", "")
+	if lg != "": Lang.lang = lg
+	Haptics.enabled = bool(Save.get_value("haptics", true))
+	Haptics.ai_on = bool(Save.get_value("haptic_ai", true))
+	changed.emit()
+	# the game was already built from the empty settings: build it again from the restored ones
+	var cur := get_tree().current_scene
+	if reload_after_restore and cur != null and cur.scene_file_path != "" and not cur.scene_file_path.ends_with("boot.tscn"):
+		get_tree().reload_current_scene()
+	return restored
 
 ## Path of the installed APK (Android), or "".
 func installed_apk() -> String:

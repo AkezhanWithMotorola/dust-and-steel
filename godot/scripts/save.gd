@@ -5,8 +5,15 @@ const CFG_PATH := "user://settings.cfg"
 const MEM_PATH := "user://bot_memory.json"
 
 var _cfg = ConfigFile.new()
+var fresh := false   # no settings when the game started: a new install (scripts/backup.gd may restore progress)
 
 func _ready() -> void:
+	fresh = not FileAccess.file_exists(CFG_PATH)
+	_cfg.load(CFG_PATH)
+
+## Reads the settings again (after a backup was restored).
+func reload() -> void:
+	_cfg = ConfigFile.new()
 	_cfg.load(CFG_PATH)
 
 func get_value(key: String, def = null):

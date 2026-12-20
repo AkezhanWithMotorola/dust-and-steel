@@ -15,6 +15,7 @@ var later_b: Button
 var chip: Button
 var shown := ""          # which card is up: "", "new", "ready", "failed"
 var ready_put_off := ""  # version whose install the player put off
+var conflict_seen := ""   # version whose "signed with another key" card was closed
 var fail_seen := false
 
 func setup(u) -> void:
@@ -70,6 +71,7 @@ func tick(playing: bool) -> void:
 		if st == "available" and Updater.dismissed != v: want = "new"
 		elif st == "ready" and ready_put_off != v: want = "ready"
 		elif st == "failed" and Updater.error == "integrity" and not fail_seen: want = "failed"
+		elif st == "conflict" and conflict_seen != v: want = "conflict"
 	if want != shown:
 		shown = want
 		if want != "": _fill(want)
@@ -120,13 +122,42 @@ func _fill(kind: String) -> void:
 			title_l.text = Lang.t("upd_bad")
 			sub_l.text = Lang.t("upd_bad_sub")
 			main_b.text = Lang.t("upd_retry")
+		"conflict":
+			title_l.text = Lang.t("upd_conflict", {v=v})
+			sub_l.text = Lang.t("upd_conflict_sub")
+			main_b.text = Lang.t("upd_conflict_ok") if Updater.backup_files >= 0 else Lang.t("upd_conflict_copy")
+			for line in conflict_steps():
+				var l: Label = ui._label(notes, "", 14, Color("#f3d9c4"))
+				l.text = line
+				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			later_b.text = Lang.t("upd_later")
+			return
 	later_b.text = Lang.t("upd_later")
 	_section("upd_added", N.get("added", []), Color("#7dff8a"))
 	_section("upd_fixed", N.get("fixed", []), Color("#8fd8ff"))
 	_section("upd_next", N.get("next", []), Color("#ffcf6b"))
 
+## What to do when the update is signed with another key (shown on the card).
+func conflict_steps() -> Array:
+	var out := []
+	if Updater.backup_files >= 0:
+		out.append(Lang.t("upd_conflict_saved", {n=Updater.backup_files}))
+	else:
+		out.append(Lang.t("upd_conflict_nosave"))
+	if Updater.apk_copy != "":
+		out.append(Lang.t("upd_conflict_file", {f=Updater.apk_copy.get_file()}))
+	out.append(Lang.t("upd_conflict_how"))
+	return out
+
 func _on_main() -> void:
 	match shown:
+		"conflict":
+			if Updater.backup_files < 0:
+				Updater.prepare_reinstall()
+				shown = "x"
+				return
+			conflict_seen = _v()
 		"new":
 			Updater.download()
 			Updater.dismissed = _v()   # the card goes; the plate shows the download
@@ -141,6 +172,7 @@ func _on_main() -> void:
 
 func _on_later() -> void:
 	match shown:
+		"conflict": conflict_seen = _v()
 		"new": Updater.later()
 		"ready": ready_put_off = _v()
 		"failed": fail_seen = true

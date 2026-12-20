@@ -148,6 +148,9 @@ func _load_step() -> void:
 func _update_step(dt: float) -> void:
 	if not Updater.enabled:
 		return
+	# a new install after "signed with another key": bring the progress back from Documents/DustAndSteel
+	if Save.fresh and Updater.restored < 0 and fmod(t, .5) < dt and Updater.try_restore() >= 0:
+		int_msg = Lang.t("boot_restored", {n=Updater.restored}); int_col = Color("#9dffb0")
 	if Updater.integrity_step() and int_msg == "":
 		if Updater.integrity == "ok":
 			int_msg = Lang.t("boot_int_ok"); int_col = Color("#9dffb0")
@@ -179,6 +182,10 @@ func _update_step(dt: float) -> void:
 			if upd_end < 0:
 				upd_msg = Lang.t("boot_upd_fail")
 				upd_end = 2.0
+		"conflict":
+			if upd_end < 0:
+				upd_msg = Lang.t("boot_conflict")
+				upd_end = 2.5
 
 ## Whether the update side lets the game start: nothing to fetch, fetched and handed over, failed, or skipped.
 func _updates_done() -> bool:

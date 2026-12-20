@@ -3,7 +3,8 @@ extends SceneTree
 ## versions and changelog parsing, the integrity checks of a downloaded APK, the start-up screen fetching an
 ## update (bar, the ball bouncing until the file is in, verification, the installer), and in the game: the
 ## notification card with the changelog, the background download with the small plate during a fight, a
-## tampered file rejected and deleted.
+## tampered file rejected and deleted; an update signed with another key (Android would refuse it): the progress is
+## copied out, the APK to Download, the player told what to do, and a new install restores the progress.
 ## Run: python3 tools/update_server.py 8765 & godot --headless --fixed-fps 60 --path . -s tools/update_test.gd -- port=8765
 
 var fails := 0
@@ -124,5 +125,41 @@ func _run() -> void:
 	check(U.state == "failed" and U.error == "integrity" and not FileAccess.file_exists(U.dl_path), "a file that does not match GitHub's SHA-256 is refused and deleted")
 	await until(func(): return ui.upd_ui.shown == "failed", 30.0)
 	check(ui.upd_ui.shown == "failed" and not U.install_requested, "the player is told; nothing is installed")
+	# ---- signed with another key: Android would say "App not installed"
+	var ApkSign = load("res://scripts/apk_sign.gd")
+	check(ApkSign.cert_sha256("res://tools/fixtures/signed_temp.apk") == "ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7",
+		"reads an APK's signing certificate (the temporary public key)")
+	check(ApkSign.cert_sha256("res://project.godot") == "", "no signature, no certificate")
+	var Backup = load("res://scripts/backup.gd")
+	var Sv = root.get_node("Save")
+	Backup.root_override = OS.get_user_data_dir() + "_backup_test"   # outside user://, like Documents
+	_reset("/conflict")
+	ui.upd_ui.conflict_seen = ""
+	U.my_cert_override = "ab".repeat(32)   # the installed game: signed with some other key
+	U.backup_files = -2; U.apk_copy = ""
+	Sv.set_value("t_progress", 42)
+	U.check()
+	await until(func(): return U.state == "available", 30.0)
+	U.download()
+	await until(func(): return U.state in ["conflict", "ready", "failed"], 30.0)
+	check(U.state == "conflict" and U.new_cert.begins_with("ffb53d"), "an update signed with another key is caught before the installer (%s)" % U.state)
+	check(U.backup_files > 0 and FileAccess.file_exists(Backup.dir().path_join("settings.cfg")), "the progress is copied out of the app (%d files)" % U.backup_files)
+	check(U.apk_copy != "" and FileAccess.file_exists(U.apk_copy), "the update is copied to Download (%s)" % U.apk_copy.get_file())
+	await until(func(): return ui.upd_ui.shown == "conflict", 30.0)
+	var ct := ""
+	for l in ui.upd_ui.notes.get_children(): if l is Label: ct += l.text + " "
+	check(ui.upd_ui.shown == "conflict" and ui.upd_ui.title_l.text.contains("1.97.0") and ct.contains(U.apk_copy.get_file()), "the card says why and what to do: " + ct.left(120))
+	U.install()
+	check(not U.install_requested, "the installer is not opened for a file Android would refuse")
+	# ---- the new install: no settings yet, the backup brings the progress back
+	Sv.set_value("t_progress", 0)
+	Sv.fresh = true
+	U.restored = -1
+	U.reload_after_restore = false
+	var nr: int = U.try_restore()
+	check(nr > 0 and int(Sv.get_value("t_progress", 0)) == 42, "a new install restores the progress from the backup (%d files)" % nr)
+	check(U.try_restore() == -1, "it restores only once")
+	Sv.fresh = false
+	Sv.set_value("t_progress", null)
 	print("UPDATE TEST " + ("OK" if fails == 0 else "FAILS=" + str(fails)))
 	quit(0 if fails == 0 else 1)
