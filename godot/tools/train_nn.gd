@@ -17,7 +17,7 @@ extends SceneTree
 ##   diff=N  the bot's reflexes (0 easy, 1 medium, 2 the AI): evaluation runs with them; level= is stored in the report
 ##   train_diff=N  reflexes while learning, if different (Medium's 12 % exploration teaches the AI more than its own 4 %)
 ## The shipped networks: Bot Easy  rounds=600 diff=0 out=res://ai/net_easy.json, Bot Medium  rounds=800 diff=1
-## out=res://ai/net_medium.json, AI  rounds=5000 diff=2 train_diff=1 out=res://ai/net.json (all fresh).
+## out=res://ai/net_medium.json. Continue the current AI with tools/train_timed.py.
 ##   fresh   start from random weights (otherwise continue from the out file)
 ##   eval=N  before and after training, N rounds per opponent with learning off: the network and the classic bot
 ##   workers=W worker=K sync=DIR sync_every=R  W copies of the game train in parallel (one per CPU core); every R
@@ -43,7 +43,7 @@ const SCHED_VARY := ["classic", "persona", "self", "masher", "persona", "classic
 	"persona", "rusher", "classic", "persona", "grabber", "self", "persona", "turtle", "mixed", "persona"]
 const STYLES := ["masher", "kicker", "turtle", "jumper", "rusher", "grabber"]
 const DT := 1.0 / 60.0
-const ROUND_CAP := 75.0          # seconds of game time; a round that has not ended by then is a draw
+const ROUND_CAP := 150.0         # safety limit, including hitstop and clashes
 
 var game
 var opt := {}
@@ -141,6 +141,7 @@ func _run() -> void:
 	game.diff = learn_diff
 	var sched: Array = SCHED_VARY if opt.has("vary") else SCHED
 	var epoch := 0
+	print("TRAIN BEGIN")
 	for r in mine:
 		round_i = r
 		if r % 60 == 0:
@@ -183,18 +184,29 @@ func _evaluate(b, n: int) -> Dictionary:
 	b.frozen = true
 	game.brain = b
 	evaluating = true
-	seed(int(opt.get("eval_seed", "4242")))   # the same rivals and arenas for every network that is evaluated (eval_seed=N for an independent re-check)
+	var eval_seed := int(opt.get("eval_seed", "4242"))
 	var out := {}
 	for opp in OPPS:
 		if opp == "self": continue
 		if opp == "classic" and b == classic: continue
 		var w := 0.0; var dealt := 0.0; var taken := 0.0
 		for i in n:
+			# One seed per duel keeps the next matchup independent of fight length.
+			seed(eval_seed * 100000 + OPPS.find(opp) * 10000 + i)
+			game.F[0].ul = 0.0
+			game.F[1].ul = 0.0
+			game.clk = 0.0
+			game.now = 0.0
+			game.last_fall = -1
+			game.last_corner = -1
+			b.stm_reset()
+			b.ng = {}
+			b.hist = "--"
 			var res := await _round(opp, b)
 			if res.w == 1: w += 1.0
 			elif res.w < 0: w += .5
 			dealt += res.dealt; taken += res.taken
-		out[opp] = {win=snappedf(w / n, .01), ratio=snappedf(dealt / maxf(1.0, taken), .01)}
+		out[opp] = {points=w, rounds=n, win=w / n, ratio=snappedf(dealt / maxf(1.0, taken), .01)}
 		print("  eval %s vs %s: win %.2f  damage ratio %.2f" % ["net" if b.use_net else "classic", opp, w / n, dealt / maxf(1.0, taken)])
 	b.frozen = keep_frozen
 	evaluating = false
@@ -217,6 +229,11 @@ func _round(opp: String, bot) -> Dictionary:
 	game.round_n = 1 + randi() % 3
 	game.boss_fight = false; game.coop = false; game.mp_playing = false
 	game.ph = "fight"
+	game.wins = [0, 0]
+	game.bunty = 0
+	game.boss_seen = true
+	game.sea.new_match()
+	game.sea.ship.at = 999.0  # stay in the duel during training
 	game.start_round()
 	game.ph = "fight"; game.pT = 3.0; game.loading = null; game.msg = ""
 	game.drop_t = 4.0 + randf() * 4.0
@@ -234,7 +251,7 @@ func _round(opp: String, bot) -> Dictionary:
 	var hp_a: float = a.hpmax; var hp_b: float = b.hpmax
 	t_round = 0.0
 	var steps := 0
-	while game.ph == "fight" and t_round < ROUND_CAP:
+	while game.ph in ["fight", "clash"] and t_round < ROUND_CAP:
 		_tick()
 		steps += 1
 		if steps % 400 == 0:
@@ -242,12 +259,11 @@ func _round(opp: String, bot) -> Dictionary:
 	if game.ph == "revive":
 		# the player would be offered a revive; decline it so the round really ends and the bot learns the win
 		game.decline_revive()
-	var w: int = game.round_winner if game.ph != "fight" else -1
-	if game.ph == "fight":
-		# out of time without a decision: the round goes to whoever has more health left
-		w = 1 if b.hp / b.hpmax > a.hp / a.hpmax + .02 else (0 if a.hp / a.hpmax > b.hp / b.hpmax + .02 else -1)
-		game._ai_close_pending(b, a)
-		game._ai_round_end(b, a, w)
+	if game.ph != "end":
+		push_error("Incomplete round: " + game.ph)
+		quit(1)
+		return {w=-1, dealt=0., taken=0.}
+	var w: int = game.round_winner
 	if opt.has("debug"): print("round %s: %.1fs w=%d ph=%s hp %d/%d vs %d/%d" % [opp, t_round, w, game.ph, a.hp, a.hpmax, b.hp, b.hpmax])
 	return {w=w, dealt=hp_a - maxf(0.0, a.hp), taken=hp_b - maxf(0.0, b.hp)}
 
@@ -287,7 +303,10 @@ func _sync(epoch: int) -> void:
 	for fk in files:
 		var n = NN.new(Brain.LAYERS)
 		if n.from_dict(JSON.parse_string(FileAccess.get_file_as_string(fk))): nets.append(n)
-	if nets.is_empty(): return
+	if nets.size() != workers:
+		push_error("Missing weights")
+		quit(1)
+		return
 	for l in learner.net.W.size():
 		var w: PackedFloat32Array = learner.net.W[l]
 		var b: PackedFloat32Array = learner.net.B[l]
