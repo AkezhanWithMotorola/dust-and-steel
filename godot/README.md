@@ -39,7 +39,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/game.gd` | main scene: game flow, combat, grab, ultra, bot driver, camera, layers |
 | `scripts/fighter.gd` | fighter state + target pose |
 | `scripts/draw.gd` | procedural fighters, weapons, items |
-| `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens (sparring, boss intros) |
+| `scripts/render.gd` | sky, canyon, circus, campfire, scenery, effects, HUD, loading screens with ink illustrations |
 | `scripts/landscapes.gd` | parallax, windmills, waterfalls and props for Steppe and Grotto |
 | `scripts/ui.gd` | menus, language switch, touch pad |
 | `scripts/ai.gd` | learning bot: player model, neural-network decisions, tactics, short- and long-term memory |
@@ -97,10 +97,24 @@ Revive = pillar of light, the fighter stands up with half HP and a short shield.
 ## Boss bout is a bonus
 A surprise boss leaves the round score unchanged. The original fighters return at neutral spacing with their previous health, energy, ultra meters, inventory and remaining time. A timeout compares the fraction of health remaining. A draw gives neither side a point.
 
+## Deimas
+
+The new free fighter wears a green cloak with a clock clasp. Punch (J) opens a strip of six cards while throwing the usual strike. Select a card with 1–6, D-pad up/down, a click or a tap. Cast with Special (I) on the ground at full energy. The last selection stays active after the strip closes.
+
+| Card | Effect |
+|---|---|
+| 1 Shaman | An ally makes up to three attempts to root the target. |
+| 2 Zeus | An ally calls down up to three telegraphed bolts. |
+| 3 Soul theft | Copy the opponent for 15 seconds of combat. Keep HP, inventory and player slot. Regular forms grant their own Special. Boss scripts stay with the boss. |
+| 4 Stop time | Up to five seconds to move and strike while the arena and opponent freeze. Once per round. A knockout ends the effect. |
+| 5 Fox / 6 Raven | Borrow that fighter's form and moves for 15 seconds. |
+
+Block + Punch starts Last Second under the normal finisher rules. Run `godot --headless --fixed-fps 60 -s tools/deimas_test.gd` to check casting, timing, network state and loading tips.
+
 ## Real loading
-The loading screen synthesises every sound and draws every sprite once; the bar shows real progress.
+The game synthesises every sound and draws every sprite once; the bar shows real progress.
 It closes only when all assets are ready, and plays a chime at that moment.
-While it loads, the two picked fighters spar on the paper stage under a small AI (`Render._spar_step`): they close in, punch, kick, chain short combos, block, jump and step back, with hit sparks and sounds. The tip text stays underneath.
+Match loading uses ink illustrations on paper with tips. Brush strokes have an independent random stream so they cannot change a match.
 
 ## Signed Android APK
 `./build.sh android` builds a release APK signed with the temporary public key in `signing-temp/` (see its README); `KEYSTORE`, `KEY_ALIAS` and `KEY_PASS` pick another key.
@@ -129,7 +143,7 @@ Tests: `godot --fixed-fps 60 --path . -s tools/feature_test.gd`
 | Thunder | Storm Port | Charges across the arena; hitting a wall stuns it. Calls lightning on marked spots. | Pilot ejects with a parachute |
 | Confetti | Big top (circus) | Winds up a chattering-teeth box and lobs it: it lands, hops after the player and bites once (any strike smashes it, +8 special). Shoots a toy blaster: three laser bolts (block or jump). | Goes off like a balloon, zips around the tent and pops into confetti |
 
-**Confetti's entrance.** Its loading screen is a short cutscene (`Render._confetti_intro`, about 4.7 s): a gift box shakes, the lid blows off in a burst of confetti, the clown springs out on a spring, hops down, winds up a teeth box that runs off chattering, then fires the blaster and its name slams in. Confetti can also burst into a regular match (Hamilion stays in the Bosses menu only).
+Confetti can also burst into a regular match (Hamilion stays in the Bosses menu only).
 
 - Test: `godot --fixed-fps 60 --path . -s tools/arena_test.gd`
 
@@ -259,7 +273,7 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
 - **Grab**: the grabber steps in to the victim instead of jumping into place, winds up the free fist and punches; the victim's head snaps back on the hit. A held rock, snowball or other throwable is put away during the grab (no more snowball in the mouth) and pops back into the hand when it ends.
 - **Coconuts** no longer grow out of the sand: at the start of a round and after each respawn they shake in the palm crown, drop with a whoosh, bounce once and roll to their spot. A falling coconut can't be picked up.
 - **Coconut hit**: the coconut cracks into two shell halves, white milk covers the head and runs down, then fades over a few seconds; the victim recoils with a whiplash (hips forward, head back).
-- **Ship loading screen**: the sea is a shader (`shaders/sea_load.gdshader`) that moves with the curtain, with a night sky, stars, moon, moon path and foam, so no strip of sea stays over the beach or the deck. The ship sways, leaves a wake, sprays at the bow and has a stern lantern.
+- **Boarding** resets the phase of the rocking deck so it is independent of loading time.
 - **Arena objects and dropped items** are drawn in their own layer through the fighters' light shader: they get the map's ambient, shade, rim light and fire glow, plus a slow sheen. The fighters' ground shadows are drawn above that layer.
 
 ## Turrets, fighters for Bunty, sea bosses, entrances, co-op vs a boss, nicknames (1.12.0)
@@ -346,7 +360,6 @@ godot --headless --path . -s tools/net_test.gd -- guest       # add "ip" to type
   | **trained network** | **28 %** | **2.6** |
 
   In play it keeps learning gently from every form (same rule, small steps, only while the game runs). Retrain: `godot --headless --path . -s tools/train_water.gd -- forms=6000 eval=300 fresh`.
-- **Loading screen** (the computer fighters sparring): endless stripes at **20° and 30°** slide forward behind the card.
 - Tests: `tools/spec_test.gd` (every Special lands, the guard counter, Sentry's rockets, a clash starts from two punches, the faster tapper wins and the loser drops exactly 15, an idle player loses to the bot, the grab push, bots escaping on Hard, Aquarius's freeze, flow behind and backstab, the water form wanders and reforms, a kick on the puddle ends it).
 
 ## Bot or AI: the opponent switch (1.16.0)
@@ -541,6 +554,8 @@ Each network played 250 duels against each of nine rivals with weight updates of
 The difference of two points on this set is too small to establish a reliable improvement. The AI gained five points against rushers and lost three against the classic bot. This test resets the matchup seed and short-term observations for each duel, so compare the two columns here separately from older release benchmarks.
 
 ### Reproduce the comparison
+
+The comparison used the roster at commit `5c4c7e6`, before Deimas joined. Use that revision in a separate worktree to reproduce the seeded matchups.
 
 Run from the Godot directory on Linux with Python 3.10+ and Godot 4.8 on PATH.
 

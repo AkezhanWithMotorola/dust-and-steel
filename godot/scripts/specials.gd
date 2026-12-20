@@ -35,6 +35,9 @@ static func range_ok(f, d: float) -> bool:
 ## Starts f's Special. Returns false when it has none of its own (the caller then does the dash strike).
 static func start(g, f, o) -> bool:
 	var k := kind(f)
+	if k == "echo":
+		g.cast_echo(f, o)
+		return true
 	if k == "" or k == "turret" or k == "golems":
 		return false
 	f.en = 0.0

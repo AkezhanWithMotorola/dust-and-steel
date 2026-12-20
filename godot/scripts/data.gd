@@ -40,6 +40,7 @@ static var CHARS: Array = [
 	# round behind it and strikes. Special = he melts into a puddle that roams the arena and dodges on its own
 	# (a small trained network), then gathers back into a body.
 	{key="aqua", g="m", side=0, org=true, head="aqua", tail="", main=Color("#2f8fd0"), mainD=Color("#1d5f94"), leg=Color("#235a86"), legD=Color("#163c5c"), skin=Color("#9fe0ff"), acc=Color("#7ff3ff"), bar=[Color("#c8f6ff"), Color("#2f8fd0")], hp=98.0, dm=0.98, spd=1.05, jmp=1.0, wp="", aqua=true},
+	{key="deimas", g="m", side=0, org=true, head="deimas", tail="", main=Color("#25895a"), mainD=Color("#105341"), leg=Color("#253749"), legD=Color("#162733"), skin=Color("#f0ad78"), acc=Color("#ffcf76"), bar=[Color("#94f1be"), Color("#208463")], hp=96.0, dm=.95, spd=1.08, jmp=1.1, wp=""},
 ]
 
 const ATK := {
@@ -138,7 +139,7 @@ const MIMIC_ID := {"boss": 100, "frost": 101, "shade": 102, "thunder": 103}
 const FIN_HP := .25
 const FIN_ROUND := 2
 const FIN_T := 2.0
-const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven", "chrys", "aqua"]
+const FIN_KEYS := ["fox", "wolf", "crane", "boulder", "spark", "guard", "hammer", "phantom", "boiler", "blade", "tiger", "mantis", "volt", "knight", "gunner", "sentry", "panda", "raven", "chrys", "aqua", "deimas"]
 
 static func roster(side: int) -> Array:
 	var out = []
@@ -186,6 +187,7 @@ const SPEC := {
 	"volt": {k="bolt", rmin=120.0, rmax=700.0}, "knight": {k="charge", rmin=80.0, rmax=360.0},
 	"gunner": {k="turret", rmin=110.0, rmax=900.0}, "sentry": {k="turret", rmin=110.0, rmax=900.0},
 	"panda": {k="roll", rmin=80.0, rmax=420.0}, "raven": {k="flock", rmin=150.0, rmax=650.0},
+	"deimas": {k="echo", rmin=0.0, rmax=500.0},
 	"chrys": {k="golems", rmin=0.0, rmax=900.0}, "aqua": {k="water", rmin=0.0, rmax=260.0},
 }
 ## Aquarius's grab: water wraps the enemy and freezes it, Aquarius flows round behind it and strikes.

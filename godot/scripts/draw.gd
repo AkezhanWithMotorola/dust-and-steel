@@ -296,12 +296,23 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 	var stow: bool = f.wp != null and f.st in STOW_ST
 	if stow and not ghost:
 		weapon(pn, f.wp.type, hip + Vector2(-fc * 8, -4), Vector2(-fc * .75, 1).angle())
+	if pl.head == "deimas":
+		var flap := sin(f.anim * 5.0) * 6.0
+		pn.tri(neck, hip + Vector2(-fc * (42 + flap), 13), hip + Vector2(8 * fc, -4), C.call(pl.mainD))
+		pn.line(neck, hip + Vector2(-fc * (42 + flap), 13), C.call(pl.acc), 2)
 	leg.call(P.bTh, P.bSh, pl.legD, pl.mainD)
 	arm.call(P.bUa, P.bFa, pl.mainD, pl.skin if pl.org else pl.mainD, "")
 	pn.line(hip, neck, C.call(pl.main), 28)
 	if pl.org:
 		pn.poly(PackedVector2Array([hip + Vector2(-15, -6), hip + Vector2(15, -6), hip + Vector2(19 - fc * 4, 22), hip + Vector2(-19 - fc * 4, 22)]), C.call(pl.main))
 		pn.line(hip + Vector2(-13, -4), hip + Vector2(13, -4), C.call(pl.acc), 6)
+		if pl.head == "deimas" and not ghost:
+			pn.line(sh + Vector2(-12*fc,-3), hip + Vector2(11*fc,-6), Color("#673729"), 7)
+			pn.line(sh + Vector2(-15,1), sh + Vector2(13,3), pl.mainD, 12)
+			var gem: Vector2 = sh + Vector2(-6*fc,9)
+			pn.circ(gem, 8, pl.acc)
+			pn.circ(gem, 6, pl.legD)
+			pn.polyline(PackedVector2Array([gem+Vector2(0,-4),gem,gem+Vector2(3,1)]), pl.acc, 1.6)
 		if pl.head == "stone" and not ghost:
 			for p in [Vector2(-9, -34), Vector2(6, -30), Vector2(-2, -18)]:
 				pn.circ(hip + p, 5, pl.mainD)
@@ -826,6 +837,29 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 					pn.circ(H.call(-fc * 20, -26), 4, Color(.5, 1, .5, .6 + .3 * sin(f.anim * 6.0)))
 				if hurt1: crack.call([H.call(-10, -12), H.call(-4, -6), H.call(-9, 0)], Color("#8a7f6f"), 2)
 				if hurt2: pn.rect(head.x - 16, head.y - 15, 32, 5, Color("#e8dcc8"))
+		"deimas":
+			var copper := Color.WHITE if fl else Color("#d94917")
+			var shade := Color("#882b16")
+			var flame := Color("#ff973c")
+			var sway := sin(f.anim * 5.5) * 4.0
+			pn.tri(HF.call(-12,-16), HF.call(-41,-9+sway), HF.call(-26,14+sway), shade)
+			pn.tri(HF.call(-17,-17), HF.call(-35,-18+sway), HF.call(-32,1+sway), copper)
+			pn.circ(HF.call(-19,-9), 5, pl.acc)
+			pn.ellipse(head, 16, 18, Color.WHITE if fl else pl.skin)
+			pn.line(HF.call(-10,2), HF.call(-10,-8), shade, 12)
+			pn.ellipse(HF.call(-3,-12), 20, 13, copper)
+			pn.tri(HF.call(-18,-14), HF.call(8,-32), HF.call(2,-14), flame)
+			pn.tri(HF.call(-5,-21), HF.call(25,-15), HF.call(6,-5), copper)
+			pn.tri(HF.call(-10,-16), HF.call(-8,6), HF.call(5,-14), copper)
+			pn.line(HF.call(-15,-12), HF.call(-4,-17), flame, 3)
+			pn.circ(HF.call(-12,4), 4, pl.skin)
+			pn.circ(HF.call(-12,9), 2.8, pl.acc)
+			if not ghost:
+				for dx in [2, 12]:
+					pn.line(HF.call(dx-3,-4), HF.call(dx+1,-3), shade, 2)
+					pn.ellipse(HF.call(dx,1), 2.1, .7 if ko else 3.4, pl.legD)
+				pn.line(HF.call(4,10), HF.call(10,9), shade, 1.6)
+				pn.line(HF.call(-5,6), HF.call(-2,9), pl.mainD, 2.4)
 		"aqua":
 			# a head of water: a drop-shaped face with a curling wave crest that flows back, bubbles inside
 			var wv: float = sin(f.anim * 3.0)

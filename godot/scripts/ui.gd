@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## Menus (main, fighter select, pause, result), language switch and touch controls.
 
+const Deimas := preload("res://scripts/deimas.gd")
 const D := preload("res://scripts/data.gd")
 const Fighter := preload("res://scripts/fighter.gd")
 const Pen := preload("res://scripts/pen.gd")
@@ -770,6 +771,28 @@ func _on_fight() -> void:
 
 ## Clash: a tap (or click) on your own colour of the split screen counts for you.
 func _input(event: InputEvent) -> void:
+	if game != null and game.loading != null:
+		if game.loading.ph != "hold": return
+		var key: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_RIGHT, KEY_ENTER]
+		var tap: bool = (event is InputEventScreenTouch and event.pressed) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT)
+		if key or (tap and Render.Ink.NEXT.has_point(event.position)) or event.is_action_pressed("punch"):
+			game.tip_offset += 1
+			get_viewport().set_input_as_handled()
+		return
+	if game != null and not game.paused and not pause.visible and game.ph == "fight" and game.loading == null:
+		var f = game.F[game.me()]
+		if f.id == Deimas.ID and Deimas.ready(game, f) and f.sigil.life <= 0:
+			var choice := -1
+			if event is InputEventKey and event.pressed and not event.echo:
+				choice = event.keycode - KEY_1
+			elif event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN]:
+				choice = posmod(f.sigil.choice + (1 if event.button_index == JOY_BUTTON_DPAD_DOWN else -1), Deimas.NAMES.size())
+			elif f.sigil.menu > 0 and ((event is InputEventScreenTouch and event.pressed) or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed)):
+				choice = Deimas.pick_at(event.position)
+			if choice >= 0 and choice < Deimas.NAMES.size():
+				game.spell_pick = choice
+				get_viewport().set_input_as_handled()
+				return
 	if game == null or game.ph != "clash" or game.clash == null or game.clash.done or game.paused:
 		return
 	var pos := Vector2(-1, -1)
