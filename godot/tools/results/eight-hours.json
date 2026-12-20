@@ -1,0 +1,125 @@
+{
+  "eval_seed": 97039,
+  "before": {
+    "model_sha256": "993aac2f33b0030617f8a724c1690d246dbb9b44e1857ce604e08ae3c267160a",
+    "rounds": 2250,
+    "points": 2135.0,
+    "results": {
+      "classic": {
+        "points": 170.0,
+        "ratio": 1.56,
+        "rounds": 250,
+        "win": 0.68
+      },
+      "grabber": {
+        "points": 242.0,
+        "ratio": 3.05,
+        "rounds": 250,
+        "win": 0.968
+      },
+      "jumper": {
+        "points": 250.0,
+        "ratio": 38.65,
+        "rounds": 250,
+        "win": 1.0
+      },
+      "kicker": {
+        "points": 244.0,
+        "ratio": 4.38,
+        "rounds": 250,
+        "win": 0.976
+      },
+      "masher": {
+        "points": 245.0,
+        "ratio": 5.55,
+        "rounds": 250,
+        "win": 0.98
+      },
+      "mixed": {
+        "points": 249.0,
+        "ratio": 6.72,
+        "rounds": 250,
+        "win": 0.996
+      },
+      "persona": {
+        "points": 245.0,
+        "ratio": 4.94,
+        "rounds": 250,
+        "win": 0.98
+      },
+      "rusher": {
+        "points": 240.0,
+        "ratio": 7.1,
+        "rounds": 250,
+        "win": 0.96
+      },
+      "turtle": {
+        "points": 250.0,
+        "ratio": 23.39,
+        "rounds": 250,
+        "win": 1.0
+      }
+    }
+  },
+  "after": {
+    "model_sha256": "1cc1440c178a5cfa00b193b7c670b770b81c8b1faf0d1a74905ddfa21a1ab0f5",
+    "rounds": 2250,
+    "points": 2137.0,
+    "results": {
+      "classic": {
+        "points": 167.0,
+        "ratio": 1.53,
+        "rounds": 250,
+        "win": 0.668
+      },
+      "grabber": {
+        "points": 241.0,
+        "ratio": 3.27,
+        "rounds": 250,
+        "win": 0.964
+      },
+      "jumper": {
+        "points": 250.0,
+        "ratio": 47.91,
+        "rounds": 250,
+        "win": 1.0
+      },
+      "kicker": {
+        "points": 246.0,
+        "ratio": 3.91,
+        "rounds": 250,
+        "win": 0.984
+      },
+      "masher": {
+        "points": 244.0,
+        "ratio": 5.33,
+        "rounds": 250,
+        "win": 0.976
+      },
+      "mixed": {
+        "points": 248.0,
+        "ratio": 6.19,
+        "rounds": 250,
+        "win": 0.992
+      },
+      "persona": {
+        "points": 246.0,
+        "ratio": 4.71,
+        "rounds": 250,
+        "win": 0.984
+      },
+      "rusher": {
+        "points": 245.0,
+        "ratio": 6.98,
+        "rounds": 250,
+        "win": 0.98
+      },
+      "turtle": {
+        "points": 250.0,
+        "ratio": 25.17,
+        "rounds": 250,
+        "win": 1.0
+      }
+    }
+  }
+}

@@ -511,3 +511,52 @@ The flow test checks bot spacing, pause, wall knockouts, boss timeouts, map data
 - The start-up screen (`scripts/boot.gd`) has a little dust from the first arena, the Dusty canyon: 14 motes drift over the ground the way the canyon's 26 do, in the canyon's morning dust colour, and every landing of the ball kicks up a puff of soft clouds that fly out, slow down, swell and fade (the same clouds a landing fighter raises). The big final jump comes down with a bigger puff. The dust fades in with the ball and out with the logo.
 - New icon (`icon.svg`): a sword with a steel blade, gold crossguard and pommel and a wrapped grip, stuck in the canyon ground at sunset, with dust where the blade goes in.
 - `tools/boot_test.gd` passes.
+
+## Eight hours of AI training
+
+This branch continues the 4,000,000-round network from commit `a774c27` for **232,738 additional rounds**. The AI now loads 4,232,738 rounds of experience. Bot Easy and Bot Medium retain their original networks.
+
+Two Godot 4.8 workers trained for 28,862 seconds of active wall time across 195 batches. The last batch ran 62 seconds beyond the eight-hour target. They varied reflexes, player styles, characters and arenas, faced frozen copies of their own network and averaged weights every 100 rounds per worker. Each round completed, including strikes that led to a clash. The time budget excludes breaks between batches and evaluation.
+
+[Batch history](tools/results/eight-hours.jsonl) records elapsed time, cumulative rounds and a SHA-256 digest per checkpoint. [Evaluation results](tools/results/eight-hours.json) include both model digests, points and damage ratios. The checkpoint diagnostics in `meta.curve` describe the last batch. The sample counter follows the primary worker, while the round count includes both workers.
+
+### Evaluation
+
+Each network played 250 duels against each of nine rivals with weight updates off. Both runs used the same seed for each matchup at 60 Hz. A win scores one point, a draw scores half a point and a loss scores zero.
+
+| Rival | Original | After training |
+|---|---:|---:|
+| classic | 170 | 167 |
+| grabber | 242 | 241 |
+| jumper | 250 | 250 |
+| kicker | 244 | 246 |
+| masher | 245 | 244 |
+| mixed | 249 | 248 |
+| persona | 245 | 246 |
+| rusher | 240 | 245 |
+| turtle | 250 | 250 |
+| **Points out of 2,250** | **2135** | **2137** |
+| **Score** | **94.89%** | **94.98%** |
+
+The difference of two points on this set is too small to establish a reliable improvement. The AI gained five points against rushers and lost three against the classic bot. This test resets the matchup seed and short-term observations for each duel, so compare the two columns here separately from older release benchmarks.
+
+### Reproduce the comparison
+
+Run from the Godot directory on Linux with Python 3.10+ and Godot 4.8 on PATH.
+
+```sh
+godot --headless --import
+mkdir -p ../bench
+git show a774c27:godot/ai/net.json > ../bench/base.json
+for net in ../bench/base.json ai/net.json; do
+  godot --headless --fixed-fps 60 -s tools/train_nn.gd -- eval_only fast diff=2 eval=250 eval_seed=97039 start_from="$PWD/$net" report="$PWD/../bench/score-$(basename "$net")"
+done
+```
+
+### Run another training session
+
+```sh
+python3 tools/train_timed.py ../bench/run --base ../bench/base.json --hours 8
+```
+
+The number of rounds depends on the hardware. Omit `--base` to begin from the current game weights. Run the same command again to resume from `latest.json`. A file named `STOP` in the run directory pauses training after the next batch. Move that file away before resuming. The trainer writes `final.json` after reaching the time target and leaves the game files untouched.
