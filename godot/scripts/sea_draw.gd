@@ -77,7 +77,7 @@ static func beach(g, pn: Pen, dt: float, now: float) -> void:
 	_sea(pn, now, 300, 430, 60, now)
 	# ship sailing in / docked behind the arena
 	var sh: Dictionary = g.sea.ship
-	if sh.get("st", "none") in ["sail", "dock", "call", "board"]:
+	if sh.get("st", "none") in ["sail", "dock", "call", "board", "leave"]:
 		var bob = sin(now * 1.4) * 3.0
 		ship_side(pn, Vector2(sh.x, 392 + bob), .62, now, sin(now * 1.1) * .02, m, true)
 		if sh.st in ["dock", "call", "board"]:

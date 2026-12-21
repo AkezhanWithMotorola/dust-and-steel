@@ -6,6 +6,10 @@ extends Node
 ## buttons, the buttons player 2 may use right now, the movements of the bots (gulls, fish, chicks…) and the rest
 ## of the fight state. Player 2 joins the room and sends its own movement (X/Y) and pressed buttons to port 83.
 ##
+## Snapshot link (netcodec.gd): "adaptive" sends deltas against the last snapshot player 2 confirmed, compressed
+## only when that helps, and adapts to the link; "original" sends every whole snapshot uncompressed. Player 2
+## chooses (its phone rebuilds the picture), either player may switch it in the lobby.
+##
 ## Ports below 1024 need admin rights on Linux, Android and macOS. When port 83 cannot be opened the room falls
 ## back to PORT_FALLBACK, and the guest tries both. Rooms announce themselves by UDP broadcast on DISCO_PORT.
 
@@ -20,10 +24,13 @@ const D := preload("res://scripts/data.gd")
 const Maps := preload("res://scripts/maps.gd")
 ## Sent in hello / welcome. A peer that sends no version is 1.12 or older: it has the 18 fighters and seven arenas
 ## of 1.12 and cannot take arena files.
-const GAME_VER := "1.24.0"
+const GAME_VER := "1.25.0"
 const LEGACY_CHARS := 18
 const LEGACY_MAPS := ["canyon", "snow", "bamboo", "port", "beach", "steppe", "grotto"]
 const CONNECT_WAIT := 3.0
+const Codec := preload("res://scripts/netcodec.gd")
+const LINK_MODES := ["adaptive", "original"]
+const MTU := 1392          # ENet's datagram size
 
 var role := ""             # "", "host", "client"
 var port := 0
@@ -53,6 +60,13 @@ var guest_in = null        # guest -> host
 var guest_loaded := false
 var last_size := 0         # bytes of the last packet sent (tests)
 var snaps_in := 0          # snapshots received (tests)
+var link_mode := "adaptive"  # adaptive / original (see netcodec.gd)
+var enc = Codec.Enc.new()    # host: snapshot encoder
+var dec = Codec.Dec.new()    # guest: snapshot decoder
+var host_ai := {}          # the AI of this match: always the host's ({lvl, fights}); shown in the lobby
+# multiplayer loading, step by step: assets, player data, the map from the host, then the host's answer
+var mp_load := {}
+var _guest_peer := 0
 
 var _disco: PacketPeerUDP
 var _disco_t := 0.0
@@ -61,6 +75,19 @@ var _try_t := 0           # msec when this port was tried (real time: frames can
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	var lm := str(Save.get_value("net_link", "adaptive"))
+	link_mode = lm if lm in LINK_MODES else "adaptive"
+
+## Adaptive or original snapshots. Saved on this device and sent to the other one.
+func set_link(m: String, tell := true) -> void:
+	if not m in LINK_MODES:
+		return
+	link_mode = m
+	enc.mode = m
+	if tell:
+		Save.set_value("net_link", m)   # my own choice; the other player's is used for the match, not saved
+		send({t="link", m=m})
+	changed.emit()
 
 ## LAN play needs ENet and UDP sockets: not in the browser build.
 static func supported() -> bool:
@@ -168,6 +195,9 @@ func leave() -> void:
 	snap = null
 	guest_in = null
 	guest_loaded = false
+	enc.reset(); dec.reset()
+	host_ai = {}
+	mp_load = {}
 	nicks = ["", ""]
 	peer_ver = ""; peer_maps = []; peer_chars = 0; sync_note = ""; bot_note = ""
 	changed.emit()
@@ -179,6 +209,8 @@ func _reset_lobby() -> void:
 	guest_loaded = false
 	snap = null
 	guest_in = null
+	enc.mode = link_mode
+	mp_load = {}
 
 ## Duel or co-op. Either player may switch; the arena / boss votes start over.
 func set_mode(m: String) -> void:
@@ -257,6 +289,61 @@ func send(m: Dictionary, reliable := true) -> void:
 	peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED
 	peer.put_packet(b)
 
+## A new match: the snapshot numbers and the delta history start over (the last match's figures stay
+## readable in the lobby until then).
+func new_match() -> void:
+	enc.reset()
+	dec.reset()
+	enc.mode = link_mode
+	snap = null
+
+## Host: one frame's snapshot through the codec. Returns false when the adaptive link skips this frame
+## (half rate on a slow link): the caller keeps the frame's sounds for the next packet.
+func send_snap(s: Dictionary) -> bool:
+	if peer == null or not connected:
+		return true
+	if not peer_has_steps():
+		send(s, false)   # player 2 runs 1.24 or older: whole snapshots, as that version expects
+		return true
+	enc.mode = link_mode
+	_measure_link()
+	var events := {sfx=s.get("sfx", []), hap=s.get("hap", [])}
+	var body := s.duplicate()
+	body.erase("sfx"); body.erase("hap")
+	var b: PackedByteArray = enc.encode(body, events)
+	if b.is_empty():
+		return false
+	last_size = b.size()
+	# a keyframe that does not fit one UDP datagram goes reliably (its pieces are resent, never lost);
+	# deltas and small keyframes go unreliably: a late picture is worthless
+	var big_key: bool = enc.last_kind.begins_with("key") and b.size() > MTU
+	peer.set_target_peer(0)
+	peer.transfer_channel = 0 if big_key else 1
+	peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if big_key else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED
+	peer.put_packet(b)
+	return true
+
+## Round trip and packet loss of the link to player 2, as ENet measures them.
+func _measure_link() -> void:
+	if _guest_peer == 0 or not peer.has_method("get_peer"):
+		return
+	var pp = peer.get_peer(_guest_peer)
+	if pp == null:
+		return
+	# ENetPacketPeer.PEER_ROUND_TRIP_TIME = 3, PEER_PACKET_LOSS = 0, PACKET_LOSS_SCALE = 65536
+	# (numbers: the web build has no ENet classes to name)
+	var rtt := float(pp.get_statistic(3))
+	var lost := float(pp.get_statistic(0)) / 65536.0
+	enc.link(rtt, clampf(lost, 0.0, 1.0))
+
+## The lobby / HUD line: mode, bandwidth, how much smaller than whole snapshots, round trip.
+func link_line() -> String:
+	if is_host():
+		return Lang.t("net_link_stat_" + link_mode, {kb="%.1f" % (enc.rate() / 1024.0), x="%.1f" % enc.ratio(),
+			ms=int(enc.rtt), half=Lang.t("net_link_half") if enc.half and link_mode == "adaptive" else ""})
+	return Lang.t("net_link_stat_" + (dec.mode if dec.mode != "" else link_mode), {kb="%.1f" % (dec.rate() / 1024.0),
+		x="%.1f" % dec.ratio(), ms=int(dec.decode_us / 100) / 10.0, half=""})
+
 func _process(dt: float) -> void:
 	_discovery(dt)
 	if peer == null:
@@ -270,6 +357,7 @@ func _process(dt: float) -> void:
 			connected = true
 			send(_hello("hello"))
 			_send_nick()
+			send({t="link", m=link_mode})   # player 2's phone decides how the picture arrives
 			changed.emit()
 		elif st == MultiplayerPeer.CONNECTION_DISCONNECTED or Time.get_ticks_msec() - _try_t > CONNECT_WAIT * 1000:
 			_next_port()
@@ -279,9 +367,19 @@ func _process(dt: float) -> void:
 		return
 	while peer != null and peer.get_available_packet_count() > 0:
 		var from = peer.get_packet_peer()
-		var m = bytes_to_var(peer.get_packet())
+		if is_host(): _guest_peer = from
+		var raw: PackedByteArray = peer.get_packet()
+		var m = bytes_to_var(raw)
 		if m is Dictionary and m.get("t", "") == "z":
 			m = bytes_to_var(m.z.decompress(int(m.n), FileAccess.COMPRESSION_ZSTD))
+		if m is Dictionary and m.get("t", "") == "snap":
+			# the host's picture: rebuilt by the decoder (deltas, zstd) on the fly
+			if is_client():
+				var full = dec.decode(m, raw.size())
+				if full != null:
+					snap = full
+					snaps_in += 1
+			continue
 		if m is Dictionary:
 			_on_msg(m, from)
 
@@ -335,15 +433,27 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 		"nick":
 			nicks[o] = str(m.n).strip_edges().left(16)
 			changed.emit()
-		"snap":
-			snap = m
-			snaps_in += 1
 		"in":
 			guest_in = m
+			var a := int(m.get("ack", -1))
+			if a <= enc.seq: enc.ack = maxi(enc.ack, a)   # an ack from before this match is ignored
+		"link":
+			if str(m.m) in LINK_MODES: set_link(str(m.m), false)
+		"ai":
+			host_ai = {lvl=str(m.get("lvl", "")), fights=int(m.get("fights", 0))}
+			changed.emit()
+		"ld":
+			# multiplayer loading steps reported by the other side
+			for k in m:
+				if k != "t": mp_load[k] = m[k]
 		"loaded":
 			guest_loaded = true
 		_:
 			message.emit(m)
+
+## The other device knows the multiplayer loading steps and the snapshot codec (1.25 and newer).
+func peer_has_steps() -> bool:
+	return peer_ver != "" and not Updater.newer("1.25.0", peer_ver)
 
 func my_chars() -> int:
 	return D.CHARS.size() - (1 if fake_old else 0)

@@ -12,6 +12,9 @@ extends SceneTree
 ## the host sends the arena file, the newest fighter cannot be picked, and the match is played on the Oasis.
 ## Every run checks the bot sharing: player 2 uploads its bot's data, the host checks and merges it, trains on the
 ## match and sends the trained model back.
+## Add "original" to the guest: player 2 asks for whole, uncompressed snapshots instead of the adaptive link.
+## Every run checks the multiplayer loading steps (assets, player data, the map, the wait for the host) and the
+## snapshot link: the mode player 2 chose, deltas and compression, and that the match AI is the host's.
 ## Add "coop" to both: both players against a voted boss (twice its HP), with nicknames from the profile.
 
 var game
@@ -107,9 +110,16 @@ func _host() -> void:
 	await frames(40)
 	Input.action_release("left")
 	await frames(60)
-	say("snapshot packet: %d bytes" % net.last_size)
-	if net.last_size > 1392:
-		say("WARN snapshot above one UDP datagram")
+	say("snapshot packet: %d bytes (%s), link %s" % [net.last_size, net.enc.last_kind, net.link_line()])
+	say("encoder: %d keyframes, %d deltas, %d zstd, %d B sent for %d B of whole snapshots, rtt %d ms, loss %.1f%%" %
+		[net.enc.keys, net.enc.deltas, net.enc.zipped, net.enc.sent_bytes, net.enc.full_bytes, net.enc.rtt, net.enc.loss * 100])
+	say("player 2 reported loading steps: %s" % [net.mp_load])
+	if not (net.mp_load.get("map", false) and net.mp_load.get("pdata", false)):
+		return fail("player 2 never confirmed the map and the player data")
+	if net.link_mode == "adaptive" and (net.enc.deltas < 10 or net.enc.ratio() < 2.0):
+		return fail("the adaptive link sent no deltas or saved nothing")
+	if net.link_mode == "original" and net.enc.deltas > 0:
+		return fail("original mode sent deltas")
 	say("P1 x=%d  P2 x %d -> %d  P1 hp %d -> %d  P2 st=%s" % [game.F[0].x, x1, game.F[1].x, hp0, game.F[0].hp, game.F[1].st])
 	if absf(game.F[1].x - x1) < 20:
 		return fail("player 2 did not move")
@@ -139,6 +149,7 @@ func _guest() -> void:
 		game.Maps.defs.erase("oasis")
 		arena = "oasis"
 		say("pretending to be an old device: arenas %s" % [net.my_maps()])
+	net.set_link("original" if "original" in OS.get_cmdline_user_args() else "adaptive", false)
 	net.browse()
 	var found = false
 	if not "ip" in OS.get_cmdline_user_args():
@@ -168,6 +179,23 @@ func _guest() -> void:
 		return fail("no start")
 	say("arena XML parsed: map=%s sel=%s props=%d" % [game.match_map, game.sel, game.props.size()])
 	if arena != "" and game.match_map != arena: return fail("wrong arena on guest")
+	var seen := {}
+	var order := []
+	while game.loading != null and seen.size() < 50000:
+		for k in ["map", "pdata", "wait"]:
+			if game.mp_steps.get(k, false) and not seen.has(k):
+				seen[k] = true
+				order.append(k)
+		if float(game.mp_steps.get("assets", 0.0)) >= 1.0 and not seen.has("assets"):
+			seen["assets"] = true
+			order.append("assets")
+		await process_frame
+	say("loading steps in order: %s" % [order])
+	if not (seen.has("map") and seen.has("pdata") and seen.has("assets") and seen.has("wait")) or order.back() != "wait":
+		return fail("the loading did not go through assets, player data and map, then wait for the host")
+	say("match AI from the host: %s" % [net.host_ai])
+	if net.host_ai.get("lvl", "") == "":
+		return fail("player 2 never learned which AI the host runs")
 	if not await until(func(): return game.ph == "fight", 1800):
 		return fail("no fight, ph=" + game.ph)
 	if "drop" in OS.get_cmdline_user_args():
@@ -207,6 +235,10 @@ func _guest() -> void:
 	await process_frame
 	var moved: bool = xs[1] - xs[0] > 20
 	say("snapshots received: %d" % net.snaps_in)
+	var want_mode := "original" if "original" in OS.get_cmdline_user_args() else "adaptive"
+	say("link: %s, %d packets, %d bytes, %d with a missing base, last rebuild %d us" % [net.link_line(), net.dec.got, net.dec.got_bytes, net.dec.missed, net.dec.decode_us])
+	if net.dec.mode != want_mode or net.dec.missed > 0:
+		return fail("snapshots did not arrive the way player 2 asked (%s, wanted %s)" % [net.dec.mode, want_mode])
 	say("P1 x seen from %d to %d, last %d" % [xs[0], xs[1], xs[2]])
 	say("saw P1 move: %s, avail during the fight: %s" % [moved, game.avail])
 	if not moved:

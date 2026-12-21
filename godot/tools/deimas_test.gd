@@ -71,11 +71,12 @@ func run() -> void:
 	var before: float = f.hp
 	cast(2)
 	step(897)
-	check(f.ch.key == "guard" and f.id == 20 and f.hp == before and f.hpmax == 96, "stolen form retains health and identity")
+	check(f.ch.key == "guard" and f.id == 20 and f.hpmax == g.Deimas.form_hp(o.id) and f.sigil.keep.hp == before and f.sigil.keep.hpmax == 96,
+		"stolen form has its own health (%d) and keeps identity; his own waits (%d)" % [f.hpmax, f.sigil.keep.hp])
 	check(g.Specials.kind(f) == "stance", "stolen form uses opponent special")
 	var snap = g.NetSync.snapshot(g)
 	step(3)
-	check(f.ch.key == "deimas" and f.sigil.form == -1, "form expires at 15 s")
+	check(f.ch.key == "deimas" and f.sigil.form == -1 and f.hp == before and f.hpmax == 96, "form expires at 15 s, his own health is back")
 	g.NetSync.apply(g, snap)
 	check(g.F[0].ch.key == "guard", "network snapshot restores copied form")
 	for k in [4,5]:

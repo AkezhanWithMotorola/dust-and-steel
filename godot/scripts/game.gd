@@ -67,6 +67,11 @@ var cut = null
 var grab = null
 var fin = null            # running finisher {a, d, t, kind}
 var fin_fx: Array = []    # finisher slashes, bolts, rings
+var view_map := ""         # Hamilion's fight: the arena drawn (it follows the form; "" = map itself)
+var view_from := ""        # the arena it is fading from
+var view_k := 1.0          # 0..1 crossfade from view_from to view_map
+var view_tour: Array = []  # arenas still to visit when Hamilion turns back into itself
+var bg2: Node2D            # the arena being faded out, drawn over the new one
 var lizard = null         # Hamilion running off after shedding its skin
 var drops: Array = []
 var drop_t = 5.0
@@ -100,6 +105,7 @@ var blur = {x=0.0, y=0.0, t=0.0, s=0.0}
 var ai = {}
 ## Training runs (tools/train_nn.gd): skip purely visual effects (particles, pop-up numbers, callouts, sounds).
 var sim_fast := false
+var mp_steps := {}          # multiplayer loading: assets, player data, map from the host, the host's answer
 var autopilot = null       # training / tests: a Callable(dt) -> input dict that plays fighter 1 instead of the keys
 var sea                    # beach and ship life (sea.gd)
 var mood = {}              # arena mood per map: wins push it up, losses down (saved)
@@ -226,6 +232,7 @@ func _setup_input() -> void:
 		"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "jump": [KEY_W, KEY_UP, KEY_SPACE],
 		"punch": [KEY_J], "kick": [KEY_K], "block": [KEY_L, KEY_S, KEY_DOWN], "special": [KEY_I],
 		"ultra": [KEY_U], "swap": [KEY_Q], "grab": [KEY_E, KEY_H], "pause": [KEY_ESCAPE, KEY_P], "maximum": [KEY_M],
+		"board": [KEY_B],
 	}
 	for act in map:
 		if not InputMap.has_action(act):
@@ -248,6 +255,10 @@ func _build_layers() -> void:
 	bg = Node2D.new()
 	world.add_child(bg)
 	bg.draw.connect(_draw_bg)
+	bg2 = Node2D.new()
+	world.add_child(bg2)
+	bg2.visible = false
+	bg2.draw.connect(_draw_bg2)
 	# arena objects and dropped items: their own lit layer under the fighters (same light shader)
 	psub = SubViewport.new()
 	psub.transparent_bg = true
@@ -420,17 +431,31 @@ func _coop_rise(p) -> void:
 	callout(p, Lang.t("coop_up", {n=pname(p)}), Color("#7dff8a"))
 	if p.i == 0: Haptics.play("revive")
 
-## MAXIMUM: in a boss fight, once per fight, the boss loses half of the HP it has left.
-var max_used := false
+## MAXIMUM: in a boss fight the boss loses half of the HP it has left. Then the button recharges
+## (D.MAXIMUM.cd seconds of fighting, cd_step longer after every use) and can be pressed again.
+var max_uses := 0
+var max_cd := 0.0
 var want_max := false
+var want_board := false
 func can_maximum() -> bool:
-	return boss_fight and ph == "fight" and not max_used and F.size() > 1 and F[1].boss and F[1].hp > 1 \
+	return max_target() and max_cd <= 0.0
+
+## A boss fight where MAXIMUM makes sense (the button shows, charged or recharging).
+func max_target() -> bool:
+	return boss_fight and ph == "fight" and F.size() > 1 and F[1].boss and F[1].hp > 1 \
 		and not (F[1].st in DEATH_STATES) and F[1].st != "flee" and loading == null and cut == null and fin == null
+
+## 0..1: how far the MAXIMUM button has recharged.
+func max_charge() -> float:
+	if max_cd <= 0.0: return 1.0
+	var full: float = D.MAXIMUM.cd + D.MAXIMUM.cd_step * maxi(0, max_uses - 1)
+	return clampf(1.0 - max_cd / full, 0.0, 1.0)
 
 func use_maximum(by) -> void:
 	if not can_maximum():
 		return
-	max_used = true
+	max_uses += 1
+	max_cd = D.MAXIMUM.cd + D.MAXIMUM.cd_step * (max_uses - 1)
 	var b = F[1]
 	var dm: float = b.hp * D.MAXIMUM.k
 	b.hp -= dm
@@ -989,6 +1014,8 @@ func _pick_fall(o, thrown: bool) -> void:
 	if s == 4: o.koV = 3.4   # hits the ground hard enough to bounce twice
 
 func knock_out(f, o) -> void:
+	if Deimas.guard(self, o):
+		return   # Deimas's form broke: he is back in his own body, not knocked out
 	if o.st == "ko" or o.st == "flee":
 		return
 	if o.i == 0 or f.i == 0: Haptics.play("ko")
@@ -1030,6 +1057,7 @@ func knock_out(f, o) -> void:
 func upd(f, o, I: Dictionary, dt: float) -> void:
 	if f.overboard:
 		return   # sea.gd moves a fighter that fell over the side
+	Deimas.guard(self, f)   # a form at zero breaks before anything counts it as a knockout
 	# safety net: whatever took the last hit point, a fighter at zero is down and takes no more input
 	if f.hp <= 0 and ph == "fight" and cut == null and grab == null and fin == null and not (f.st in ["ko", "flee", "rise"]) and not (f.st in DEATH_STATES):
 		knock_out(o, f)
@@ -2106,6 +2134,7 @@ func _clear_attacks() -> void:
 
 func start_round() -> void:
 	_clear_attacks()
+	view_map = ""; view_from = ""; view_k = 1.0
 	round_winner = -1
 	hitstop = 0.0; slow = 0.0; shake = 0.0; white = 0.0; blur.t = 0.0
 	quake = {}; shock = []; flash_t = 0.0
@@ -2136,6 +2165,23 @@ func start_round() -> void:
 	ai = {cd=.6, mv="none", blk=0.0, read="", counter=0.0, mode="", mode_t=0.0, pend=null}
 	parts = []; pops = []
 	msg = ""
+
+## A surprise boss came into a regular match and the bout had a winner: the match is counted with that result
+## (two round wins for the winner), the match reward on top of the boss reward, and the result screen.
+func _boss_match_over(won: bool) -> void:
+	var b = F[1]
+	wins = [2, mini(wins[1], 1)] if won else [mini(wins[0], 1), 2]
+	ph = "over"
+	Poki.gameplay_stop()
+	interrupted = {}
+	Haptics.play("win_match" if won else "lose_match")
+	if won: add_bunty(D.REWARD.match)
+	var args = names()
+	args["b"] = Lang.t("n_" + b.bkey)
+	args["s"] = "%d:%d" % [wins[0], wins[1]]
+	args["g"] = D.CHARS[sel[0]].g
+	ui.show_result(Lang.t("win_title" if won else "lose_title"), Lang.t("bmatch_win" if won else "bmatch_lose", args))
+	reset_fighters()
 
 # A bonus fight has its own health and inventory. Resume at neutral spacing
 # with the resources both fighters had, without carrying over a cutscene pose.
@@ -2290,16 +2336,19 @@ func names() -> Dictionary:
 
 # ======================= main loop =======================
 func _read_input() -> Dictionary:
-	var acts = ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab", "maximum"]
+	var acts = ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab", "maximum", "board"]
 	for a in acts:
 		held[a] = Input.is_action_pressed(a)
 	if want_max:   # the on-screen MAXIMUM button
 		held["maximum"] = true
 		want_max = false
+	if want_board:   # the on-screen "Board!" button
+		held["board"] = true
+		want_board = false
 	var e = func(a: String) -> bool: return held[a] and not prev.get(a, false)
 	var I = {l=held.left, r=held.right, up=e.call("jump"), b=held.block, bs=e.call("block"), pp=e.call("punch"),
 		kp=e.call("kick"), sp=e.call("special"), ul=e.call("ultra"), q=e.call("swap"), gb=e.call("grab"),
-		fin=(held.block and e.call("punch")) or (held.punch and e.call("block")), mx=e.call("maximum")}
+		fin=(held.block and e.call("punch")) or (held.punch and e.call("block")), mx=e.call("maximum"), bd=e.call("board")}
 	I.spell = spell_pick
 	spell_pick = -1
 	prev = held.duplicate()
@@ -2322,6 +2371,7 @@ func step(dt: float) -> void:
 		if L.ph == "in" or L.ph == "hold":
 			_load_assets()
 			L.done = load_progress()
+			if mp_playing: _mp_load_step()
 		if L.ph == "in":
 			if L.t >= .95:
 				L.ph = "hold"; L.t = 0.0
@@ -2336,6 +2386,7 @@ func step(dt: float) -> void:
 				Sfx.play("ready")
 		elif L.t >= .6:
 			loading = null
+			mp_steps = {}
 			pT = 0.0
 			Poki.gameplay_start()
 		# The ship already sets ph to fight. Wait for the curtain before taking input,
@@ -2367,6 +2418,10 @@ func step(dt: float) -> void:
 			pop(F[1].x, GY - 200, Lang.t("block_strike"), Color("#ff8f7a"))
 	if raw.get("mx", false) or raw2.get("mx", false):
 		use_maximum(F[0] if raw.get("mx", false) else F[2 if coop else 1])
+	if fight and max_cd > 0.0 and loading == null:
+		max_cd = maxf(0.0, max_cd - dt)
+	if raw.get("bd", false): sea.press_board(0)
+	elif raw2.get("bd", false): sea.press_board(1)
 	var cut_combo: bool = cut != null and cut.stage == "combo"
 	var pi = raw
 	if not fight or cut_combo or (cut != null and cut.a == F[0]):
@@ -2577,8 +2632,11 @@ func step(dt: float) -> void:
 		boss_fight = false
 		match_map = "canyon"
 		reset_fighters()
+	elif ph == "end" and pT > 3 and boss_fight and round_winner >= 0:
+		# a surprise boss decides the match: beat it and the match is yours, lose to it and the match is lost
+		_boss_match_over(round_winner == 0)
 	elif ph == "end" and pT > 3 and boss_fight:
-		# the boss bout is a bonus: it never counts as a round, the interrupted duel resumes
+		# a draw with the surprise boss: the interrupted duel resumes
 		if loading == null:
 			Poki.gameplay_stop()
 			loading = {t=0.0, ph="in", n=randi() % 20, done=0.0, back=true}
@@ -2677,7 +2735,7 @@ func _process(delta: float) -> void:
 		var in_cine: bool = c != null or ph in ["boss_in", "voyage"]
 		cine += ((1.0 if in_cine else 0.0) - cine) * (1.0 - exp(-rdt * 7))
 		obj_a += ((0.0 if c != null else 1.0) - obj_a) * (1.0 - exp(-rdt * 5))
-		var hide_pad: bool = (grab != null and not my_avail().get("push", false)) or fin != null or ph in ["boss_in", "voyage"]
+		var hide_pad: bool = pad_hidden()
 		pad_a += ((0.0 if hide_pad else 1.0) - pad_a) * (1.0 - exp(-rdt * 7))
 		dim += ((.53 if (cut != null and cut.stage == "combo") else 0.0) - dim) * (1.0 - exp(-rdt * 7))
 		var mx: float = grab.d.x if grab != null else (fin.d.x if fin != null else _mid_x())
@@ -2693,6 +2751,13 @@ func _process(delta: float) -> void:
 	_apply_light()
 	_ambient()
 	bg.queue_redraw()
+	# Hamilion's arena crossfade: the old arena on top, fading out over 1.8 s
+	if view_k < 1.0:
+		view_k = minf(1.0, view_k + delta / 1.8)
+	bg2.visible = view_k < 1.0 and view_from != ""
+	if bg2.visible:
+		bg2.modulate.a = 1.0 - smoothstep(0.0, 1.0, view_k)
+		bg2.queue_redraw()
 	fworld.queue_redraw()
 	pworld.queue_redraw()
 	under_n.queue_redraw()
@@ -2852,7 +2917,46 @@ func _apply_light_main() -> void:
 
 # ======================= draw callbacks =======================
 func _draw_bg() -> void:
-	Render.background(self, Pen.new(bg))
+	_draw_arena_as(bg, view_map)
+
+## Over the new arena, the old one fading out (Hamilion's fight).
+func _draw_bg2() -> void:
+	_draw_arena_as(bg2, view_from)
+
+## Draws an arena's background on a node. Only the picture changes: the fight keeps its own map
+## (its hazards, the ship, the sea) whatever is drawn.
+func _draw_arena_as(node: Node2D, m: String) -> void:
+	var real: String = map
+	if m != "" and (m in Maps.ids()):
+		map = m
+	Render.background(self, Pen.new(node))
+	map = real
+
+## Hamilion changed its skin: the arena glides to the copied boss's arena, or, when it turns back into
+## itself, to the next arena of the tour, so a long fight passes through all of them.
+func _shift_view(form: String) -> void:
+	var cur: String = view_map if view_map != "" else map
+	var to: String
+	if form != "":
+		to = D.char_of(D.MIMIC_ID[form]).arena
+	else:
+		if view_tour.is_empty():
+			view_tour = Maps.ids()
+			view_tour.shuffle()
+		to = view_tour.pop_front()
+		if to == cur and not view_tour.is_empty(): to = view_tour.pop_front()
+	if to == cur:
+		return
+	view_from = cur
+	view_map = to
+	view_k = 0.0
+
+## Hamilion is beaten: the arena glides back home.
+func _view_home() -> void:
+	if view_map != "" and view_map != map:
+		view_from = view_map
+		view_map = map
+		view_k = 0.0
 
 func _draw_fighters() -> void:
 	var pn = Pen.new(fworld)
@@ -3028,7 +3132,9 @@ func boss_enter() -> void:
 		coop_down = {}
 	drops = []
 	quake = {}
-	max_used = false
+	view_map = ""; view_from = ""; view_k = 1.0; view_tour = []
+	max_uses = 0
+	max_cd = 0.0
 	props = _make_props(map)
 	spikes = []; strikes = []; pilot = null; boxes = []; turrets = []; golems = []; waves = []; shells = []
 	spfx = []; clash = null
@@ -4481,6 +4587,7 @@ func start_boss_death(o, f) -> void:
 	f.extra = null
 	o.sp = {}
 	o.vx = 0.0
+	if o.bkey == "chameleon": _view_home()
 	set_st(o, {"frost": "shatter", "shade": "crows", "thunder": "eject", "chameleon": "molt", "confetti": "deflate", "shark": "sink", "captain": "plunge"}[o.bkey])
 	slow = .7; shake = 14; white = .25
 	do_blur(o.x, GY - 120, 1.4)
@@ -4519,6 +4626,8 @@ func can_finish(f, o) -> bool:
 	if ph != "fight" or fin != null or grab != null or cut != null or loading != null:
 		return false
 	var cham: bool = f.bkey == "chameleon"
+	if Deimas.in_form(o):
+		return false   # a form breaks, it is never finished off
 	if (f.boss and not cham) or o.boss:
 		return false
 	if round_n < D.FIN_ROUND and not cham:
@@ -5267,6 +5376,7 @@ func _chameleon(f, o, d: float) -> bool:
 	return false
 
 func _morph(f, form: String) -> void:
+	_shift_view(form)
 	f.form = form
 	f.form_t = 7.0 if form != "" else 3.5
 	f.armor_t = 0.0
@@ -5354,6 +5464,8 @@ func _on_net(m: Dictionary) -> void:
 			start_mp(str(m.map), int(m.get("boss", -1)))
 		"start":
 			if Net.is_client(): guest_start(str(m.xml))
+		"pdata":
+			if Net.is_client() and mp_playing: _guest_pdata(m)
 		"over":
 			if Net.is_client() and mp_playing: mp_over(m.wins)
 		"peer_ready":
@@ -5396,7 +5508,12 @@ func start_mp(map_id: String, boss := -1) -> void:
 	sfx_out = []; hap_out = []
 	loading = {t=0.0, ph="in", n=randi() % 20, done=0.0, boss=coop}
 	ui.hide_all()
+	# host: its own assets; player 2 confirms the map and the player data; then the host waits for player 2
+	mp_steps = {assets=0.0, map=false, pdata=false, wait=false}
+	Net.mp_load = {}
+	Net.new_match()
 	Net.send({t="start", xml=NetSync.map_xml(self)})
+	Net.send({t="pdata", nicks=Net.nicks, sel=sel, ai=host_ai()})
 
 ## Guest: the host's arena arrived. Prepares the same match and loads it; from here the host's snapshots drive it.
 func guest_start(xml: String) -> void:
@@ -5423,6 +5540,40 @@ func guest_start(xml: String) -> void:
 	held = {}; prev = {}
 	loading = {t=0.0, ph="in", n=randi() % 20, done=0.0}
 	ui.hide_all()
+	# player 2: the map is here; the player data follows on the same channel; then its own assets,
+	# then it waits for the host's answer (the host lifts the curtain for both)
+	Net.new_match()
+	mp_steps = {assets=0.0, map=true, pdata=false, wait=false}
+	if not Net.peer_has_steps(): mp_steps.pdata = true   # a host older than 1.25 sends no player data
+	Net.send({t="ld", map=true})
+
+## The AI of a multiplayer match is always the host's: its level and how many fights trained it.
+func host_ai() -> Dictionary:
+	return {lvl=brain_level(), fights=int(brain.train_meta.get("rounds", Brain.LEVELS[brain_level()].fights)) if brain != null else 0}
+
+## Player 2: the player data from the host (nicknames, fighters, the AI of the match).
+func _guest_pdata(m: Dictionary) -> void:
+	var nk = m.get("nicks", [])
+	if nk is Array and nk.size() == 2:
+		for i in 2:
+			if str(nk[i]) != "": Net.nicks[i] = str(nk[i]).strip_edges().left(16)
+	var ai = m.get("ai", {})
+	if ai is Dictionary:
+		Net.host_ai = {lvl=str(ai.get("lvl", "")), fights=int(ai.get("fights", 0))}
+	mp_steps["pdata"] = true
+	Net.send({t="ld", pdata=true})
+
+## Multiplayer loading steps, every frame while the curtain is down.
+func _mp_load_step() -> void:
+	if mp_steps.is_empty():
+		return
+	mp_steps.assets = load_progress()
+	if Net.is_host():
+		mp_steps.map = bool(Net.mp_load.get("map", false))
+		mp_steps.pdata = bool(Net.mp_load.get("pdata", false))
+		mp_steps.wait = mp_steps.assets >= 1.0 and not Net.guest_loaded
+	else:
+		mp_steps.wait = _cl_loaded
 
 ## Guest frame: draw the host's latest snapshot, send my movement and buttons, feel what happened.
 func guest_step(_dt: float) -> void:
@@ -5430,6 +5581,7 @@ func guest_step(_dt: float) -> void:
 	if s != null:
 		Net.snap = null
 		NetSync.apply(self, s)
+		if loading == null: mp_steps = {}
 		for e in s.sfx:
 			Sfx.play(e[0], NetSync.dec(e[1], F), e[2])
 		for n in s.hap:
@@ -5437,7 +5589,8 @@ func guest_step(_dt: float) -> void:
 		_guest_feel()   # the bot trains on the host; its model comes back at the end of the match
 	if loading != null:
 		_load_assets()
-		if not _cl_loaded and load_progress() >= 1.0:
+		_mp_load_step()
+		if not _cl_loaded and load_progress() >= 1.0 and mp_steps.get("map", false) and mp_steps.get("pdata", false):
 			_cl_loaded = true
 			Net.send({t="loaded"})
 	var was = prev.duplicate()
@@ -5453,7 +5606,9 @@ func guest_step(_dt: float) -> void:
 		_cl_cnt["tap"] = int(_cl_cnt.get("tap", 0)) + clash_taps
 		clash_taps = 0
 	_cl_seq += 1
-	Net.send(NetSync.guest_input(self, held, _cl_cnt, _cl_seq), false)
+	var gi := NetSync.guest_input(self, held, _cl_cnt, _cl_seq)
+	gi["ack"] = Net.dec.last   # the newest snapshot rebuilt here: the host's next delta starts from it
+	Net.send(gi, false)
 
 ## Guest haptics: my hits and the hits I take, the enemy's wind-up and each beat of its combo.
 func _guest_feel() -> void:
@@ -5473,9 +5628,21 @@ func _guest_feel() -> void:
 func _send_snap() -> void:
 	if not Net.active():
 		return
-	Net.send(NetSync.snapshot(self), false)
-	sfx_out = []
-	hap_out = []
+	# adaptive link on a slow network: half the frames are skipped, their sounds go with the next packet
+	if Net.send_snap(NetSync.snapshot(self)):
+		sfx_out = []
+		hap_out = []
+
+## Cutscenes take the touch buttons away (they fade out, and fade back in when the cutscene ends): a grab
+## (unless I can push out of it), a finisher, a boss entrance or summon, the voyage, the end of a round, a
+## revival, and an ultra that I am throwing or watching. The fighter an ultra is thrown at keeps them: the parry
+## ring and the breaker need them.
+func pad_hidden() -> bool:
+	if grab != null and not my_avail().get("push", false): return true
+	if fin != null or not quake.is_empty(): return true
+	if ph in ["boss_in", "voyage", "end", "rise"]: return true
+	if cut != null and not is_same(cut.get("d"), F[me()]): return true
+	return false
 
 ## The buttons a fighter can use right now (the host tells player 2).
 func avail_of(f, o) -> Dictionary:
@@ -5490,7 +5657,7 @@ func avail_of(f, o) -> Dictionary:
 		left=free, right=free, jump=free and f.y >= 0, punch=free or (ring and f.wp == null), kick=free,
 		block=free or ring or push, push=push, special=free and (f.en >= 100 or (f.ch.get("turret", false) and f.tur_cd <= 0 and not has_turret(f))), ultra=free and f.ul >= 100 and not ult_used,
 		grab=free and f.grab_cd <= 0, swap=_can_swap(f) and (not f.inv.is_empty() or _near_pickable(f) != null),
-		finish=can_finish(f, o), parry=ring and f.wp == null,
+		finish=can_finish(f, o), parry=ring and f.wp == null, board=sea.can_board(),
 	}
 
 ## Buttons of the fighter on this device.
@@ -5733,6 +5900,8 @@ func _bot_handshake() -> void:
 		Net.send({t="bot_up", m=brain.export_model()})
 		Net.bot_note = Lang.t("bot_up_sent")
 	else:
+		Net.host_ai = host_ai()
+		Net.send({t="ai", lvl=Net.host_ai.lvl, fights=Net.host_ai.fights})
 		var own := Brain.validate(brain.export_model())
 		Net.bot_note = Lang.t("bot_own_ok", {c=own.cells, n=own.ctx}) if own.ok else Lang.t("bot_own_bad")
 	Net.changed.emit()

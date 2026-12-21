@@ -1,5 +1,8 @@
 extends RefCounted
-## The caster keeps his identity, health, inventory and network slot in every form.
+## The caster keeps his identity, inventory and network slot in every form. A form (a copy of the rival, the fox,
+## the raven) has its own health (form_hp): blows taken in the form wear the form down, never Deimas himself.
+## When the form's health runs out it breaks and Deimas is back with the health he had. Hamilion's own
+## changes of form (it copies bosses) do not work this way: it keeps one health bar.
 const D := preload("res://scripts/data.gd")
 const Specials := preload("res://scripts/specials.gd")
 const ID := 20
@@ -20,7 +23,37 @@ static func ready(g, f) -> bool:
 static func restore(f) -> void:
 	f.sigil.form = -1
 	f.sigil.life = 0.0
+	var keep: Dictionary = f.sigil.get("keep", {})
+	if not keep.is_empty():
+		# back in his own body: his own health, untouched by what the form took
+		f.hpmax = float(keep.hpmax)
+		f.hp = float(keep.hp)
+		f.lag = f.hp
+		f.leak = 0.0
+		f.sigil.keep = {}
 	f.refresh_form()
+
+## The health of a form: 60 % of the copied fighter's, between 40 and 80.
+static func form_hp(form_id: int) -> float:
+	return clampf(float(D.char_of(form_id).hp) * .6, 40.0, 80.0)
+
+## True when f wears a form with its own health.
+static func in_form(f) -> bool:
+	return f.id == ID and not f.sigil.get("keep", {}).is_empty()
+
+## A form whose health ran out breaks instead of knocking Deimas out. Returns true when it broke.
+static func guard(g, f) -> bool:
+	if not in_form(f) or f.hp > 0:
+		return false
+	restore(f)
+	f.atk = ""
+	f.vx = -f.face * 160.0
+	g.set_st(f, "hurt")
+	g.sparks(f.x, D.GY - 100, JADE, 26, f.face)
+	g.sfx("whoosh", f)
+	g.callout(f, Lang.t("dm_form_broken"), JADE)
+	if f.i == 0: Haptics.play("hurt_heavy")
+	return true
 
 static func controls(g, f, input: Dictionary, dt: float) -> void:
 	if f.id != ID or g.stopper >= 0: return
@@ -73,6 +106,13 @@ static func cast(g, f, o) -> void:
 		2, 4, 5:
 			s.form = o.id if s.choice == 2 else (0 if s.choice == 4 else 17)
 			s.life = SOUL
+			# the form gets its own health; his own waits until the form ends
+			if s.get("keep", {}).is_empty():
+				s.keep = {hp=f.hp, hpmax=f.hpmax}
+			f.hpmax = form_hp(s.form)
+			f.hp = f.hpmax
+			f.lag = f.hp
+			f.leak = 0.0
 			f.refresh_form()
 			if f.ch.get("turret", false): f.ammo = D.TURRET.ammo
 		3:

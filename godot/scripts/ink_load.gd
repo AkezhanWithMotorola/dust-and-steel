@@ -128,4 +128,42 @@ static func draw(g, pn: Pen, label: Callable) -> void:
 	var start := t*4.2
 	pn.ring(Vector2(480,477),10,Color(INK,.15),1.2)
 	pn.ring(Vector2(480,477),10,INK,1.8,start,start+1.0+3.7*(.5+.5*sin(t*3)))
+	if g.mp_playing and not g.mp_steps.is_empty():
+		_mp_steps(g, pn, label, font, a, t)
 	pn.alpha = 1.0
+
+## Multiplayer loading, top left of the paper: assets (with a bar), player data, the map from the host,
+## then the wait for the host's answer. A done step gets an ink tick; the current one a turning brush stroke.
+static func _mp_steps(g, pn: Pen, label: Callable, font: Font, a: float, t: float) -> void:
+	var st: Dictionary = g.mp_steps
+	var host: bool = Net.is_host()
+	var assets: float = clampf(float(st.get("assets", 0.0)), 0.0, 1.0)
+	var rows := [
+		[Lang.t("ld_assets") + "  %d%%" % int(assets * 100), assets >= 1.0],
+		[Lang.t("ld_pdata"), bool(st.get("pdata", false))],
+		[Lang.t("ld_map_host" if host else "ld_map"), bool(st.get("map", false))],
+	]
+	var all_in: bool = assets >= 1.0 and rows[1][1] and rows[2][1]
+	var answered: bool = g.loading.ph == "out"
+	rows.append([Lang.t("ld_go") if answered else Lang.t("ld_wait_host" if host else "ld_wait"), answered])
+	var cur := -1
+	for i in rows.size():
+		if not rows[i][1] and (i < 3 or all_in):
+			cur = i
+			break
+	for i in rows.size():
+		var y := 34.0 + 24.0 * i
+		var done: bool = rows[i][1]
+		var p := Vector2(44, y)
+		if done:
+			pn.polyline(PackedVector2Array([p + Vector2(-6, 0), p + Vector2(-2, 5), p + Vector2(7, -6)]), Color(INK, .9), 2.2)
+		elif i == cur:
+			var s0 := t * 5.0
+			pn.ring(p, 6, Color(INK, .8), 1.6, s0, s0 + 3.6)
+		else:
+			pn.ring(p, 5, Color(INK, .25), 1.0)
+		var col := Color(INK, a * (.9 if done or i == cur else .4))
+		label.call(pn.ci, Vector2(60, y), rows[i][0], 14, col, -1, 0, INK, font)
+	# the asset bar under the first line
+	pn.line(Vector2(60, 46), Vector2(220, 46), Color(INK, .12), 2, false)
+	pn.line(Vector2(60, 46), Vector2(60 + 160 * assets, 46), Color(INK, .6), 2, false)

@@ -1,0 +1,251 @@
+extends RefCounted
+## How the host's snapshots travel to player 2 (see net.gd). Two link modes:
+##
+## - "original": every frame the whole snapshot as it is, uncompressed. Simple and robust, but large
+##   (several KB a frame, split by ENet into several UDP datagrams).
+## - "adaptive": the host sends only what changed since the last snapshot player 2 confirmed (a delta),
+##   and compresses each packet with zstd only when that makes it smaller. It watches the link (round trip,
+##   lost packets, bandwidth) and adapts: more full keyframes when packets get lost, half the snapshot rate
+##   when the link is slow. Player 2's phone decompresses and rebuilds the full snapshot on the fly.
+##
+## Host side: Enc. Guest side: Dec. Both keep a short history of full snapshots, keyed by sequence number.
+
+const ZSTD := FileAccess.COMPRESSION_ZSTD
+const HIST := 40          # host: full snapshots kept as delta bases (frames)
+const KEEP := 64          # guest: rebuilt snapshots kept, so any base the host may use is here
+const MAX_AGE := 30       # a base older than this many snapshots: send a keyframe instead
+const KEY_EVERY := 120    # a keyframe at least every 2 s (60 Hz)
+const KEY_EVERY_LOSSY := 30
+const ZMIN := 160         # packets below this are sent raw: compression would not pay off
+const ZGAIN := .85        # compressed packet used only when at most 85 % of the raw one
+
+# ---------------------------------------------------------------- delta
+static func diff(a, b, depth: int):
+	return Delta.diff(a, b, depth)
+
+static func patch(a, d):
+	return Delta.patch(a, d)
+
+class Delta:
+	## What changed from a to b, `depth` levels deep. Dictionaries: {"@d": {key: change}, "@x": [removed keys]};
+	## arrays of the same length: {"@a": {index: change}}; anything else: the new value. null = no change.
+	static func diff(a, b, depth: int):
+		if typeof(a) == typeof(b) and a == b:
+			return null
+		if depth > 0 and a is Dictionary and b is Dictionary and not b.has("@f"):
+			var ch := {}
+			for k in b:
+				if not a.has(k):
+					ch[k] = b[k]
+				else:
+					var d = diff(a[k], b[k], depth - 1)
+					if d != null: ch[k] = d
+			var gone := []
+			for k in a:
+				if not b.has(k): gone.append(k)
+			var out := {"@d": ch}
+			if not gone.is_empty(): out["@x"] = gone
+			return out
+		if depth > 0 and a is Array and b is Array and a.size() == b.size():
+			var ch := {}
+			for i in b.size():
+				var d = diff(a[i], b[i], depth - 1)
+				if d != null: ch[i] = d
+			return {"@a": ch}
+		if b == null:
+			return {"@n": true}   # a value that became null (null itself means "unchanged")
+		return b
+
+	## Rebuilds b from a and diff(a, b). Never changes a: changed containers are copied.
+	static func patch(a, d):
+		if d is Dictionary:
+			if d.has("@d") and a is Dictionary:
+				var o: Dictionary = a.duplicate()
+				var ch: Dictionary = d["@d"]
+				for k in ch:
+					o[k] = patch(a.get(k), ch[k])
+				for k in d.get("@x", []):
+					o.erase(k)
+				return o
+			if d.has("@a") and a is Array:
+				var o: Array = a.duplicate()
+				var ch: Dictionary = d["@a"]
+				for i in ch:
+					o[int(i)] = patch(a[int(i)], ch[i])
+				return o
+			if d.has("@n") and d.size() == 1:
+				return null
+		return d
+
+# ---------------------------------------------------------------- host
+class Enc:
+	var mode := "adaptive"
+	var seq := 0
+	var hist := {}         # seq -> full snapshot (without the per-frame events)
+	var ack := -1          # the newest snapshot player 2 rebuilt
+	var since_key := 9999
+	var half := false      # link too slow or lossy: every second frame only
+	var frame := 0
+	# link, measured by ENet (0 when unknown)
+	var rtt := 0.0         # ms
+	var loss := 0.0        # 0..1
+	# counters for the lobby line and the tests
+	var keys := 0
+	var deltas := 0
+	var zipped := 0
+	var sent_bytes := 0
+	var full_bytes := 0    # what the same snapshots weigh as whole, uncompressed packets
+	var last_size := 0
+	var last_kind := ""
+	var _win := []         # [msec, bytes] over the last second
+
+	func reset() -> void:
+		seq = 0; hist = {}; ack = -1; since_key = 9999; half = false; frame = 0
+		keys = 0; deltas = 0; zipped = 0; sent_bytes = 0; full_bytes = 0; _win = []
+
+	## Bytes sent over the last second.
+	func rate() -> int:
+		var now := Time.get_ticks_msec()
+		while not _win.is_empty() and now - int(_win[0][0]) > 1000:
+			_win.pop_front()
+		var n := 0
+		for w in _win: n += int(w[1])
+		return n
+
+	## Full size / sent size: how much smaller the adaptive packets are.
+	func ratio() -> float:
+		return float(full_bytes) / maxf(1.0, float(sent_bytes))
+
+	## Adapts to the link: called with ENet's round trip (ms) and packet loss (0..1).
+	func link(rtt_ms: float, lost: float) -> void:
+		rtt = rtt_ms
+		loss = lost
+		# hysteresis: drop to half rate on a bad link, come back only once it is clearly better
+		if not half and (loss > .10 or rtt > 160.0 or rate() > 600000): half = true
+		elif half and loss < .04 and rtt < 110.0 and rate() < 300000: half = false
+
+	## This frame's packet, or an empty array when the adaptive mode skips the frame (half rate).
+	## `events` (sounds, vibrations) are per frame and never part of a delta.
+	func encode(s: Dictionary, events: Dictionary) -> PackedByteArray:
+		frame += 1
+		if mode == "adaptive" and half and frame % 2 == 1:
+			return PackedByteArray()
+		seq += 1
+		var whole := var_to_bytes({t="snap", q=seq, b=-1, s=s, e=events})
+		full_bytes += whole.size()
+		var out: PackedByteArray
+		if mode == "original":
+			out = whole
+			keys += 1
+			last_kind = "raw"
+		else:
+			hist[seq] = s
+			hist.erase(seq - HIST)
+			var key_every := KEY_EVERY_LOSSY if loss > .05 else KEY_EVERY
+			var base := -1
+			if ack >= 0 and hist.has(ack) and seq - ack <= MAX_AGE and since_key < key_every:
+				base = ack
+			var body: Dictionary
+			if base >= 0:
+				var d = Delta.diff(hist[base], s, 3)
+				body = {b=base, d=d if d != null else {"@d": {}}, e=events}
+				deltas += 1
+				since_key += 1
+			else:
+				body = {b=-1, s=s, e=events}
+				keys += 1
+				since_key = 0
+			var raw := var_to_bytes(body)
+			var c := 0
+			var p := raw
+			if raw.size() >= ZMIN:
+				var z := raw.compress(ZSTD)
+				if z.size() < raw.size() * ZGAIN:
+					p = z
+					c = 1
+					zipped += 1
+			out = var_to_bytes({t="snap", q=seq, c=c, n=raw.size(), p=p, f=whole.size()})
+			last_kind = ("key" if base < 0 else "delta") + ("+zstd" if c == 1 else "")
+		sent_bytes += out.size()
+		last_size = out.size()
+		_win.append([Time.get_ticks_msec(), out.size()])
+		return out
+
+# ---------------------------------------------------------------- guest
+class Dec:
+	var store := {}        # seq -> full snapshot
+	var last := -1         # newest snapshot rebuilt (sent back to the host as the ack)
+	var mode := ""         # what the host sends: original / adaptive
+	var got_bytes := 0
+	var got := 0
+	var missed := 0        # deltas whose base was gone (should not happen: the host only uses acked bases)
+	var decode_us := 0     # time spent rebuilding the last snapshot
+	var full_bytes := 0
+	var _win := []
+
+	func reset() -> void:
+		store = {}; last = -1; mode = ""; got_bytes = 0; got = 0; missed = 0; full_bytes = 0; _win = []
+
+	func rate() -> int:
+		var now := Time.get_ticks_msec()
+		while not _win.is_empty() and now - int(_win[0][0]) > 1000:
+			_win.pop_front()
+		var n := 0
+		for w in _win: n += int(w[1])
+		return n
+
+	func ratio() -> float:
+		return float(full_bytes) / maxf(1.0, float(got_bytes))
+
+	## A snapshot packet from the host (already turned into a Dictionary), its size on the wire in bytes.
+	## Returns the full snapshot with this frame's sfx / hap, or null when it cannot be rebuilt or is old.
+	func decode(m: Dictionary, size: int):
+		var t0 := Time.get_ticks_usec()
+		var q := int(m.get("q", last + 1))   # snapshots from 1.24 and older carry no number
+		if q <= last:
+			return null
+		got_bytes += size
+		got += 1
+		_win.append([Time.get_ticks_msec(), size])
+		var body: Dictionary
+		if m.has("p"):
+			mode = "adaptive"
+			var p: PackedByteArray = m.p
+			var raw: PackedByteArray = p.decompress(int(m.n), ZSTD) if int(m.get("c", 0)) == 1 else p
+			var v = bytes_to_var(raw)
+			if not (v is Dictionary):
+				return null
+			body = v
+			full_bytes += int(m.get("f", size))
+		elif m.has("s"):
+			mode = "original"
+			body = m
+			full_bytes += size
+		else:
+			# a host older than 1.25: the snapshot itself, with its sounds inside
+			mode = "original"
+			full_bytes += size
+			var s0: Dictionary = m.duplicate()
+			body = {b=-1, s=s0, e={sfx=s0.get("sfx", []), hap=s0.get("hap", [])}}
+			s0.erase("sfx"); s0.erase("hap")
+		var full
+		var b := int(body.get("b", -1))
+		if b < 0:
+			full = body.get("s")
+		elif store.has(b):
+			full = Delta.patch(store[b], body.d)
+		else:
+			missed += 1
+			return null
+		if not (full is Dictionary):
+			return null
+		store[q] = full
+		for k in store.keys():
+			if int(k) <= q - KEEP: store.erase(k)
+		last = q
+		var ev: Dictionary = body.get("e", {})
+		var s: Dictionary = full.duplicate()
+		s["sfx"] = ev.get("sfx", [])
+		s["hap"] = ev.get("hap", [])
+		decode_us = Time.get_ticks_usec() - t0
+		return s

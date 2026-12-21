@@ -57,6 +57,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
 | `scripts/net.gd` | LAN multiplayer: room on port 83, room discovery, lobby (picks, votes), messages |
 | `scripts/netsync.gd` | multiplayer payloads: arena XML, host snapshots, player 2 input |
+| `scripts/netcodec.gd` | how snapshots travel: adaptive (deltas against acked snapshots, zstd when it helps, link adaptation) or original |
 | `shaders/` | fighter lighting, impact blur |
 
 
@@ -98,8 +99,8 @@ Spend: a weapon for the arena on the fighter select screen (stick 20, dagger 30,
 or a revive when knocked out: fixed price 50, a 6-second countdown, at most 2 revives per match.
 Revive = pillar of light, the fighter stands up with half HP and a short shield.
 
-## Boss bout is a bonus
-A surprise boss leaves the round score unchanged. The original fighters return at neutral spacing with their previous health, energy, ultra meters, inventory and remaining time. A timeout compares the fraction of health remaining. A draw gives neither side a point.
+## A surprise boss decides the match (1.25.0)
+A boss that bursts into a regular match decides it. Beat it and the match counts as won (two round wins, the match reward on top of the boss reward); lose to it and the match counts as lost. A draw with the boss resumes the interrupted duel: the original fighters return at neutral spacing with their previous health, energy, ultra meters, inventory and remaining time.
 
 ## Deimas
 
@@ -621,4 +622,73 @@ The number of rounds depends on the hardware. Omit `--base` to begin from the cu
   - the menu card explains: uninstall the game, install the file from Download.
 - **After the reinstall** the start-up screen sees a fresh install with a backup and restores the progress once, then reloads the settings.
 - `tools/update_test.gd` covers it with `tools/fixtures/signed_temp.apk`, a tiny APK signed with the temporary key: the certificate is read, a different installed key gives a conflict, the progress and the APK are copied, the installer stays closed and a fresh install gets its progress back.
+
+## Adaptive multiplayer link, loading steps, the ship's button, MAXIMUM recharge, Hamilion's arenas (1.25.0)
+
+### Snapshot link (`scripts/netcodec.gd`)
+- The host runs the match and sends player 2 a snapshot every frame: the fighters, the fight state, the bots, the sea. The lobby has a **Link** switch. Player 2's choice is sent on connect and used for the match:
+  - **Adaptive** (default):
+    - **Deltas.** Every packet is a delta against the newest snapshot that player 2 confirmed. The confirmation (`ack`) rides on player 2's input packets. A delta lists changed keys three levels deep (snapshot → fighter → field) and removed keys.
+    - **Compression.** A packet of 160 bytes or more is compressed with zstd when that makes it at most 85 % of its size.
+    - **Keyframes.** A whole snapshot goes at the start, every 2 s, every 0.5 s when more than 5 % of packets are lost, and whenever the confirmed base is more than 30 snapshots old. A keyframe larger than one UDP datagram (1392 bytes) goes on the reliable channel: ENet resends its pieces rather than losing the whole frame.
+    - **Link adaptation.** ENet's round trip and packet loss are read every frame. Over 10 % loss, over 160 ms or over 600 KB/s, only every second frame is sent, and its sounds ride with the next packet. Back under 4 % loss, 110 ms and 300 KB/s, the full rate returns.
+    - **Rebuilding.** Player 2's phone keeps the last 64 rebuilt snapshots and patches each delta onto its base, without changing the base.
+  - **Original:** every frame the whole snapshot, uncompressed.
+- Measured in `tools/net_test.gd` (two processes on one machine, about 1100 snapshots):
+
+  | Link | Bandwidth | Bytes sent | Smaller by |
+  |---|---:|---:|---:|
+  | adaptive | 198 KB/s | 722 KB for 11.5 MB of snapshots | 16× |
+  | original | 1795 KB/s | 11.5 MB | 1× |
+
+  The rebuild took 0.2–0.3 ms per frame. No delta arrived without its base.
+- `tools/netcodec_test.gd` streams 900 snapshots of a real fight through the encoder and decoder with 0 %, 10 % and 30 % of packets (and acks) lost. Every shown snapshot equals the host's value by value. Adaptive packets averaged about 2 KB against 16.8 KB for the original ones (8.4× smaller in this single-process test), and the link drops to half rate and back.
+- Devices on 1.24 or older keep the old format: the host sends whole snapshots to them, and the decoder reads an old host's snapshots.
+
+### The match AI is the host's
+At the handshake the host tells player 2 which AI runs the match (its level and how many fights trained it). The lobby shows it.
+
+### Multiplayer loading steps
+The ink loading screen lists the steps at the top left:
+1. Assets, with a bar.
+2. Player data: the nicknames, the fighters and the match AI, sent by the host after the map.
+3. The map from the host.
+4. The wait for the server's answer.
+
+Player 2 confirms the map and the player data. It reports itself loaded only when all three are in. The host lifts the curtain for both.
+
+### The ship waits for "Board!"
+- The docked ship waits 6 s with a **Board!** button that counts down (key B). Player 1, player 2 or the bot can press it. The bot decides after 1.2–4.8 s and presses more often when it is losing.
+- Nobody presses: the ship pulls up the gangplank and sails out of sight in 5 s. It does not come back in that match.
+
+### Touch buttons in cutscenes
+`game.pad_hidden()` fades the pad out and back in for:
+- a grab you cannot push out of;
+- a finisher;
+- a boss entrance or summon;
+- the voyage;
+- the end of a round;
+- a revival;
+- an ultra you throw or watch.
+
+The fighter an ultra is thrown at keeps the pad for the parry and the breaker.
+
+### MAXIMUM recharges
+After use it recharges over 25 s of fighting, 10 s longer after each further use. While recharging, the button is greyed with the seconds left.
+
+### Hamilion's arenas
+- Copying a boss, Hamilion takes the fight's backdrop to that boss's arena. Turning back into itself, it takes it to the next arena of a shuffled tour of all arenas. Beaten, it takes it home.
+- The old arena is drawn on a second layer over the new one and fades out over 1.8 s.
+- Only the picture changes. The fight keeps its own arena, hazards and sea.
+
+### Deimas's forms have their own health
+- A form (the copied rival, the fox, the raven) gets 60 % of that fighter's base health, between 40 and 80. Deimas's own health waits.
+- Blows in the form wear the form down. At zero the form breaks: Deimas is back with the health he had, staggered but not knocked out. A form cannot be finished off.
+- Hamilion's copies keep one health bar.
+
+### Tests
+- `tools/v125_test.gd`: the MAXIMUM recharge, the ship leaving and the bot boarding, the pad in cutscenes, Deimas's form health, Hamilion's arenas.
+- `tools/netcodec_test.gd`: the codec on its own.
+- `tools/net_test.gd`: both link modes (add `original` to the guest), the loading steps and the match AI.
+- `tools/feature_test.gd`: the surprise boss deciding the match.
 

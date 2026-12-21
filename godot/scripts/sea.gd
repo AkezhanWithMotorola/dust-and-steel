@@ -1,7 +1,8 @@
 extends RefCounted
 ## Beach and ship life.
 ## Beach: gulls fly over and drop eggs (a cracked egg on the head wounds and slows), sometimes a chick hatches
-## and runs off, and a ship sails in, docks and the fight moves aboard.
+## and runs off, and a ship sails in and docks. It waits BOARD_WAIT seconds: whoever presses "Board!" (the player,
+## player 2, or the bot when it feels like it) takes the fight aboard. Nobody presses: the ship sails away.
 ## Ship: the deck rocks (fighters slide to the low side), big waves shake everyone, fish jump onto the deck
 ## and make fighters slip, and whoever goes over the side loses the round.
 
@@ -12,6 +13,8 @@ const DECK_R := 810.0
 const WATER_Y := 64.0          # how far below the deck the water line is
 const DOCK_X := 640.0          # where the ship stops on the beach
 const PLANK_X := 760.0         # foot of the gangplank on the sand
+const BOARD_WAIT := 6.0        # how long the docked ship waits for someone to press "Board!"
+const LEAVE_T := 5.0           # how long it takes to sail out of sight
 
 var g                          # the game
 var gulls: Array = []
@@ -182,21 +185,59 @@ func _ship_event(dt: float) -> void:
 	elif st == "dock":
 		ship.t += dt
 		if ship.t > 1.2 and g.ph == "fight" and g.cut == null and g.grab == null and g.fin == null and g.F[0].st != "ko" and g.F[1].st != "ko" and g.F[0].hp > 0 and g.F[1].hp > 0:
-			# who wants to fight aboard: the enemy dares the player, or the player jumps at the chance
-			ship.init = randi() % 2
-			var f = g.F[ship.init]
-			g.callout(f, Lang.t("ship_call_e" if ship.init == 1 else "ship_call_p"), Color("#8ad8ff"))
+			# the ship waits: the "Board!" button is up for BOARD_WAIT seconds
+			ship.st = "call"; ship.t = 0.0; ship.t2 = 0.0; ship.init = -1
+			# the bot: decides after a moment whether it wants to settle it aboard (more often when it is losing)
+			var bot_wants: float = .35 + (.3 if g.F[1].hp < g.F[0].hp else 0.0)
+			ship.bot_t = 1.2 + randf() * 3.6
+			ship.bot_go = not g.mp_playing and randf() < bot_wants
 			g.sfx("horn", {x=DOCK_X, y=330.0})
-			ship.st = "call"; ship.t = 0.0
+			g.say("ship_wait")
 	elif st == "call":
 		ship.t += dt
-		if ship.t > 1.1 and g.ph == "fight" and g.cut == null and g.grab == null and g.fin == null:
-			ship.st = "board"; ship.t = 0.0
-			g.ph = "voyage"; g.pT = 0.0
-			voyage_t = 0.0
-			for f in g.F:
-				f.atk = ""
-			Haptics.play("wave")
+		if ship.init < 0:
+			if ship.bot_go and ship.t >= ship.bot_t:
+				press_board(1)
+			elif ship.t >= BOARD_WAIT:
+				# nobody wanted it: the ship pulls up the gangplank and sails away
+				ship.st = "leave"; ship.t = 0.0
+				g.sfx("horn", {x=DOCK_X, y=330.0}, -4.0)
+				g.sfx("creak", {x=DOCK_X, y=380.0})
+				g.say("ship_left")
+		else:
+			ship.t2 += dt
+			if ship.t2 > 1.0 and g.ph == "fight" and g.cut == null and g.grab == null and g.fin == null:
+				ship.st = "board"; ship.t = 0.0
+				g.ph = "voyage"; g.pT = 0.0
+				voyage_t = 0.0
+				for f in g.F:
+					f.atk = ""
+				Haptics.play("wave")
+	elif st == "leave":
+		ship.t += dt
+		var k: float = clampf(ship.t / LEAVE_T, 0, 1)
+		ship.x = lerpf(DOCK_X, 1400.0, k * k)
+		if k >= 1.0:
+			ship.st = "gone"
+
+## The docked ship is waiting for someone to press "Board!".
+func can_board() -> bool:
+	return ship.get("st", "") == "call" and int(ship.get("init", -1)) < 0 and g.ph == "fight"
+
+## Seconds left before the ship leaves without anyone.
+func board_left() -> float:
+	return maxf(0.0, BOARD_WAIT - float(ship.get("t", 0.0)))
+
+## Fighter i pressed "Board!" (the player, player 2 or the bot): the fight moves aboard.
+func press_board(i: int) -> void:
+	if not can_board():
+		return
+	ship.init = i
+	ship.t2 = 0.0
+	var f = g.F[i]
+	g.callout(f, Lang.t("ship_call_e" if i == 1 else "ship_call_p"), Color("#8ad8ff"))
+	g.sfx("horn", {x=DOCK_X, y=330.0})
+	Haptics.play("select")
 
 ## The fighters run up the gangplank while the camera glides to the ship, then the ship loading screen wipes in.
 func voyage(dt: float) -> void:

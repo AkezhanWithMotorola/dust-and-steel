@@ -90,6 +90,10 @@ func _run() -> void:
 	var docked = await until(func(): return game.sea.ship.st == "call", 900)
 	_shot("s_ship_call")
 	check(sailed and docked, "the ship sails in and docks")
+	game.sea.ship.bot_go = false   # the bot keeps out of it: the player presses
+	await frames(5)
+	check(game.sea.can_board() and game.ui.board_btn.visible, "the ship waits with a «Board!» button (%s)" % game.ui.board_btn.text)
+	game.want_board = true
 	var voy = await until(func(): return game.ph == "voyage", 200)
 	await frames(70)
 	_shot("s_voyage")

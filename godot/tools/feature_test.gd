@@ -146,21 +146,19 @@ func _run() -> void:
 	_shot("h_rise")
 	print("revive: ph=", game.ph, " st=", a.st, " hp=", int(a.hp), " bunty=", game.bunty, " revives=", game.revives)
 	await until(func(): return game.ph == "fight", 200)
-	# --- boss flees -> bonus, the interrupted duel resumes
-	var wins_before = game.wins.duplicate()
-	var round_before = game.round_n
+	# --- the surprise boss is beaten: the match counts as won (1.25: a surprise boss decides the match)
+	var bunty_before: int = game.bunty
 	b.hp = 1.0
 	game.knock_out(a, b)
-	await until(func(): return game.loading != null, 600)
-	await frames(70)
-	_shot("i_back_loading")
-	await until(func(): return game.loading == null and game.ph == "fight", 900)
-	print("after boss: map=", game.map, " wins ", wins_before, " -> ", game.wins, " round ", round_before, " -> ", game.round_n, " enemy=", game.F[1].ch.key)
-	if game.wins != wins_before or game.round_n != round_before or game.F[0].inv != duel_inv or [game.F[0].hp, game.F[1].hp] != duel_hp or not is_equal_approx(game.timer, duel_time):
-		push_error("Interrupted duel lost progress")
+	await until(func(): return game.ph == "over", 900)
+	print("after boss: ph=", game.ph, " wins ", game.wins, " bunty ", bunty_before, " -> ", game.bunty)
+	if game.ph != "over" or game.wins[0] != 2 or game.bunty < bunty_before + game.D.REWARD.match:
+		push_error("Beating the surprise boss did not count as winning the match")
 		quit(1)
 		return
-	print("PASS interrupted duel resumed")
+	print("PASS beating the surprise boss wins the match")
+	game.ui.hide_all()
+	game.ph = "intro"; game.start_round(); game.ph = "fight"
 	# --- win poses
 	for v in [1, 3, 4]:
 		_calm()

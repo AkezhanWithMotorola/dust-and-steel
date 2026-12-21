@@ -24,6 +24,7 @@ var mp_view = "menu"         # menu, join (the rest follows Net's state)
 var mp_ip = ""
 var pause_btn: Button
 var max_btn: Button
+var board_btn: Button
 var nn_l: Label
 var pad: Node2D
 var rev_box: HBoxContainer
@@ -567,7 +568,7 @@ func _build_pause() -> void:
 	pause_btn.add_theme_stylebox_override("normal", _sb(Color(.1, .05, .13, .67), Color(1, 1, 1, .27), 22))
 	pause_btn.pressed.connect(func(): game.toggle_pause())
 	root.add_child(pause_btn)
-	# MAXIMUM: in a boss fight, once, cuts the boss's HP in half (key M)
+	# MAXIMUM: in a boss fight, cuts the boss's HP in half, then recharges (key M)
 	max_btn = Button.new()
 	max_btn.position = Vector2(D.W / 2 - 70, 100)
 	max_btn.size = Vector2(140, 40)
@@ -579,8 +580,24 @@ func _build_pause() -> void:
 	max_btn.add_theme_stylebox_override("hover", _sb(Color("#d8301f"), Color("#fff3a0"), 12, 3))
 	max_btn.add_theme_stylebox_override("pressed", _sb(Color("#7a1410"), Color("#ffd24a"), 12, 3))
 	max_btn.visible = false
+	max_btn.add_theme_stylebox_override("disabled", _sb(Color("#3a1612"), Color("#8a6a3a"), 12, 2))
+	max_btn.add_theme_color_override("font_disabled_color", Color("#c9a98a"))
 	max_btn.pressed.connect(func(): game.want_max = true)
 	root.add_child(max_btn)
+	# "Board!": the docked ship waits a few seconds; nobody presses, it sails away (key B)
+	board_btn = Button.new()
+	board_btn.position = Vector2(D.W / 2 - 90, 100)
+	board_btn.size = Vector2(180, 44)
+	board_btn.focus_mode = Control.FOCUS_NONE
+	board_btn.add_theme_font_override("font", Render.bold())
+	board_btn.add_theme_font_size_override("font_size", 18)
+	board_btn.add_theme_color_override("font_color", Color("#eaf8ff"))
+	board_btn.add_theme_stylebox_override("normal", _sb(Color("#1d5a86"), Color("#8ad8ff"), 12, 3))
+	board_btn.add_theme_stylebox_override("hover", _sb(Color("#2a74a8"), Color("#cfefff"), 12, 3))
+	board_btn.add_theme_stylebox_override("pressed", _sb(Color("#123a58"), Color("#8ad8ff"), 12, 3))
+	board_btn.visible = false
+	board_btn.pressed.connect(func(): game.want_board = true)
+	root.add_child(board_btn)
 
 func _build_pad() -> void:
 	pad = Node2D.new()
@@ -823,17 +840,25 @@ func _input(event: InputEvent) -> void:
 func tick() -> void:
 	var playing: bool = game.ph in ["intro", "fight", "end", "clash"] and game.loading == null
 	# a cutscene fades the buttons out (and back in) instead of snapping them off
-	var cine_ph: bool = game.ph in ["boss_in", "voyage"] and game.loading == null
+	var cine_ph: bool = game.ph in ["boss_in", "voyage", "rise"] and game.loading == null
 	var uncovered: bool = not game.paused and not pause.visible
 	var intro: float = smoothstep(0, .2, game.pT) if game.ph == "intro" else 1.0
 	var show_a: float = (1.0 - game.cine) * intro
 	pause_btn.visible = (playing or cine_ph) and uncovered and show_a > .02
 	pause_btn.modulate.a = show_a
-	max_btn.visible = game.can_maximum() and uncovered and show_a > .02
+	# MAXIMUM: charged, it pulses; recharging, it is greyed with the seconds left
+	max_btn.visible = game.max_target() and uncovered and show_a > .02
 	if max_btn.visible:
-		max_btn.text = Lang.t("maximum")
-		max_btn.modulate.a = show_a * (.85 + .15 * sin(game.now * 6.0))
-	# the pad stays up during an ultra: the parry and the breaker need its buttons
+		var charged: bool = game.max_cd <= 0.0
+		max_btn.disabled = not charged
+		max_btn.text = Lang.t("maximum") if charged else Lang.t("max_cd", {n=int(ceil(game.max_cd))})
+		max_btn.modulate.a = show_a * ((.85 + .15 * sin(game.now * 6.0)) if charged else .7)
+	var can_board: bool = game.avail.get("board", false) if (game.mp_playing and Net.is_client()) else game.sea.can_board()
+	board_btn.visible = can_board and uncovered and show_a > .02
+	if board_btn.visible:
+		board_btn.text = Lang.t("board_btn", {n=int(ceil(game.sea.board_left()))})
+		board_btn.modulate.a = show_a * (.88 + .12 * sin(game.now * 7.0))
+	# cutscenes fade the pad out and back in (game.pad_hidden); the fighter an ultra is thrown at keeps it
 	pad.visible = touch and (playing or cine_ph) and uncovered and game.pad_a > .02 and game.ph != "clash"   # a clash takes taps anywhere
 	pad.modulate.a = game.pad_a * intro
 	var rv: bool = game.ph == "revive" and game.pT > .3 and not game.paused
@@ -986,6 +1011,32 @@ func _mp_join() -> void:
 		mp_view = "menu"
 		Net.leave())
 
+## The AI of the match (always the host's) and how the picture travels: adaptive (deltas, compressed on the fly)
+## or original (whole snapshots). Either player switches it; player 2's choice is sent on connect.
+func _mp_link() -> void:
+	if not Net.host_ai.is_empty():
+		var lvl: String = Net.host_ai.lvl
+		_txt(mp_box, Lang.t("mp_host_ai", {a=(Lang.t("foe_ai") if lvl == "ai" else Lang.t("foe_bot") + " · " + Lang.t("easy" if lvl == "easy" else "medium")),
+			n=_group(int(Net.host_ai.fights))}), 12, Color("#ffd9a8"))
+	var r = _row(mp_box, 6)
+	var l = _label(r, "", 14, Color("#c9a9c9"))
+	l.text = Lang.t("net_link")
+	l.custom_minimum_size = Vector2(90, 0)
+	for m in Net.LINK_MODES:
+		var b = Button.new()
+		b.toggle_mode = true
+		b.button_pressed = Net.link_mode == m
+		b.custom_minimum_size = Vector2(200, 36)
+		b.text = Lang.t("net_link_" + m)
+		b.pressed.connect(func():
+			Sfx.play("up")
+			Haptics.play("select")
+			Net.set_link(m))
+		r.add_child(b)
+	_txt(mp_box, Lang.t("net_link_note_" + Net.link_mode), 11, Color("#8f7a99"))
+	if Net.enc.sent_bytes > 0 or Net.dec.got > 0:
+		_txt(mp_box, Lang.t("net_link_last", {s=Net.link_line()}), 11, Color("#9fe8ff"))
+
 func _pname(id: int) -> String:
 	return Lang.t("n_" + D.CHARS[id].key) if id >= 0 else "…"
 
@@ -998,6 +1049,7 @@ func _mp_lobby() -> void:
 		_txt(mp_box, Net.sync_note, 12, Color("#9fe8ff"))
 	if Net.bot_note != "":
 		_txt(mp_box, Net.bot_note, 12, Color("#b6ffb0"))
+	_mp_link()
 	var nk = func(i: int) -> String: return Net.nicks[i] if Net.nicks[i] != "" else Lang.t("mp_player", {n=i + 1, f=""}).trim_suffix(": ").strip_edges()
 	_txt(mp_box, Lang.t("mp_you_are", {n=me + 1}) + "   ·   " + Lang.t("mp_vs", {a=nk.call(0), b=nk.call(1)}), 14, Color("#ffe9a8"))
 	var coop: bool = Net.mode == "coop"

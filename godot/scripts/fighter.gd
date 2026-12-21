@@ -142,7 +142,7 @@ func _init(side: int, char_id: int) -> void:
 	id = char_id
 	ch = D.char_of(char_id)
 	if ch.key == "deimas":
-		sigil = {form=-1, life=0.0, choice=0, menu=0.0, used=false, echo={}, queue=0.0}
+		sigil = {form=-1, life=0.0, choice=0, menu=0.0, used=false, echo={}, queue=0.0, keep={}}
 	boss = ch.has("arena")
 	bkey = ch.key if boss else ""
 	if bkey == "chameleon":

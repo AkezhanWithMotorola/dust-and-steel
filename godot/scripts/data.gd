@@ -59,8 +59,9 @@ const ITEM_DUR := 12.0
 const DROPS := ["stick", "sword", "club", "dagger", "stick", "boots", "gloves", "dagger", "crossbow", "medkit"]
 ## Medicine: drunk on pickup, restores `hp` over `t` seconds (smoothly, a little every frame), never above max HP.
 const MEDKIT := {hp=32.0, t=4.0}
-## MAXIMUM button: once per boss fight, the boss loses half of the HP it has left.
-const MAXIMUM := {k=.5}
+## MAXIMUM button: in a boss fight the boss loses half of the HP it has left. Then it recharges: cd seconds of
+## fighting the first time, cd_step more after each further use.
+const MAXIMUM := {k=.5, cd=25.0, cd_step=10.0}
 ## Chrysanthemum: vines hold the grabbed enemy for `root` s (bosses `root_boss`); golems; thorn breaker.
 const VINE := {root=2.6, root_boss=1.3, dm=4.0, cd=9.0}
 const GOLEM := {hp=3, life=12.0, spd=150.0, dm=12.0, kbx=420.0, kby=-260.0, cd=1.1, cost=100.0, every=14.0}
