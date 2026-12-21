@@ -573,10 +573,12 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	var fw = func(v: float) -> float: return w * max(0.0, v) / f.hpmax
 	var ox = func(v: float) -> float: return x if dir > 0 else x + w - fw.call(v)
 	pn.rect(ox.call(f.lag), y, fw.call(f.lag), 14, Color(1, .95, .89, .67))
-	var low: bool = f.hp < f.hpmax * .3
-	var pul = .55 + .45 * absf(sin(g.now * 5.5)) if low else 1.0
-	var c0: Color = Color(1, .47 * pul, .35 * pul) if low else f.ch.bar[0]
-	var c1: Color = Color("#c21a28") if low else f.ch.bar[1]
+	var hp_frac: float = clampf(f.hp / maxf(1.0, f.hpmax), 0.0, 1.0)
+	var red_k: float = smoothstep(0.80, 0.20, hp_frac)
+	var low_k: float = smoothstep(0.35, 0.15, hp_frac)
+	var pul: float = lerpf(1.0, .55 + .45 * absf(sin(g.now * 5.5)), low_k)
+	var c0: Color = f.ch.bar[0].lerp(Color(1.0, .47 * pul, .35 * pul), red_k)
+	var c1: Color = f.ch.bar[1].lerp(Color("#c21a28"), red_k)
 	var hx: float = ox.call(f.hp)
 	var hw: float = fw.call(f.hp)
 	if hw > 0:
@@ -666,9 +668,12 @@ static func _coop_bar(g, pn: Pen, x: float, y: float, w: float, f) -> void:
 	var fw: float = w * max(0.0, f.lag) / f.hpmax
 	pn.rect(x, y, fw, 10, Color(1, .95, .89, .6))
 	var hw: float = w * max(0.0, f.hp) / f.hpmax
-	var low: bool = f.hp < f.hpmax * .3
+	var hp_frac: float = clampf(f.hp / maxf(1.0, f.hpmax), 0.0, 1.0)
+	var red_k: float = smoothstep(0.80, 0.20, hp_frac)
+	var low_k: float = smoothstep(0.35, 0.15, hp_frac)
+	var pul: float = lerpf(1.0, .6 + .4 * absf(sin(g.now * 5.5)), low_k)
 	if hw > 0:
-		pn.rect(x, y, hw, 10, Color("#c21a28") if low else f.ch.bar[0])
+		pn.rect(x, y, hw, 10, f.ch.bar[0].lerp(Color(0.88, 0.14 * pul, 0.18 * pul), red_k))
 	pn.rect(x, y + 13, w * .5, 4, Color(1, 1, 1, .13))
 	pn.rect(x, y + 13, w * .5 * f.en / 100.0, 4, Color("#2fd1b8"))
 	var nm: String = Lang.t("n_" + f.ch.key) + (" II" if f.alt else "")

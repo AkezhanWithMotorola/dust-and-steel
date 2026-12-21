@@ -153,6 +153,20 @@ func _process(_dt: float) -> void:
 		var target = _src_pos(_follow[p])
 		p.position = p.position.lerp(target, 0.5)
 
+func _exit_tree() -> void:
+	for p in _pool:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	for p in _loops.values():
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	_follow.clear()
+	_loops.clear()
+	_bank.clear()
+	_jobs.clear()
+
 # ------------------------------------------------------------------ synthesis
 func _to_wav(buf: PackedFloat32Array, loop := false) -> AudioStreamWAV:
 	var n = buf.size()

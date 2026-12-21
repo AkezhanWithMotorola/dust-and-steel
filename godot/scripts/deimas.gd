@@ -20,6 +20,7 @@ static func ready(g, f) -> bool:
 static func restore(f) -> void:
 	f.sigil.form = -1
 	f.sigil.life = 0.0
+	f.sigil.clone_alt = false
 	f.refresh_form()
 
 static func controls(g, f, input: Dictionary, dt: float) -> void:
@@ -71,7 +72,11 @@ static func cast(g, f, o) -> void:
 		0, 1:
 			s.echo = {kind=s.choice, x=f.x, face=f.face, t=0.0, cd=.65, left=3, flash=0.0, target=o.x}
 		2, 4, 5:
-			s.form = o.id if s.choice == 2 else (0 if s.choice == 4 else 17)
+			var target_id: int = (int(o.sigil.form) if o.id == ID and int(o.sigil.get("form", -1)) >= 0 else o.id) if s.choice == 2 else (0 if s.choice == 4 else 17)
+			s.form = target_id
+			# Never match the opponent's active costume when cloning them (or cloning Fox/Raven against Fox/Raven).
+			var same_char: bool = D.char_of(target_id).key == o.ch.key
+			s.clone_alt = (not o.has_alt_look()) if same_char else f.alt
 			s.life = SOUL
 			f.refresh_form()
 			if f.ch.get("turret", false): f.ammo = D.TURRET.ammo
@@ -123,9 +128,13 @@ static func echo_step(g, f, dt: float) -> void:
 ## The normal world step is suspended. Only the caster advances. Don't let
 ## grabs, parries or cutscenes acquire a second timeline while time is stopped.
 static func frozen_step(g, raw: Dictionary, other: Dictionary, dt: float) -> void:
+	if g.stopper < 0 or g.stopper >= g.F.size():
+		g.stopper = -1
+		g.stop_left = 0.0
+		return
 	var f = g.F[g.stopper]
 	var o = g.foe(f)
-	var action := raw if f.i == 0 else other
+	var action := (raw if f.i == 0 else other).duplicate()
 	for k in ["fin", "gb", "ul", "sp", "q", "mx"]: action[k] = false
 	g.stop_left = maxf(0.0, g.stop_left - dt)
 	g.upd(f, o, action, dt)

@@ -52,6 +52,7 @@ PNG-файлы в папках `sprites/` и `maps/` — это выгрузка
 - [AkezhanWithMotorola](https://github.com/AkezhanWithMotorola) — автор проекта.
 - [Claude](https://github.com/claude) — механики боя и анимации в версии на Godot.
 - [ChatGPT](https://github.com/codex) (Codex от OpenAI) — [обучение бота, исправления на аренах, вибрация и загрузочные экраны](https://github.com/AkezhanWithMotorola/dust-and-steel/compare/4d02318...5a6182e).
+- **Google Antigravity** — аудит безопасности, исправление ошибок, адаптивный UDP-мультиплеер, скрытый алгоритм отступа ИИ от лежащего врага и доработка интерфейса.
 
 ## Лицензия
 

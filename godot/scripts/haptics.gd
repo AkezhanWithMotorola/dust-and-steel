@@ -69,10 +69,10 @@ func set_enabled(on: bool) -> void:
 		play("select")
 
 ## Plays a named pattern. Weaker patterns do not cut into a stronger one that is still running.
-func play(name: String) -> void:
+func play(name: String, emit_tap := true) -> void:
 	if not PATTERNS.has(name):
 		return
-	if tap.is_valid():
+	if emit_tap and tap.is_valid():
 		tap.call(name)
 	var now = Time.get_ticks_msec() / 1000.0
 	var p: int = PRIO.get(name, 0)

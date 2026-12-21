@@ -307,7 +307,7 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		pn.poly(PackedVector2Array([hip + Vector2(-15, -6), hip + Vector2(15, -6), hip + Vector2(19 - fc * 4, 22), hip + Vector2(-19 - fc * 4, 22)]), C.call(pl.main))
 		pn.line(hip + Vector2(-13, -4), hip + Vector2(13, -4), C.call(pl.acc), 6)
 		if pl.head == "deimas" and not ghost:
-			pn.line(sh + Vector2(-12*fc,-3), hip + Vector2(11*fc,-6), Color("#673729"), 7)
+			pn.line(sh + Vector2(-12*fc,-3), hip + Vector2(11*fc,-6), Color("#2e4459") if f.has_alt_look() else Color("#673729"), 7)
 			pn.line(sh + Vector2(-15,1), sh + Vector2(13,3), pl.mainD, 12)
 			var gem: Vector2 = sh + Vector2(-6*fc,9)
 			pn.circ(gem, 8, pl.acc)
@@ -358,7 +358,7 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 			glows.append([pn.M * core, Color(1, .5, .1), 9.0 * pulse])
 
 	_head(pn, f, head, fc, pl, ghost, fl, hurt1, hurt2, glows)
-	if f.alt and not ghost and not f.boss:
+	if f.has_alt_look() and not ghost and not f.boss:
 		# second costume: a headband with two long tails streaming behind, and a sash across the chest
 		var bandc: Color = C.call(pl.acc)
 		pn.line(head + Vector2(-fc * 15, -11), head + Vector2(fc * 15, -13), bandc, 6)
@@ -369,6 +369,12 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 				tail.append(knot + Vector2(-fc * j * 8, j * (2.0 + k2 * 2.5) + sin(f.anim * 9.0 + j * .9 + k2) * (1.5 + j)))
 			pn.polyline(tail, bandc, 4.0 - k2)
 		pn.line(sh + Vector2(-fc * 8, -4), hip + Vector2(fc * 10, -6), Color(bandc, .9), 5)
+	if f.id == 20 and not f.sigil.is_empty() and float(f.sigil.get("life", 0.0)) > 0.0 and not ghost:
+		# Deimas in a cloned form keeps his signature jade clock emblem on the chest so both fighters stay clearly distinct.
+		var gem2: Vector2 = sh + Vector2(-6 * fc, 9)
+		pn.circ(gem2, 9, Color("#80f4bd"))
+		pn.circ(gem2, 6, Color("#103b33"))
+		pn.polyline(PackedVector2Array([gem2 + Vector2(0, -4), gem2, gem2 + Vector2(3, 1)]), Color("#ffd681"), 1.6)
 
 	leg.call(P.fTh, P.fSh, pl.leg, pl.main)
 	var hand: Vector2 = arm.call(P.fUa, P.fFa, pl.main, pl.skin if pl.org else pl.main, f.wp.type if f.wp != null and not stow else "")
@@ -838,9 +844,10 @@ static func _head(pn: Pen, f, head: Vector2, fc: float, pl: Dictionary, ghost: b
 				if hurt1: crack.call([H.call(-10, -12), H.call(-4, -6), H.call(-9, 0)], Color("#8a7f6f"), 2)
 				if hurt2: pn.rect(head.x - 16, head.y - 15, 32, 5, Color("#e8dcc8"))
 		"deimas":
-			var copper := Color.WHITE if fl else Color("#d94917")
-			var shade := Color("#882b16")
-			var flame := Color("#ff973c")
+			var alt_d: bool = f.has_alt_look()
+			var copper := Color.WHITE if fl else (Color("#4d86d9") if alt_d else Color("#d94917"))
+			var shade := Color("#1f3563") if alt_d else Color("#882b16")
+			var flame := Color("#82e6ff") if alt_d else Color("#ff973c")
 			var sway := sin(f.anim * 5.5) * 4.0
 			pn.tri(HF.call(-12,-16), HF.call(-41,-9+sway), HF.call(-26,14+sway), shade)
 			pn.tri(HF.call(-17,-17), HF.call(-35,-18+sway), HF.call(-32,1+sway), copper)

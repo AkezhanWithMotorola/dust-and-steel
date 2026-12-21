@@ -13,6 +13,7 @@ const Sea := preload("res://scripts/sea.gd")
 const NetSync := preload("res://scripts/netsync.gd")
 const Maps := preload("res://scripts/maps.gd")
 const Specials := preload("res://scripts/specials.gd")
+const Retreat := preload("res://scripts/retreat.gd")
 
 const W := D.W
 const H := D.H
@@ -324,15 +325,32 @@ func sfx(k: String, src = null, db := 0.0) -> void:
 	if sim_fast: return
 	Sfx.play(k, src, db)
 	# a finisher is felt blow by blow: every impact sound of its timeline gives a beat
-	if fin != null and k in FIN_HAP and (human(fin.a) or human(fin.d)):
+	if fin != null and k in FIN_HAP:
 		var tnow = Time.get_ticks_msec() / 1000.0
 		if tnow - _fin_hap > .07:
 			_fin_hap = tnow
-			Haptics.play(FIN_HAP[k])
+			if mp_playing:
+				hap_for(fin.a, FIN_HAP[k])
+			elif human(fin.a) or human(fin.d):
+				Haptics.play(FIN_HAP[k])
 	if mp_playing and Net.is_host():
 		var at = src
 		if src is Dictionary: at = {x=src.x, y=src.y}
 		sfx_out.append([k, NetSync.enc(at, F), db])
+
+## Plays a haptic pattern ONLY on the device controlling fighter `f` (never leaking to the other player in multiplayer).
+func hap_for(f, name: String) -> void:
+	if f == null or sim_fast:
+		return
+	if mp_playing:
+		if not Net.is_host():
+			return
+		if f == F[0]:
+			Haptics.play(name, false)
+		elif F.size() > (2 if coop else 1) and f == F[2 if coop else 1]:
+			hap_out.append(name)
+	elif f == F[0]:
+		Haptics.play(name)
 
 const FIN_HAP := {"p": "fin_hit", "k": "fin_hit", "sword": "fin_hit", "clang": "fin_hit", "blk": "fin_hit", "snap": "fin_hit",
 	"thud": "fin_heavy", "boom": "fin_heavy", "roar": "fin_heavy", "ult": "fin_heavy"}
@@ -418,7 +436,7 @@ func _coop_rise(p) -> void:
 	white = max(white, .25)
 	sfx("rise", p)
 	callout(p, Lang.t("coop_up", {n=pname(p)}), Color("#7dff8a"))
-	if p.i == 0: Haptics.play("revive")
+	hap_for(p, "revive")
 
 ## MAXIMUM: in a boss fight, once per fight, the boss loses half of the HP it has left.
 var max_used := false
@@ -445,7 +463,7 @@ func use_maximum(by) -> void:
 	fin_fx.append({k="ring", a=Vector2(b.x, GY + b.y - 110), b=Vector2.ZERO, t=0.0, l=.7, c=Color("#ff6a3a"), w=10.0})
 	sparks(b.x, GY + b.y - 120, Color("#ffd24a"), 40, 1.0, 6.3)
 	callout(by, Lang.t("maximum") + "!", Color("#ffd24a"))
-	Haptics.play("ult")
+	hap_for(by, "ult")
 
 ## Co-op: the players still on their feet.
 func coop_up() -> Array:
@@ -538,7 +556,8 @@ func start_atk(f, k: String, c := 0) -> void:
 	f.buf = ""
 	f.combo = c
 	# the enemy opens an attack: a soft nudge (combo follow-ups get a beat on impact instead)
-	if f.i != 0 and c == 0: Haptics.play("foe_swing")
+	if cut == null and fin == null and grab == null and c == 0 and not (coop and f.i != 1):
+		hap_for(foe(f), "foe_swing")
 	f.st = "atk"
 	if f.y >= 0 and k != "s":
 		f.vx *= .2
@@ -578,6 +597,8 @@ func switch_item(f) -> void:
 
 func remove_cur(f) -> void:
 	var i: int = f.cur
+	if i < 0 or i >= f.inv.size():
+		return
 	f.inv.remove_at(i)
 	f.cur = min(i, f.inv.size() - 1) if f.inv.size() > 0 else -1
 	f.equip()
@@ -598,7 +619,8 @@ func break_check(f) -> void:
 
 # ======================= combat =======================
 func do_parry(par, att, hx: float, hy: float) -> void:
-	if par.i == 0 or att.i == 0: Haptics.play("parry")
+	hap_for(par, "parry")
+	hap_for(att, "hurt")
 	set_st(par, "parry")
 	par.face = -att.face
 	att.atk = ""
@@ -613,6 +635,7 @@ func do_parry(par, att, hx: float, hy: float) -> void:
 func break_cut(c: Dictionary) -> void:
 	var a = c.a
 	var d = c.d
+	hap_for(d, "parry")
 	cut = null
 	a.atk = ""
 	set_st(a, "hurt")
@@ -680,7 +703,8 @@ func do_hit(f, o) -> void:
 		do_parry(o, f, hx, hy)
 		return
 	if blocking:
-		if o.i == 0 or f.i == 0: Haptics.play("block")
+		hap_for(o, "block")
+		hap_for(f, "block")
 		o.hp -= 2 if (f.atk == "s" or f.atk == "w") else 1
 		o.vx = f.face * A.kb * .45
 		o.en = min(100.0, o.en + 6)
@@ -689,7 +713,7 @@ func do_hit(f, o) -> void:
 		sfx("blk", o)
 		shake = 3
 	else:
-		var counter: bool = o.atk != "" and o.t <= o.A.a1 + .02
+		var counter: bool = o.atk != "" and o.t <= float(o.A.get("a1", 0.0)) + .02
 		var glove: bool = f.atk == "p" and f.gl != null
 		var kc: bool = f.atk == "k" and f.combo == 2
 		var tri: bool = f.atk == "p" and f.rage()
@@ -698,10 +722,10 @@ func do_hit(f, o) -> void:
 			dm *= .6
 			f.extra = {n=2, t=.08, dm=dm, o=o}
 		o.hp -= dm
-		if o.i == 0: Haptics.play("hurt_heavy" if dm >= 13 else "hurt")
-		elif f.ch.get("zap", false): Haptics.play("zap")
-		elif f.cmb != "": Haptics.play("combo")
-		else: Haptics.play("hit_heavy" if dm >= 13 else "hit")
+		hap_for(o, "hurt_heavy" if dm >= 13 else "hurt")
+		if f.ch.get("zap", false): hap_for(f, "zap")
+		elif f.cmb != "": hap_for(f, "combo")
+		else: hap_for(f, "hit_heavy" if dm >= 13 else "hit")
 		if f.ch.get("zap", false):
 			fin_fx.append({k="bolt", a=f.hand_pos if f.hand_pos != Vector2.ZERO else Vector2(f.x, GY + f.y - 120), b=Vector2(o.x, GY + o.y - 110), t=0.0, l=.12, c=Color(.7, .95, 1), w=4.0})
 			sparks(o.x, GY + o.y - 110, Color("#bff4ff"), 8, f.face)
@@ -803,7 +827,8 @@ const KO_SPIN := .55   # the spinning knockout: one turn of the body before the 
 ## Corner finisher: a flurry against the wall, then the attacker drags the victim out to the open middle and slams it.
 ## It knocks out only a victim that was already low; otherwise the fight goes on from the centre.
 func start_corner(f, o) -> void:
-	if human(f) or human(o): Haptics.play("finisher")
+	if mp_playing: hap_for(f, "finisher")
+	elif human(f) or human(o): Haptics.play("finisher")
 	f.atk = ""; o.atk = ""; f.extra = null; o.extra = null
 	f.vx = 0.0; o.vx = 0.0; o.vy = 0.0; o.y = 0.0
 	f.face = 1.0 if o.x > f.x else -1.0
@@ -986,7 +1011,9 @@ func _pick_fall(o, thrown: bool) -> void:
 func knock_out(f, o) -> void:
 	if o.st == "ko" or o.st == "flee":
 		return
-	if o.i == 0 or f.i == 0: Haptics.play("ko")
+	hap_for(o, "ko")
+	if cut == null and fin == null:
+		hap_for(f, "ko")
 	if o.st in DEATH_STATES:
 		return
 	if o.boss:
@@ -1310,9 +1337,10 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 		elif gr:
 			f.vx *= exp(-14 * dt)
 		# enemy combo: one pulse per strike, on the frame the blow lands, so the rhythm matches the screen
-		if f.i != 0 and f.combo >= 1 and not f.beat_done and f.t >= A.a0:
+		if cut == null and fin == null and grab == null and f.combo >= 1 and not f.beat_done and f.t >= A.a0:
 			f.beat_done = true
-			Haptics.play("foe_beat_named" if f.cmb != "" else ("foe_beat2" if f.combo >= 2 else "foe_beat1"))
+			if not (coop and f.i != 1):
+				hap_for(o, "foe_beat_named" if f.cmb != "" else ("foe_beat2" if f.combo >= 2 else "foe_beat1"))
 		if not f.hit_done and f.t >= A.a0 and f.t <= A.a1:
 			do_hit(f, o)
 		if f.atk == "t" and not f.released and f.t >= A.a0:
@@ -1439,7 +1467,7 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 
 # ======================= grab =======================
 func start_grab(f, o) -> void:
-	Haptics.play("grab")
+	hap_for(f, "grab")
 	f.grab_cd = 14.0
 	f.atk = ""
 	set_st(f, "grab")
@@ -1511,6 +1539,8 @@ func grab_step(dt: float, push := false) -> void:
 			white = .3; hitstop = .1; shake = 16
 			do_blur(hx, hy, 1.4)
 			sfx("ko", d); sfx("snap", d)
+			hap_for(a, "hit_heavy")
+			hap_for(d, "hurt_heavy")
 			chunks(hx, hy, Color("#e8dcc8") if d.ch.org else d.ch.mainD, 8)
 			if not d.ch.org:
 				d.leak = 4.0
@@ -1562,11 +1592,12 @@ func grab_escape(g: Dictionary) -> void:
 	puff(a.x, 5)
 	sfx("parry", d); sfx("whoosh", a, -4.0)
 	callout(d, Lang.t("c_escape"), Color("#9fe8ff"))
-	if d == F[0]: Haptics.play("parry")
+	hap_for(d, "parry")
 
 # ======================= ultra =======================
 func start_ult(f, o) -> void:
-	Haptics.play("ult")
+	if mp_playing: hap_for(f, "ult")
+	else: Haptics.play("ult")
 	f.ul = 0.0; o.ul = 0.0
 	ult_used = true
 	f.atk = ""
@@ -1580,6 +1611,7 @@ func start_ult(f, o) -> void:
 func parry_succeed(c: Dictionary) -> void:
 	var a = c.a
 	var d = c.d
+	hap_for(d, "parry")
 	set_st(d, "parry")
 	d.stun = 0.0
 	d.face = -a.face
@@ -1608,6 +1640,7 @@ func cut_step(dt: float, pp: bool, bs: bool) -> void:
 				d.face = -a.face
 				sparks((a.x + d.x) / 2, GY - 110, Color("#8ffff0"), 34, -a.face, 6.3)
 				sfx("blk", d); sfx("k", d)
+				hap_for(d, "block")
 				shake = 12; white = .2
 				set_st(a, "hurt")
 				a.stun = 1.0; a.vx = -a.face * 420; a.vy = -320
@@ -1662,6 +1695,8 @@ func cut_step(dt: float, pp: bool, bs: bool) -> void:
 		shake = 8; white = .12; hitstop = .05
 		do_blur(d.x, GY - 110, 1)
 		sfx("k" if kind == "k" else "p", d)
+		hap_for(a, "hit_heavy")
+		hap_for(d, "hurt")
 		c.n += 1
 	if c.n == CHT.size() and c.t2 >= FIN and not c.fin:
 		c.fin = true
@@ -1738,10 +1773,11 @@ func ai_input(f, o, dt: float) -> Dictionary:
 		# A completed string leaves an opening. Repeated kicks give the player time to close.
 		var pause_scale := 1.3 if ai.get("repeat", 0) >= 2 else randf_range(.35, .85)
 		ai.cd = maxf(ai.cd, Dd.iv * pause_scale)
-	if o.shield_t > 0 and not f.boss:
+	if Retreat.is_downed(o):
 		ai.mv = "none"; ai.mode_t = 0.0; ai.blk = 0.0
-		if d > 165: I[tw] = true
-		return I
+		return Retreat.step(self, f, o, dt, I, no_block)
+	elif ai.has("ret"):
+		Retreat.finish(self, f, o)
 	# React once to each visible incoming projectile. Slow arcs can be jumped.
 	if f.y >= 0 and not f.boss and ai.blk <= 0:
 		for pr in proj:
@@ -2213,9 +2249,16 @@ func end_round(w: int, why: String) -> void:
 	round_winner = w
 	ph = "end"; pT = 0.0
 	_clear_attacks()
-	if w == 0: Haptics.play("win_round")
-	elif w == 1: Haptics.play("lose_round")
+	if w == 0:
+		hap_for(F[0], "win_round")
+		if coop and F.size() > 2: hap_for(F[2], "win_round")
+		elif mp_playing: hap_for(F[1], "lose_round")
+	elif w == 1:
+		hap_for(F[0], "lose_round")
+		if coop and F.size() > 2: hap_for(F[2], "lose_round")
+		elif mp_playing: hap_for(F[1], "win_round")
 	if not mp_playing and not ai.is_empty():
+		Retreat.finish(self, F[1], F[0])
 		_ai_close_pending(F[1], F[0])
 		_ai_round_end(F[1], F[0], w)
 	_arena_mood(w)
@@ -2400,6 +2443,8 @@ func step(dt: float) -> void:
 		if fight and not cut_combo and fin == null and grab == null and not (cut != null and cut.a == p2): i2 = raw2
 	if (not mp_playing or coop) and fight and not cut_combo and fin == null and grab == null and not ai.get("passive", false):
 		ii = ai_input(b, foe(b), dt)
+	elif not mp_playing and (ph == "revive" or ph == "rise") and cut == null and fin == null and grab == null and not ai.get("passive", false) and b.st in ["idle", "walk", "block"] and b.hp > 0:
+		ii = Retreat.step(self, b, a, dt, _empty_input(), no_block)
 	if not coop:
 		ii = i2 if mp_playing else ii
 	if ph == "clash" and clash != null:
@@ -2408,10 +2453,11 @@ func step(dt: float) -> void:
 		var t1 := clash_taps + (1 if raw.pp else 0) + (1 if raw.kp else 0) + (1 if raw.bs else 0)
 		clash_taps = 0
 		var t2: int = raw2.get("tap", 0) + (1 if raw2.pp else 0) + (1 if raw2.kp else 0) + (1 if raw2.bs else 0)
+		var guest_i := 2 if coop else 1
 		for k in 2:
 			var fi: int = clash.ia if k == 0 else clash.ib
 			if fi == 0 and autopilot == null: taps[k] = t1
-			elif fi != 0 and mp_playing: taps[k] = t2
+			elif fi == guest_i and mp_playing: taps[k] = t2
 			else: taps[k] = Specials.clash_bot_taps(self, dt, k)
 		Specials.clash_step(self, dt, taps[0], taps[1])
 	if fight:
@@ -3356,10 +3402,11 @@ func _update_proj(dt: float) -> void:
 func _proj_hit(b, dm: float, pr: Dictionary, stun: float) -> void:
 	if cut != null or b.st == "ult" or b.st in DEATH_STATES:
 		return
-	var src = F[pr.get("owner", 0)]
+	var oi: int = int(pr.get("owner", 0))
+	var src = F[oi] if oi >= 0 and oi < F.size() else null
 	var dir = 1.0 if pr.vx >= 0 else -1.0
-	if b.i == 0: Haptics.play("hurt")
-	elif src.i == 0: Haptics.play("hit")
+	hap_for(b, "hurt")
+	hap_for(src, "hit")
 	b.hp -= dm
 	b.flash = .1
 	b.atk = ""
@@ -3657,7 +3704,8 @@ func _hazard_check(f, o) -> void:
 		var hz: Dictionary = D.HAZARD[p.type]
 		var dir = signf(f.vx)
 		var dm: float = hz.dm * (.6 if f.boss else 1.0)
-		if f.i == 0 or o.i == 0: Haptics.play("hurt_heavy" if f.i == 0 else "boom")
+		hap_for(f, "hurt_heavy")
+		hap_for(o, "boom")
 		f.hp -= dm
 		f.flash = .12
 		f.vx = -dir * 260
@@ -4514,7 +4562,8 @@ func can_finish(f, o) -> bool:
 	return absf(o.x - f.x) < 150 and o.y > -10 and f.y > -10
 
 func start_finish(f, o) -> void:
-	Haptics.play("finisher")
+	if mp_playing: hap_for(f, "finisher")
+	else: Haptics.play("finisher")
 	var kind: String = "deimas" if f.id == Deimas.ID else f.ch.key
 	if f.bkey == "chameleon":
 		kind = D.FIN_KEYS[randi() % D.FIN_KEYS.size()]
@@ -5200,10 +5249,12 @@ func _corner_end(a, d, hp0: float) -> void:
 	a.x = clampf(a.x, 50, 910)
 	d.x = clampf(d.x, 50, 910)
 	pop(d.x, GY - 230, "-" + str(int(round(max(0.0, hp0 - d.hp)))), Color("#ff9b6b"))
-	if human(a) or human(d): Haptics.play("fin_heavy")
+	if mp_playing: hap_for(a, "fin_heavy")
+	elif human(a) or human(d): Haptics.play("fin_heavy")
 
 func _fin_kill(a, d) -> void:
-	if human(a) or human(d): Haptics.play("fin_kill")
+	if mp_playing: hap_for(a, "fin_kill")
+	elif human(a) or human(d): Haptics.play("fin_kill")
 	a.hidden = false
 	a.koA = 0.0; a.spin_a = 0.0
 	a.pose_ovr = null
@@ -5328,8 +5379,8 @@ func _arena_mood(w: int) -> void:
 		callout(F[0], Lang.t(key + map), Color("#ffe27a") if key == "mood_up_" else Color("#9fb4d8"))
 
 # ======================= multiplayer =======================
-## Vibrations that belong to the whole arena, so player 2 feels them too (the rest it works out from its own hits).
-const HAP_SHARED := ["wave", "sway", "quake", "ko", "ult", "finisher", "boom", "fin_hit", "fin_heavy", "fin_kill"]
+## Vibrations that belong to the whole arena, so player 2 feels them too (player-specific & cutscene haptics go via hap_for).
+const HAP_SHARED := ["wave", "sway", "quake", "boom"]
 
 func _on_net(m: Dictionary) -> void:
 	match m.get("t", ""):
@@ -5446,20 +5497,9 @@ func guest_step(_dt: float) -> void:
 	_cl_seq += 1
 	Net.send(NetSync.guest_input(self, held, _cl_cnt, _cl_seq), false)
 
-## Guest haptics: my hits and the hits I take, the enemy's wind-up and each beat of its combo.
+## Guest haptics: host delivers exact per-player and arena-wide vibrations via hap_out, so cutscenes never leak across players.
 func _guest_feel() -> void:
-	var mine = F[me()]
-	var fo = foe(mine)
-	if not _cl.is_empty() and ph in ["fight", "end", "rise"]:
-		var took: float = _cl.hp - mine.hp
-		var dealt: float = _cl.fhp - fo.hp
-		if took > .5: Haptics.play("hurt_heavy" if took >= 13 else "hurt")
-		elif dealt > .5: Haptics.play("hit_heavy" if dealt >= 13 else "hit")
-		elif mine.st == "block" and mine.hp < _cl.hp: Haptics.play("block")
-		if fo.atk != "" and _cl.fatk == "" and fo.combo == 0: Haptics.play("foe_swing")
-		if fo.beat_done and not _cl.fbeat and fo.combo >= 1:
-			Haptics.play("foe_beat_named" if fo.cmb != "" else ("foe_beat2" if fo.combo >= 2 else "foe_beat1"))
-	_cl = {hp=mine.hp, fhp=fo.hp, fatk=fo.atk, fbeat=fo.beat_done}
+	pass
 
 func _send_snap(force_full := false) -> void:
 	if not Net.active():
@@ -5566,7 +5606,8 @@ func _vine_root(f, o) -> void:
 	f.en = min(100.0, f.en + 25.0)   # the advantage: a rooted enemy feeds her energy for the golems
 	pop(o.x, GY + o.y - 200, "-" + str(int(D.VINE.dm)), Color("#9aff7a"))
 	callout(f, Lang.t("sp_vine"), f.ch.acc)
-	Haptics.play("grab")
+	hap_for(f, "grab")
+	hap_for(o, "hurt")
 	sfx("crank", o, -4.0)
 	for k in 14:
 		parts.append({x=o.x + (randf() - .5) * 60, y=GY - 2, vx=(randf() - .5) * 120, vy=-120 - randf() * 160, l=.7, t=0.0, c=Color("#4f9a3a") if k % 2 == 0 else Color("#8fd06a"), r=randf() * 6, w=5.0, k="chunk"})
@@ -5608,7 +5649,7 @@ func _thorn_breaker(f) -> void:
 	sfx("roar", f, -6.0)
 	sfx("whoosh", f)
 	shake = max(shake, 10.0)
-	if human(f): Haptics.play("ult")
+	hap_for(f, "ult")
 	for v in F:
 		if v == f or v.hidden or v.hp <= 0 or v.st == "ko" or v.st in DEATH_STATES:
 			continue

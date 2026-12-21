@@ -47,7 +47,7 @@ static func start(g, f, o) -> bool:
 	f.spx = {hit=[], n=0}
 	f.face = 1.0 if o.x > f.x else -1.0
 	g.callout(f, Lang.t("spn_" + k), f.ch.acc)
-	if f == g.F[0]: Haptics.play("hit")
+	g.hap_for(f, "hit")
 	match k:
 		"dive":
 			f.vy = -980.0 * f.ch.jmp
@@ -327,8 +327,8 @@ static func hit(g, f, v, dm: float, dir: float, kbx: float, kby: float, stun: fl
 		if not v.ch.org:
 			v.leak = 3.0
 			g.leak_splash(v, dir, 8)
-	if v == g.F[0]: Haptics.play("hurt_heavy")
-	elif f == g.F[0]: Haptics.play("hit_heavy")
+	g.hap_for(v, "hurt_heavy")
+	g.hap_for(f, "hit_heavy")
 	g.shake = max(g.shake, 9.0)
 	g.hitstop = max(g.hitstop, .06)
 	if v.hp <= 0:
@@ -356,7 +356,8 @@ static func guard_counter(g, v, att) -> bool:
 	g.sfx("parry", v); g.sfx("k", att)
 	g.white = .25; g.shake = 12; g.hitstop = .1
 	g.callout(v, Lang.t("c_spcounter"), Color("#5ff3ff"))
-	if v == g.F[0] or att == g.F[0]: Haptics.play("parry")
+	g.hap_for(v, "parry")
+	g.hap_for(att, "hurt_heavy")
 	if att.hp <= 0:
 		g.knock_out(v, att)
 	return true
@@ -505,7 +506,8 @@ static func aqua_bind(g, f, o) -> void:
 	o.stun = fr
 	g.callout(f, Lang.t("sp_freeze"), f.ch.acc)
 	g.sfx("splash", o); g.sfx("crank", o, -6.0)
-	Haptics.play("grab")
+	g.hap_for(f, "grab")
+	g.hap_for(o, "hurt")
 	for k in 18:
 		var a := randf() * TAU
 		g.parts.append({x=o.x + cos(a) * 50, y=GY + o.y - 90 + sin(a) * 70, vx=-sin(a) * 180, vy=cos(a) * 180, l=.5, t=0.0, c=Color(.55, .85, 1, .9), k="spark"})
@@ -600,7 +602,8 @@ static func clash_start(g, a, b) -> void:
 	g.sfx("clang", a); g.sfx("parry", b)
 	g.sparks(mid, GY - 110, Color.WHITE, 40, 1.0, 6.3)
 	g.callout(a, Lang.t("c_clash"), Color("#ffe27a"))
-	Haptics.play("parry")
+	g.hap_for(a, "parry")
+	g.hap_for(b, "parry")
 
 ## One frame of the clash. `ta` / `tb` are the taps of fighters ia / ib this frame (counted by the game).
 static func clash_step(g, dt: float, ta: int, tb: int) -> void:
@@ -614,7 +617,8 @@ static func clash_step(g, dt: float, ta: int, tb: int) -> void:
 		C.n[1] += tb
 		if ta > 0 or tb > 0:
 			g.sparks(C.x, GY - 110, Color("#8fd8ff") if ta >= tb else Color("#ff8f7a"), 3, 1.0, 6.3)
-			if ta > 0 and a == g.F[0]: Haptics.play("hit")
+			if ta > 0: g.hap_for(a, "hit")
+			if tb > 0: g.hap_for(b, "hit")
 		if randf() < dt * 20:
 			g.sparks(C.x, GY - 110 + (randf() - .5) * 20, Color("#fff2b0"), 2, 1.0, 6.3)
 	for f in [a, b]:
@@ -639,8 +643,8 @@ static func clash_step(g, dt: float, ta: int, tb: int) -> void:
 			g.pop(l.x, GY + l.y - 200, "-" + str(int(CLASH.dm)), Color("#ff5a3a"))
 			g.callout(w, Lang.t("c_clash_win"), Color("#8fd8ff") if w.i == 0 else Color("#ff8f7a"))
 			g.add_ul(w, 8)
-			if l == g.F[0]: Haptics.play("hurt_heavy")
-			elif w == g.F[0]: Haptics.play("hit_heavy")
+			g.hap_for(l, "hurt_heavy")
+			g.hap_for(w, "hit_heavy")
 		g.white = .3; g.shake = 16; g.hitstop = .1
 		g.sfx("boom", Vector2(C.x, GY - 110), -6.0)
 		g.sparks(C.x, GY - 110, Color.WHITE, 40, 1.0, 6.3)

@@ -128,21 +128,24 @@ var ice := false            # the roots holding it are Aquarius's ice, not vines
 
 var sigil := {}  # Deimas only. Network snapshots send ids, never a second fighter instance.
 
+func has_alt_look() -> bool:
+	if not sigil.is_empty() and int(sigil.get("form", -1)) >= 0:
+		return bool(sigil.get("clone_alt", alt))
+	return alt
+
 func refresh_form() -> void:
 	if sigil.is_empty(): return
 	var source: int = sigil.form if sigil.form >= 0 else id
-	var alternate: bool = alt
-	ch = D.char_of(source)
-	if alternate:
-		alt = false
-		make_alt()
+	ch = D.char_of(source).duplicate(true)
+	if has_alt_look():
+		_apply_alt_palette()
 
 func _init(side: int, char_id: int) -> void:
 	i = side
 	id = char_id
 	ch = D.char_of(char_id)
 	if ch.key == "deimas":
-		sigil = {form=-1, life=0.0, choice=0, menu=0.0, used=false, echo={}, queue=0.0}
+		sigil = {form=-1, life=0.0, choice=0, menu=0.0, used=false, echo={}, queue=0.0, clone_alt=false}
 	boss = ch.has("arena")
 	bkey = ch.key if boss else ""
 	if bkey == "chameleon":
@@ -172,6 +175,9 @@ func make_alt() -> void:
 	if alt:
 		return
 	alt = true
+	_apply_alt_palette()
+
+func _apply_alt_palette() -> void:
 	ch = ch.duplicate(true)
 	var sh = func(c: Color, k: float) -> Color:
 		if c.s < .22:
