@@ -5334,11 +5334,13 @@ const HAP_SHARED := ["wave", "sway", "quake", "ko", "ult", "finisher", "boom", "
 func _on_net(m: Dictionary) -> void:
 	match m.get("t", ""):
 		"host_start":
-			start_mp(str(m.map), int(m.get("boss", -1)))
+			start_mp(str(m.get("map", "canyon")), int(m.get("boss", -1)))
 		"start":
-			if Net.is_client(): guest_start(str(m.xml))
+			if Net.is_client(): guest_start(str(m.get("xml", "")))
 		"over":
-			if Net.is_client() and mp_playing: mp_over(m.wins)
+			var w = m.get("wins", null)
+			if Net.is_client() and mp_playing and w is Array and w.size() == 2:
+				mp_over([clampi(int(w[0]), 0, 9), clampi(int(w[1]), 0, 9)])
 		"peer_ready":
 			_bot_handshake()
 		"bot_up":
@@ -5413,10 +5415,16 @@ func guest_step(_dt: float) -> void:
 	if s != null:
 		Net.snap = null
 		NetSync.apply(self, s)
-		for e in s.sfx:
-			Sfx.play(e[0], NetSync.dec(e[1], F), e[2])
-		for n in s.hap:
-			Haptics.play(n)
+		var sfx_list = s.get("sfx", [])
+		if sfx_list is Array:
+			for e in sfx_list:
+				if e is Array and e.size() >= 3 and e[0] is String:
+					Sfx.play(e[0], NetSync.dec(e[1], F), float(e[2]))
+		var hap_list = s.get("hap", [])
+		if hap_list is Array:
+			for n in hap_list:
+				if n is String:
+					Haptics.play(n)
 		_guest_feel()   # the bot trains on the host; its model comes back at the end of the match
 	if loading != null:
 		_load_assets()
@@ -5453,12 +5461,12 @@ func _guest_feel() -> void:
 			Haptics.play("foe_beat_named" if fo.cmb != "" else ("foe_beat2" if fo.combo >= 2 else "foe_beat1"))
 	_cl = {hp=mine.hp, fhp=fo.hp, fatk=fo.atk, fbeat=fo.beat_done}
 
-func _send_snap() -> void:
+func _send_snap(force_full := false) -> void:
 	if not Net.active():
 		return
-	Net.send(NetSync.snapshot(self), false)
-	sfx_out = []
-	hap_out = []
+	if Net.send_snapshot(self, force_full):
+		sfx_out = []
+		hap_out = []
 
 ## The buttons a fighter can use right now (the host tells player 2).
 func avail_of(f, o) -> Dictionary:
@@ -5512,7 +5520,7 @@ func _watch(dt: float) -> void:
 ## End of a multiplayer match: the result from this player's side, then back to the lobby for a rematch.
 func mp_over(w: Array) -> void:
 	if Net.is_host():
-		_send_snap()
+		_send_snap(true)
 		# the bot trained on this match: its model goes to player 2's device (before "over": same ordered channel)
 		Net.send({t="bot_model", m=brain.export_model()})
 		Net.bot_note = Lang.t("bot_model_sent", {l=int(bot_live.get("l", 0)), w=int(bot_live.get("w", 0))})

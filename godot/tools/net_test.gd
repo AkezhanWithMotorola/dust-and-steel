@@ -61,6 +61,10 @@ func _run() -> void:
 		await _guest()
 
 func _host() -> void:
+	if "lag" in OS.get_cmdline_user_args():
+		net.force_tier = 2
+	elif "compact" in OS.get_cmdline_user_args():
+		net.force_tier = 1
 	if not net.host():
 		return fail("no port")
 	say("room open on port %d, ips %s" % [net.port, net.local_ips()])
@@ -107,8 +111,10 @@ func _host() -> void:
 	await frames(40)
 	Input.action_release("left")
 	await frames(60)
-	say("snapshot packet: %d bytes" % net.last_size)
+	say("snapshot packet: %d bytes (tier %d, rtt=%dms, loss=%.1f%%)" % [net.last_size, net._eff_tier(), net.link_rtt, net.link_loss * 100.0])
 	if net.last_size > 1392:
+		if "lag" in OS.get_cmdline_user_args() or "compact" in OS.get_cmdline_user_args():
+			return fail("adaptive snapshot exceeded single UDP MTU: %d bytes" % net.last_size)
 		say("WARN snapshot above one UDP datagram")
 	say("P1 x=%d  P2 x %d -> %d  P1 hp %d -> %d  P2 st=%s" % [game.F[0].x, x1, game.F[1].x, hp0, game.F[0].hp, game.F[1].st])
 	if absf(game.F[1].x - x1) < 20:

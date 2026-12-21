@@ -211,7 +211,11 @@ func _on_downloaded(result: int, code: int, _headers: PackedStringArray, _body: 
 		_fail("download: result %d, HTTP %d" % [result, code])
 		return
 	DirAccess.remove_absolute(dl_path)
-	DirAccess.rename_absolute(dl_path + ".part", dl_path)
+	var rerr := DirAccess.rename_absolute(dl_path + ".part", dl_path)
+	if rerr != OK:
+		DirAccess.remove_absolute(dl_path + ".part")
+		_fail("rename: %d" % rerr)
+		return
 	_start_verify(dl_path)
 
 # ---------------------------------------------------------------- integrity
