@@ -174,6 +174,7 @@ var avail = {}             # guest: the buttons the host says player 2 may use
 var _cl = {}               # guest: last frame's numbers, to feel hits and enemy attacks
 var _cl_cnt = {}           # guest: press counters sent to the host
 var _cl_seq = 0
+var _cl_sent = 0
 var _cl_loaded = false
 var day = {}              # sun/moon positions etc.
 
@@ -551,6 +552,9 @@ func set_st(f, s: String) -> void:
 	f.st = s
 	f.t = 0.0
 
+static func strike_variant(cnt: Dictionary) -> int:
+	return (int(cnt.get("punch", 0)) + int(cnt.get("kick", 0)) * 2) % 3
+
 func start_atk(f, k: String, c := 0) -> void:
 	if c == 0:
 		f.seq = []
@@ -571,7 +575,8 @@ func start_atk(f, k: String, c := 0) -> void:
 		f.A = D.KICK3
 	f.cmb = ""
 	if k == "p" or k == "k":
-		f.av = randi() % 3
+		# multiplayer: player 2's device draws its own strike before the host answers, so both must pick the same one
+		f.av = strike_variant(net_cnt) if mp_playing and f.i != 0 and _human_ctrl(f) else randi() % 3
 	if c == 2 and (k == "p" or k == "k") and f.wp == null and f.seq.size() >= 3:
 		var s3 = "".join(PackedStringArray(f.seq.slice(-3)))
 		for nm in D.COMBOS:
@@ -2397,6 +2402,7 @@ func step(dt: float) -> void:
 	var none = _empty_input()
 	var raw = _read_input() if autopilot == null else autopilot.call(dt)
 	var raw2 = NetSync.host_input(Net.guest_in, net_cnt) if mp_playing else none
+	if mp_playing and Net.guest_in is Dictionary and Net.guest_in.get("seq") is int: Net.used_in = Net.guest_in.seq
 	if fight and stopper < 0:
 		Deimas.controls(self, F[0], raw, dt)
 		if mp_playing: Deimas.controls(self, F[2 if coop else 1], raw2, dt)
@@ -2661,12 +2667,31 @@ func step(dt: float) -> void:
 		else:
 			round_n += 1
 			start_round()
+	_parts_step(dt, false)
+	for cl in calls: cl.t += dt
+	calls = calls.filter(func(c): return c.t < 1.4)
+	_pops_step(dt)
+	if ph == "fight" and cut == null and grab == null and fin == null:
+		_update_proj(dt)
+	_update_arena(dt)
+	for sw in shock: sw.t += dt
+	shock = shock.filter(func(q): return q.t < .6)
+
+func _pops_step(dt: float) -> void:
+	for p in pops:
+		p.t += dt; p.y -= 40 * dt
+	pops = pops.filter(func(p): return p.t < 1.2)
+
+## Sparks, dust, chunks and drops of liquid. guest: player 2's device moves them itself; the puddles they leave
+## come from the host.
+func _parts_step(dt: float, guest: bool) -> void:
 	for p in parts:
 		p.t += dt
 		p.x += p.vx * dt
 		p.y += p.vy * dt
 		if p.k == "liq" and p.y >= GY:
 			p.t = p.l
+			if guest: continue
 			var found = null
 			for q in puddles:
 				if absf(q.x - p.x) < 30: found = q; break
@@ -2697,18 +2722,9 @@ func step(dt: float) -> void:
 		if (p.k == "chunk" or p.k == "coco") and p.y > GY - (8.0 if p.k == "coco" else 0.0):
 			p.y = GY - (8.0 if p.k == "coco" else 0.0); p.vy *= -.3; p.vx *= .6
 	parts = parts.filter(func(p): return p.t < p.l)
+	if guest: return
 	for q in puddles: q.life -= dt
 	puddles = puddles.filter(func(q): return q.life > 0)
-	for cl in calls: cl.t += dt
-	calls = calls.filter(func(c): return c.t < 1.4)
-	for p in pops:
-		p.t += dt; p.y -= 40 * dt
-	pops = pops.filter(func(p): return p.t < 1.2)
-	if ph == "fight" and cut == null and grab == null and fin == null:
-		_update_proj(dt)
-	_update_arena(dt)
-	for sw in shock: sw.t += dt
-	shock = shock.filter(func(q): return q.t < .6)
 
 func _process(delta: float) -> void:
 	var dt: float = min(.033, delta)
@@ -5576,17 +5592,29 @@ func _mp_load_step() -> void:
 	else:
 		mp_steps.wait = _cl_loaded
 
-## Guest frame: draw the host's latest snapshot, send my movement and buttons, feel what happened.
-func guest_step(_dt: float) -> void:
-	var s = Net.snap
-	if s != null:
-		Net.snap = null
-		if not NetSync.apply(self, s): return
+## Guest frame: bring the picture to this moment (netplay.gd), send my movement and buttons, move my own fighter
+## at once, feel what happened.
+func guest_step(rdt: float) -> void:
+	var np = Net.play
+	# the host's clock stands still in a hit stop and runs slowly after a knockout: so do my sparks and my steps
+	var dt: float = 0.0 if hitstop > 0 else (rdt * .3 if slow > 0 else rdt)
+	_parts_step(dt, true)
+	_pops_step(dt)
+	var ev = np.play(self, rdt)
+	Net.snap = null
+	if ev != null:
 		if loading == null: mp_steps = {}
-		for e in s.sfx:
+		elif not parts.is_empty(): parts = []; pops = []
+		for e in ev.sfx:
+			if e[0] == "step" and np.steering and e[1] is Dictionary and e[1].get("@f") == me(): continue   # my steps sound at once
 			Sfx.play(e[0], NetSync.dec(e[1], F), e[2])
-		for n in s.hap:
+		for n in ev.hap:
 			Haptics.play(n)
+		if parts.size() < 400:
+			for p in ev.parts:
+				if NetSync.good_part(p): parts.append(p)
+		for p in ev.pops:
+			if NetSync.good_pop(p): pops.append(p)
 		_guest_feel()   # the bot trains on the host; its model comes back at the end of the match
 	if loading != null:
 		_load_assets()
@@ -5607,9 +5635,16 @@ func guest_step(_dt: float) -> void:
 		_cl_cnt["tap"] = int(_cl_cnt.get("tap", 0)) + clash_taps
 		clash_taps = 0
 	_cl_seq += 1
-	var gi := NetSync.guest_input(self, held, _cl_cnt, _cl_seq)
-	gi["ack"] = Net.dec.last   # the newest snapshot rebuilt here: the host's next delta starts from it
-	Net.send(gi, false)
+	# an input leaves at once when a button changed, otherwise 60 times a second (a 120 Hz screen needs no more)
+	var at := Time.get_ticks_msec()
+	if held != was or choice >= 0 or at - _cl_sent >= 15:
+		_cl_sent = at
+		var gi := NetSync.guest_input(self, held, _cl_cnt, _cl_seq)
+		gi["ack"] = Net.dec.last   # the newest snapshot rebuilt here: the host's next delta starts from it
+		Net.send(gi, false)
+		Net.flush()
+	np.input(_cl_seq, dt, held, was, strike_variant(_cl_cnt))
+	np.steer(self, rdt)
 
 ## Guest haptics: my hits and the hits I take, the enemy's wind-up and each beat of its combo.
 func _guest_feel() -> void:
@@ -5630,9 +5665,18 @@ func _send_snap() -> void:
 	if not Net.active():
 		return
 	# adaptive link on a slow network: half the frames are skipped, their sounds go with the next packet
-	if Net.send_snap(NetSync.snapshot(self)):
+	if not Net.snap_due(self):
+		return
+	var t0 := Time.get_ticks_usec()
+	var light: bool = Net.peer_from("1.26.0")
+	var s := NetSync.snapshot(self, light)
+	if light:
+		s["sp"] = NetSync.spawned(parts, 48)
+		s["pp"] = NetSync.spawned(pops, 16)
+	if Net.send_snap(s):
 		sfx_out = []
 		hap_out = []
+	Net.cost = lerpf(Net.cost, (Time.get_ticks_usec() - t0) / 1000.0, .1)
 
 ## Cutscenes take the touch buttons away (they fade out, and fade back in when the cutscene ends): a grab
 ## (unless I can push out of it), a finisher, a boss entrance or summon, the voyage, the end of a round, a
@@ -5697,6 +5741,7 @@ func _watch(dt: float) -> void:
 ## End of a multiplayer match: the result from this player's side, then back to the lobby for a rematch.
 func mp_over(w: Array) -> void:
 	if Net.is_host():
+		Net._next_snap = 0.0
 		_send_snap()
 		# the bot trained on this match: its model goes to player 2's device (before "over": same ordered channel)
 		Net.send({t="bot_model", m=brain.export_model()})

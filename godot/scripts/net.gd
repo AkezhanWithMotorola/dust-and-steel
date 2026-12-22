@@ -24,11 +24,12 @@ const D := preload("res://scripts/data.gd")
 const Maps := preload("res://scripts/maps.gd")
 ## Sent in hello / welcome. A peer that sends no version is 1.12 or older: it has the 18 fighters and seven arenas
 ## of 1.12 and cannot take arena files.
-const GAME_VER := "1.25.0"
+const GAME_VER := "1.26.0"
 const LEGACY_CHARS := 18
 const LEGACY_MAPS := ["canyon", "snow", "bamboo", "port", "beach", "steppe", "grotto"]
 const CONNECT_WAIT := 3.0
 const Codec := preload("res://scripts/netcodec.gd")
+const NetPlay := preload("res://scripts/netplay.gd")
 const LINK_MODES := ["adaptive", "original"]
 const MTU := 1392          # ENet's datagram size
 
@@ -61,6 +62,15 @@ var guest_loaded := false
 var last_size := 0         # bytes of the last packet sent (tests)
 var snaps_in := 0          # snapshots received (tests)
 var link_mode := "adaptive"  # adaptive / original (see netcodec.gd)
+const HZ := [60, 30, 20]     # snapshots a second: a fast link and a fast host, the usual, a poor link
+var hz := 1                  # index into HZ
+var cost := 0.0              # host: ms spent on one snapshot (smoothed)
+var used_in := -1            # host: player 2's last input the fight has used
+var play = NetPlay.new()     # guest: smooth playback of the snapshots and my own fighter's prediction
+var _next_snap := 0.0
+var _last_snap := 0.0
+var _hz_t := 0.0
+var _look = null             # host: what player 2 must learn at once (a strike, a hit, a new phase)
 var enc = Codec.Enc.new()    # host: snapshot encoder
 var dec = Codec.Dec.new()    # guest: snapshot decoder
 var host_ai := {}          # the AI of this match: always the host's ({lvl, fights}); shown in the lobby
@@ -195,7 +205,7 @@ func leave() -> void:
 	snap = null
 	guest_in = null
 	guest_loaded = false
-	enc.reset(); dec.reset()
+	enc.reset(); dec.reset(); play.reset()
 	host_ai = {}
 	mp_load = {}
 	nicks = ["", ""]
@@ -294,8 +304,54 @@ func send(m: Dictionary, reliable := true) -> void:
 func new_match() -> void:
 	enc.reset()
 	dec.reset()
+	play.reset()
 	enc.mode = link_mode
 	snap = null
+	hz = 1; cost = 0.0; used_in = -1; _next_snap = 0.0; _last_snap = 0.0; _hz_t = 0.0; _look = null
+	_no_throttle()
+
+## ENet drops unreliable packets by itself when the round trip wobbles, as it always does on Wi-Fi: a second of
+## jitter could cost half of the snapshots and inputs. They are small and few, so that is switched off.
+func _no_throttle() -> void:
+	if peer == null or not connected or not peer.has_method("get_peer"): return
+	var pp = peer.get_peer(_guest_peer if is_host() else 1)
+	if pp != null: pp.throttle_configure(5000, 32, 0)
+
+## Sends what is queued now. Without it a packet waits for the next frame's poll: 16 ms more each way.
+func flush() -> void:
+	if peer != null and connected and peer.host != null: peer.host.flush()
+
+## The other device runs at least this version.
+func peer_from(v: String) -> bool:
+	return peer_ver != "" and not Updater.newer(v, peer_ver)
+
+## Host: is it time for a snapshot? They leave by the clock, not once per drawn frame (a 120 Hz phone would send
+## and pack twice as many as anyone can see), but a strike, a hit or a new phase does not wait for its turn.
+func snap_due(g) -> bool:
+	if not peer_from("1.26.0") or link_mode == "original":
+		return true
+	var now := Time.get_ticks_usec() / 1000.0
+	var look := [g.ph, g.cut != null, g.grab != null, g.fin != null, g.clash != null, g.proj.size(), g.loading == null]
+	for f in g.F: look.append_array([f.st, f.atk, f.combo, int(f.hp), f.i])
+	var urgent: bool = _look != null and look != _look and now - _last_snap >= 14.0
+	if not urgent and now + 4.0 < _next_snap:
+		return false
+	_look = look
+	var every: float = 1000.0 / HZ[hz]
+	_next_snap = maxf(_next_snap + every, now + every * .5) if not urgent else now + every
+	_last_snap = now
+	return true
+
+## The rate follows the network and this phone: every change needs a steady second or two behind it.
+func _pace(dt: float) -> void:
+	var want := 1
+	if enc.loss > .10 or enc.rtt > 180.0: want = 2
+	elif enc.loss < .02 and enc.rtt < 60.0 and cost < 2.0 and Engine.get_frames_per_second() >= 55: want = 0
+	if want == hz: _hz_t = 0.0; return
+	_hz_t += dt
+	if _hz_t > (1.0 if want > hz else 2.5):
+		hz += 1 if want > hz else -1
+		_hz_t = 0.0
 
 ## Host: one frame's snapshot through the codec. Returns false when the adaptive link skips this frame
 ## (half rate on a slow link): the caller keeps the frame's sounds for the next packet.
@@ -310,7 +366,13 @@ func send_snap(s: Dictionary) -> bool:
 	var events := {sfx=s.get("sfx", []), hap=s.get("hap", [])}
 	var body := s.duplicate()
 	body.erase("sfx"); body.erase("hap")
-	var b: PackedByteArray = enc.encode(body, events)
+	var meta := {}
+	if peer_from("1.26.0"):
+		events["parts"] = s.get("sp", []); events["pops"] = s.get("pp", [])
+		body.erase("sp"); body.erase("pp")
+		meta = {ts=Time.get_ticks_usec() / 1000.0, iq=used_in}
+		enc.half = false   # the pace is set by snap_due
+	var b: PackedByteArray = enc.encode(body, events, meta)
 	if b.is_empty():
 		return false
 	last_size = b.size()
@@ -321,6 +383,7 @@ func send_snap(s: Dictionary) -> bool:
 	peer.transfer_channel = 0 if big_key else 1
 	peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if big_key else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED
 	peer.put_packet(b)
+	flush()
 	return true
 
 ## Round trip and packet loss of the link to player 2, as ENet measures them.
@@ -335,14 +398,15 @@ func _measure_link() -> void:
 	var rtt := float(pp.get_statistic(3))
 	var lost := float(pp.get_statistic(0)) / 65536.0
 	enc.link(rtt, clampf(lost, 0.0, 1.0))
+	_pace(1.0 / HZ[hz])
 
 ## The lobby / HUD line: mode, bandwidth, how much smaller than whole snapshots, round trip.
 func link_line() -> String:
 	if is_host():
 		return Lang.t("net_link_stat_" + link_mode, {kb="%.1f" % (enc.rate() / 1024.0), x="%.1f" % enc.ratio(),
-			ms=int(enc.rtt), half=Lang.t("net_link_half") if enc.half and link_mode == "adaptive" else ""})
+			ms=int(enc.rtt), half=" · %d/s" % HZ[hz] if link_mode == "adaptive" and peer_from("1.26.0") else (Lang.t("net_link_half") if enc.half else "")})
 	return Lang.t("net_link_stat_" + (dec.mode if dec.mode != "" else link_mode), {kb="%.1f" % (dec.rate() / 1024.0),
-		x="%.1f" % dec.ratio(), ms=int(dec.decode_us / 100) / 10.0, half=""})
+		x="%.1f" % dec.ratio(), ms=int(play.delay), half=""})
 
 func _process(dt: float) -> void:
 	_discovery(dt)
@@ -382,6 +446,7 @@ func _process(dt: float) -> void:
 			if is_client():
 				var full = dec.decode(m, raw.size())
 				if full != null:
+					play.push(full, dec.last, dec.ts, dec.iq)
 					snap = full
 					snaps_in += 1
 			continue

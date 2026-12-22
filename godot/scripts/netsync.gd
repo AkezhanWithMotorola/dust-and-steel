@@ -61,11 +61,16 @@ static func dec(v, F: Array):
 			return a
 	return v
 
+static var _names := {}   # script -> its variables: the property list is slow to build, and it never changes
+
 static func _vars(obj: Object, skip: Array) -> Array:
+	var id := [obj.get_script().resource_path, skip.size()]
+	if _names.has(id): return _names[id]
 	var out = []
 	for p in obj.get_script().get_script_property_list():
 		if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE and not (p.name in skip):
 			out.append(p.name)
+	_names[id] = out
 	return out
 
 # ---------------------------------------------------------------- map
@@ -140,7 +145,9 @@ static func parse_map(xml: String) -> Dictionary:
 	return out if out.id != "" and not -1 in out.sel else {}
 
 # ---------------------------------------------------------------- host -> guest
-static func snapshot(g) -> Dictionary:
+## `light` (player 2 runs 1.26 or newer): sparks and damage numbers are left out. They only fly and fade, so they
+## are sent once, when they appear (see spawned), and player 2's device moves them itself.
+static func snapshot(g, light := false) -> Dictionary:
 	var F: Array = g.F
 	var s = {t="snap", F=[]}
 	for f in F:
@@ -149,6 +156,7 @@ static func snapshot(g) -> Dictionary:
 			fs[k] = enc(f.get(k), F)
 		s.F.append(fs)
 	for k in GAME_VARS:
+		if light and k in ONCE: continue
 		s[k] = enc(g.get(k), F)
 	var sea = {}
 	for k in _vars(g.sea, ["g"] + SEA_BOTS):
@@ -167,6 +175,36 @@ static func snapshot(g) -> Dictionary:
 	s["sfx"] = g.sfx_out
 	s["hap"] = g.hap_out
 	return s
+
+const ONCE := ["parts", "pops"]
+const PART_NEEDS := {"cloud": ["cl"], "chunk": ["r", "w"], "coco": ["r", "sp"], "conf": ["r", "ph"], "crow": ["ph"]}
+
+## Sparks (or damage numbers) that appeared since the last call. They are marked with "_n" once taken.
+static func spawned(list: Array, most: int) -> Array:
+	var out := []
+	for p in list:
+		if p.has("_n"): continue
+		p["_n"] = true
+		if out.size() >= most: continue
+		var q: Dictionary = p.duplicate()
+		q.erase("_n")
+		out.append(q)
+	return out
+
+## A spark from the network, usable by the drawing code as it is.
+static func good_part(p) -> bool:
+	if not p is Dictionary or not p.get("k") is String or not p.get("c") is Color: return false
+	for key in ["x", "y", "vx", "vy", "l", "t"] + PART_NEEDS.get(p.k, []):
+		var v = p.get(key)
+		if not (v is float or v is int) or not is_finite(float(v)): return false
+	return float(p.l) > 0
+
+static func good_pop(p) -> bool:
+	if not p is Dictionary or not p.get("txt") is String or not p.get("c") is Color: return false
+	for key in ["x", "y", "t"]:
+		var v = p.get(key)
+		if not (v is float or v is int) or not is_finite(float(v)): return false
+	return p.txt.length() < 80
 
 static func _fighter_id(id) -> bool:
 	return id is int and (id in D.BOSS_IDS or (id >= 0 and id < D.CHARS.size()))

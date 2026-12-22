@@ -28,6 +28,7 @@ const KEEP := 64          # guest: rebuilt snapshots kept, so any base the host 
 const MAX_AGE := 30       # a base older than this many snapshots: send a keyframe instead
 const KEY_EVERY := 120    # a keyframe at least every 2 s (60 Hz)
 const KEY_EVERY_LOSSY := 30
+const REPEAT := 8         # events of this many unconfirmed snapshots travel again with the next one
 const ZMIN := 160         # packets below this are sent raw: compression would not pay off
 const ZGAIN := .85        # compressed packet used only when at most 85 % of the raw one
 
@@ -124,8 +125,11 @@ class Enc:
 	var last_size := 0
 	var last_kind := ""
 	var _win := []         # [msec, bytes] over the last second
+	var _whole := 0        # size of a whole snapshot, measured now and then (it is only a figure for the lobby)
+	var log := []          # [seq, events] player 2 has not confirmed: sent again, so a lost packet loses no sound
 
 	func reset() -> void:
+		_whole = 0; log = []
 		seq = 0; hist = {}; ack = -1; since_key = 9999; half = false; frame = 0
 		keys = 0; deltas = 0; zipped = 0; sent_bytes = 0; full_bytes = 0; _win = []
 
@@ -152,19 +156,23 @@ class Enc:
 
 	## This frame's packet, or an empty array when the adaptive mode skips the frame (half rate).
 	## `events` (sounds, vibrations) are per frame and never part of a delta.
-	func encode(s: Dictionary, events: Dictionary) -> PackedByteArray:
+	## `meta`: extra fields of the packet: ts, the host's clock (ms), and iq, player 2's last input already used.
+	func encode(s: Dictionary, events: Dictionary, meta := {}) -> PackedByteArray:
 		frame += 1
 		if mode == "adaptive" and half and frame % 2 == 1:
 			return PackedByteArray()
 		seq += 1
-		var whole := var_to_bytes({t="snap", q=seq, b=-1, s=s, e=events})
-		full_bytes += whole.size()
 		var out: PackedByteArray
 		if mode == "original":
-			out = whole
+			var pack := {t="snap", q=seq, b=-1, s=s, e=events}
+			pack.merge(meta)
+			out = var_to_bytes(pack)
+			_whole = out.size()
 			keys += 1
 			last_kind = "raw"
 		else:
+			# serialising a whole snapshot costs more than everything else here: once a second is enough
+			if _whole == 0 or seq % 30 == 0: _whole = var_to_bytes(s).size()
 			hist[seq] = s
 			hist.erase(seq - HIST)
 			var key_every := KEY_EVERY_LOSSY if loss > .05 else KEY_EVERY
@@ -181,6 +189,13 @@ class Enc:
 				body = {b=-1, s=s, e=events}
 				keys += 1
 				since_key = 0
+			if not meta.is_empty():
+				while not log.is_empty() and (int(log[0][0]) <= ack or log.size() > REPEAT): log.pop_front()
+				if not log.is_empty(): body["pe"] = log.duplicate()
+				var again := {}
+				for k in ["sfx", "hap", "pops"]:
+					if events.get(k, []) is Array and not events.get(k, []).is_empty(): again[k] = events[k]
+				if not again.is_empty(): log.append([seq, again])
 			var raw := var_to_bytes(body)
 			var c := 0
 			var p := raw
@@ -190,8 +205,11 @@ class Enc:
 					p = z
 					c = 1
 					zipped += 1
-			out = var_to_bytes({t="snap", q=seq, c=c, n=raw.size(), p=p, f=whole.size()})
+			var pack := {t="snap", q=seq, c=c, n=raw.size(), p=p, f=_whole}
+			pack.merge(meta)
+			out = var_to_bytes(pack)
 			last_kind = ("key" if base < 0 else "delta") + ("+zstd" if c == 1 else "")
+		full_bytes += _whole
 		sent_bytes += out.size()
 		last_size = out.size()
 		_win.append([Time.get_ticks_msec(), out.size()])
@@ -199,6 +217,7 @@ class Enc:
 
 # ---------------------------------------------------------------- guest
 class Dec:
+	const EVENTS := {"sfx": "sfx", "hap": "hap", "parts": "sp", "pops": "pp"}   # in the packet -> in the snapshot
 	var store := {}        # seq -> full snapshot
 	var last := -1         # newest snapshot rebuilt (sent back to the host as the ack)
 	var mode := ""         # what the host sends: original / adaptive
@@ -207,9 +226,12 @@ class Dec:
 	var missed := 0        # deltas whose base was gone (should not happen: the host only uses acked bases)
 	var decode_us := 0     # time spent rebuilding the last snapshot
 	var full_bytes := 0
+	var ts := -1.0         # the last snapshot's time on the host's clock (-1: a host older than 1.26)
+	var iq := -1           # my last input the host had used in it
 	var _win := []
 
 	func reset() -> void:
+		ts = -1.0; iq = -1
 		store = {}; last = -1; mode = ""; got_bytes = 0; got = 0; missed = 0; full_bytes = 0; _win = []
 
 	func rate() -> int:
@@ -257,8 +279,15 @@ class Dec:
 		var full
 		if not body.get("b", -1) is int or not body.get("e", {}) is Dictionary: return null
 		var ev: Dictionary = body.get("e", {})
-		for name in ["sfx", "hap"]:
+		for name in EVENTS:
 			if not ev.get(name, []) is Array or ev.get(name, []).size() > 256: return null
+		if not (m.get("ts", -1.0) is float) or not is_finite(m.get("ts", -1.0)) or not m.get("iq", -1) is int: return null
+		var again = body.get("pe", [])
+		if not again is Array or again.size() > REPEAT + 2: return null
+		for x in again:
+			if not x is Array or x.size() != 2 or not x[0] is int or not x[1] is Dictionary: return null
+			for name in EVENTS:
+				if not x[1].get(name, []) is Array or x[1].get(name, []).size() > 256: return null
 		var b := int(body.get("b", -1))
 		if b < 0:
 			full = body.get("s")
@@ -273,9 +302,16 @@ class Dec:
 		store[q] = full
 		for k in store.keys():
 			if int(k) <= q - KEEP: store.erase(k)
+		var had := last
 		last = q
+		ts = m.get("ts", -1.0)
+		iq = m.get("iq", -1)
 		var s: Dictionary = full.duplicate()
-		s["sfx"] = ev.get("sfx", [])
-		s["hap"] = ev.get("hap", [])
+		for name in EVENTS:
+			var all: Array = []
+			for x in again:   # what the lost packets carried
+				if x[0] > had and x[0] < q: all.append_array(x[1].get(name, []))
+			all.append_array(ev.get(name, []))
+			if not all.is_empty() or name in ["sfx", "hap"]: s[EVENTS[name]] = all
 		decode_us = Time.get_ticks_usec() - t0
 		return s
