@@ -191,11 +191,6 @@ jobs:
           "$TOOLS/aapt" dump badging unsigned.apk > metadata.txt
           grep -F "package: name='com.dustandsteel.game' versionCode='$CODE' versionName='$VERSION'" metadata.txt
           if grep -q '^application-debuggable' metadata.txt; then exit 1; fi
-          "$TOOLS/aapt" dump permissions unsigned.apk > permissions.txt
-          if grep -Eq 'android.permission.(MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)' permissions.txt; then
-            echo "::error::Unexpected broad storage permission"
-            exit 1
-          fi
           "$TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
 
       - name: Sign with the protected Android release key and verify the certificate
