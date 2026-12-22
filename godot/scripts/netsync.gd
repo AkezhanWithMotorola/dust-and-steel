@@ -19,7 +19,7 @@ const GAME_VARS := ["ph", "pT", "round_n", "wins", "timer", "msg", "msg_t", "msg
 ## Bots: everything that moves on its own besides the two players.
 const SEA_BOTS := ["gulls", "eggs", "chicks", "fish"]
 const GAME_BOTS := ["lizard", "pilot", "boxes", "turrets", "golems"]
-const FIGHTER_SKIP := ["i", "ch", "ch0", "alt"]
+const FIGHTER_SKIP := ["i", "ch", "ch0", "alt", "worn", "sore_k"]
 const BUTTONS := ["left", "right", "jump", "block", "punch", "kick", "special", "ultra", "swap", "grab", "maximum", "board"]
 
 # ---------------------------------------------------------------- values
@@ -239,16 +239,13 @@ static func apply(g, s: Dictionary) -> bool:
 		var id = int(s.F[i].id)
 		if g.F[i] == null or g.F[i].id != id:
 			g.F[i] = Fighter.new(i, id)
-	if n > 2:
-		if g.F[0].id == g.F[2].id: g.F[2].make_alt()
-	elif g.F[0].id == g.F[1].id: g.F[1].make_alt()
 	var fighter_fields := _vars(g.F[0], FIGHTER_SKIP)
 	for i in n:
 		var fs: Dictionary = s.F[i]
 		for k in fighter_fields:
 			if not fs.has(k): continue
 			g.F[i].set(k, dec(fs[k], g.F))
-		if not g.F[i].sigil.is_empty(): g.F[i].refresh_form()
+	Fighter.dress(g.F)   # by ids and forms: the same costumes as on the host
 	for k in GAME_VARS:
 		if s.has(k):
 			g.set(k, dec(s[k], g.F))

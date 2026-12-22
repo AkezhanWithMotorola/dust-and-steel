@@ -1014,6 +1014,24 @@ func _mp_join() -> void:
 ## The AI of the match (always the host's) and how the picture travels: adaptive (deltas, compressed on the fly)
 ## or original (whole snapshots). Either player switches it; player 2's choice is sent on connect.
 func _mp_link() -> void:
+	if Net.is_host() and Net.stage != "play":
+		# the host chooses the computer's side: the Bot (easy, medium) or the AI
+		var lr = _row(mp_box, 6)
+		var ll = _label(lr, "", 14, Color("#c9a9c9"))
+		ll.text = Lang.t("mp_level")
+		ll.custom_minimum_size = Vector2(90, 0)
+		for lv in game.MP_LEVELS:
+			var lb = Button.new()
+			lb.toggle_mode = true
+			lb.button_pressed = game.brain_level() == lv
+			lb.custom_minimum_size = Vector2(132, 36)
+			lb.text = Lang.t("foe_ai") if lv == "ai" else Lang.t("foe_bot") + " · " + Lang.t(lv)
+			lb.pressed.connect(func():
+				Sfx.play("up")
+				Haptics.play("select")
+				game.set_mp_level(lv))
+			lr.add_child(lb)
+		_txt(mp_box, Lang.t("mp_level_note"), 11, Color("#8f7a99"))
 	if not Net.host_ai.is_empty():
 		var lvl: String = Net.host_ai.lvl
 		_txt(mp_box, Lang.t("mp_host_ai", {a=(Lang.t("foe_ai") if lvl == "ai" else Lang.t("foe_bot") + " · " + Lang.t("easy" if lvl == "easy" else "medium")),

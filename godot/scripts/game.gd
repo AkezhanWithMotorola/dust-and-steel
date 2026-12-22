@@ -185,6 +185,34 @@ func brain_level() -> String:
 	return "ai" if foe_mode == "ai" else ("easy" if diff <= 0 else "medium")
 
 ## Menu: Bot or AI, and the Bot's level. The current brain keeps what it learned (saved) before the switch.
+## Multiplayer: the host picks who plays the computer's side (the boss of a co-op fight): the Bot, easy or medium,
+## or the AI. Kept apart from the menu's own setting, which comes back when the room closes.
+const MP_LEVELS := ["easy", "medium", "ai"]
+func mp_level() -> String:
+	var l := str(Save.get_value("mp_level", ""))
+	return l if l in MP_LEVELS else brain_level()
+
+func set_mp_level(l: String) -> void:
+	if not l in MP_LEVELS or not Net.is_host() or mp_playing: return
+	Save.set_value("mp_level", l)
+	use_level(l)
+	Net.host_ai = host_ai()
+	Net.send({t="ai", lvl=Net.host_ai.lvl, fights=Net.host_ai.fights})
+	Net.changed.emit()
+
+## Switches the computer's level without touching the saved setting.
+func use_level(l: String) -> void:
+	foe_mode = "ai" if l == "ai" else "bot"
+	diff = MP_LEVELS.find(l)
+	if brain == null or brain.level != l:
+		if brain != null: brain.save()
+		brain = Brain.new(true, l)
+
+## The room is closed: the opponent chosen in the menu again.
+func _menu_level() -> void:
+	var mode := str(Save.get_value("foe", "bot"))
+	use_level("ai" if mode == "ai" else ("easy" if int(Save.get_value("diff", 1)) <= 0 else "medium"))
+
 func set_opponent(mode: String, d := -1) -> void:
 	foe_mode = "ai" if mode == "ai" else "bot"
 	if d >= 0: Save.set_value("diff", d)
@@ -222,6 +250,8 @@ func _ready() -> void:
 	Haptics.tap = func(n: String) -> void:
 		if Net.is_host() and mp_playing and n in HAP_SHARED: hap_out.append(n)
 	Net.message.connect(_on_net)
+	Net.changed.connect(func():
+		if Net.role == "" and brain != null and not mp_playing: _menu_level())
 	ui = UI.new()
 	ui.game = self
 	add_child(ui)
@@ -547,6 +577,7 @@ func iname(it) -> String:
 
 func set_st(f, s: String) -> void:
 	if s != f.st: f.spin_a = 0.0
+	f.tumble = ""
 	# a throwable tucked away for a grab / finisher / knockout pops back into the hand
 	if f.thr != null and f.st in Art.STOW_ST and not (s in Art.STOW_ST): f.thr_pop = Art.THR_POP
 	f.st = s
@@ -744,6 +775,9 @@ func do_hit(f, o) -> void:
 		o.atk = ""
 		set_st(o, "hurt")
 		o.hurt_v = "low" if f.atk == "k" else "high"
+		o.tumble = TUMBLE_BY.get(f.cmb, "") if not o.boss else ""
+		var where := part_hit(f)
+		o.sore[where] = float(o.sore.get(where, 0.0)) + dm
 		if mixed: o.stun = .75
 		elif f.atk == "p": o.stun = .7 if f.combo == 2 else .24
 		elif f.atk == "w": o.stun = .36
@@ -833,6 +867,7 @@ func _corner_press(f, o) -> void:
 
 const CORNER_T := 2.55
 const CORNER_KINDS := 5
+const KO_TURN := {5: [.62, 1.0], 8: [.6, -2.0]}   # fall: [seconds, turns of the whole body before it goes down]
 const KO_SPIN := .55   # the spinning knockout: one turn of the body before the fall
 
 ## Corner finisher: a flurry against the wall, then the attacker drags the victim out to the open middle and slams it.
@@ -1005,12 +1040,33 @@ func _coco_hit(v, pr: Dictionary) -> void:
 
 const MILK_T := 3.5
 
+## The blow decides the fall: each named combo has its own, and so do an uppercut, a high kick, a sweep, a club
+## and three kicks in a row. -1: any other blow, then the fall is picked at random.
+const FALL_BY := {"launch": 5, "ram": 7, "whirl": 8, "hammer": 9}
+const TUMBLE_BY := {"launch": "flip", "ram": "skid", "whirl": "twirl", "hammer": "slam"}
+func fall_by_blow(f) -> int:
+	if f.boss or f.atk == "": return -1
+	if FALL_BY.has(f.cmb): return FALL_BY[f.cmb]
+	if f.atk == "k":
+		if f.combo == 2: return 7                 # three kicks: sent sliding
+		if f.combo == 0 and f.av == 1: return 6   # low sweep: the legs go first
+		if f.combo == 0 and f.av == 2: return 8   # high kick: spun round
+	if f.atk == "p" and f.av == 2 and f.gl == null: return 5   # uppercut: over backwards
+	if f.atk == "w" and f.wp != null and f.wp.type == "club": return 9
+	return -1
+
+## Which part a blow lands on: the lower it is aimed, the lower it hurts.
+static func part_hit(f) -> String:
+	if f.atk == "k": return ["body", "leg", "head"][f.av % 3] if f.cmb == "" else "body"
+	if f.atk == "p": return ["head", "arm", "body"][f.av % 3] if f.cmb == "" else "head"
+	return "arm" if f.atk == "w" else "body"
+
 ## A different fall each time: on the back, face down, spinning, knees first or bouncing.
 ## Knees first needs the ground under the feet, so a fighter thrown through the air never gets it.
-func _pick_fall(o, thrown: bool) -> void:
-	var styles = [0, 1, 2, 4] if (thrown or o.y < -5) else [0, 1, 2, 3, 4]
-	var s: int = styles[randi() % styles.size()]
-	if s == last_fall:   # never the same fall twice in a row
+func _pick_fall(o, thrown: bool, by := -1) -> void:
+	var styles = [0, 1, 2, 4] if (thrown or o.y < -5) else [0, 1, 2, 3, 4, 10]
+	var s: int = by if by >= 0 else styles[randi() % styles.size()]
+	if by < 0 and s == last_fall:   # never the same fall twice in a row
 		s = styles[(styles.find(s) + 1 + randi() % (styles.size() - 1)) % styles.size()]
 	last_fall = s
 	o.ko_style = s
@@ -1035,11 +1091,23 @@ func knock_out(f, o) -> void:
 	f.extra = null
 	set_st(o, "ko")
 	o.koA = 0.0; o.koV = 2.5; o.ko_land = false
-	_pick_fall(o, f.i == 0)
+	var by: int = fall_by_blow(f) if f.y > -60 else -1
+	_pick_fall(o, f.i == 0, by)
 	slow = .9; shake = 14
 	sfx("ko", o)
 	do_blur(o.x, GY - 100, 1.4)
-	if f.i == 0:
+	if by >= 0:
+		# the blow has its own fall: no throw
+		o.face = -f.face
+		match by:
+			5: o.vx = f.face * 190; o.vy = -690
+			6: o.vx = f.face * 60; o.vy = -230; o.koV = 5.5
+			7: o.vx = f.face * 640; o.vy = -190; o.koV = 7.0; o.slide_t = 1.1
+			8: o.vx = f.face * 360; o.vy = -560
+			9:
+				o.vx = f.face * 40; o.vy = 0.0; o.koV = 6.0
+				shake = 18; puff(o.x, 16)
+	elif f.i == 0:
 		# finisher: the player's fighter throws the enemy over itself
 		var tx: float = clampf(f.x - f.face * 150, 215, 745)
 		var ft = 2.0 * 760.0 / 1900.0
@@ -1055,7 +1123,7 @@ func knock_out(f, o) -> void:
 		o.vy = -420
 		o.face = -f.face
 		if f.boss: o.slide_t = 1.0   # a boss's knockout sends the body skidding
-		if o.ko_style == 3:   # knees buckle: the blow does not lift it, it sinks where it stands
+		if o.ko_style == 3 or o.ko_style == 10:   # knees buckle, or it sits down: the blow does not lift it, it sinks where it stands
 			o.vx = f.face * 70
 			o.vy = 0.0
 
@@ -1181,13 +1249,13 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 	var gr: bool = f.y >= 0
 	var spd: float = (1.6 if f.boots > 0 else 1.0) * f.ch.spd * (.45 if f.slow_t > 0 else 1.0)
 	if f.st == "ko":
-		var buckle: bool = f.ko_style == 3 and not f.ko_land and f.t < .45 and f.y >= 0
+		var buckle: bool = (f.ko_style == 3 or f.ko_style == 10) and not f.ko_land and f.t < (.45 if f.ko_style == 3 else .95) and f.y >= 0
 		if buckle:
 			# knees first: stays upright a moment while the legs give way
 			f.koV = 0.0
 			f.vx *= exp(-10 * dt)
 		else:
-			if f.ko_style == 3 and f.koV == 0.0 and not f.ko_land: f.koV = 1.2
+			if (f.ko_style == 3 or f.ko_style == 10) and f.koV == 0.0 and not f.ko_land: f.koV = 1.2
 			f.koV += (3.0 if f.y < 0 else (9.0 if f.ko_style == 3 else 16.0)) * dt
 		if f.ko_style == 2 and not f.ko_land:
 			# a real cartwheel: one full turn of the whole body, then it goes down (no more mirror flicker)
@@ -1197,6 +1265,13 @@ func upd(f, o, I: Dictionary, dt: float) -> void:
 				f.spin_a = TAU * (1.0 - pow(1.0 - k, 2.0))
 			else:
 				f.spin_a = 0.0
+		if KO_TURN.has(f.ko_style) and not f.ko_land:
+			# turns in the air (5: one backflip, 8: two turns of a corkscrew), then comes down on the back
+			var kt: Array = KO_TURN[f.ko_style]
+			var tk: float = clampf(f.t / float(kt[0]), 0.0, 1.0)
+			f.spin_a = float(kt[1]) * TAU * (1.0 - pow(1.0 - tk, 1.6))
+			if tk < 1.0: f.koV = 0.0
+			else: f.spin_a = 0.0
 		f.koA += f.koV * dt
 		if f.koA >= 1.5:
 			f.koA = 1.5
@@ -2102,12 +2177,11 @@ func reset_fighters() -> void:
 	map = match_map if ph != "menu" and ph != "sel" else "canyon"
 	boss_fight = false
 	F = [Fighter.new(0, sel[0]), Fighter.new(1, sel[1])]
-	if F[0].id == F[1].id: F[1].make_alt()   # mirror match in multiplayer: player 2 wears the second costume
 	if coop:
 		# co-op: [player 1, the boss, player 2]; the boss itself arrives in boss_enter
 		F = [Fighter.new(0, sel[0]), Fighter.new(1, boss_id), Fighter.new(2, sel[1])]
 		F[2].x = 170.0
-		if F[0].id == F[2].id: F[2].make_alt()
+	Fighter.dress(F)   # a mirror match: player 2 wears the second costume
 	if mp_playing:
 		F[0].nick = Net.nicks[0]
 		F[F.size() - 1 if coop else 1].nick = Net.nicks[1]
@@ -2762,6 +2836,8 @@ func _process(delta: float) -> void:
 		zx += (clampf(mx if (c != null or vg) else W / 2, hw, W - hw) - zx) * (1.0 - exp(-rdt * (2.5 if vg else 8.0)))
 		zy += (clampf(GY - 120 if c != null else (H / 2 - 30 if vg else H / 2), hh, H - hh) - zy) * (1.0 - exp(-rdt * (2.5 if vg else 8.0)))
 		cam_x += (clampf(_mid_x(), 0, W) - cam_x) * (1.0 - exp(-rdt * 3))
+	Fighter.dress(F)
+	_bars_step(delta)
 	_upd_day()
 	_apply_camera()
 	_apply_light()
@@ -2783,6 +2859,31 @@ func _process(delta: float) -> void:
 	hud.modulate.a = (1.0 - cine) * (smoothstep(0, .2, pT) if ph == "intro" else 1.0)
 	hud.queue_redraw()
 	if ui: ui.tick()
+
+## Health bars: the shown health glides to the real one, a hit turns the bar dark red and the colour recovers.
+## Worked out on each device from the fighters' health, so it is as smooth for player 2.
+var bars := {}
+func bar_of(f) -> Dictionary:
+	if not bars.has(f.i): bars[f.i] = {hp=float(f.hp), was=float(f.hp), hit=0.0, red=0.0, low=0.0, max=float(f.hpmax)}
+	return bars[f.i]
+
+func _bars_step(dt: float) -> void:
+	for f in F:
+		var b := bar_of(f)
+		var hp: float = maxf(0.0, f.hp)
+		if b.max != float(f.hpmax):   # another body (a Deimas form, a boss): no slide between two scales
+			b.max = float(f.hpmax); b.hp = hp; b.was = hp
+		var lost: float = b.was - hp
+		if lost > .25: b.hit = minf(1.0, b.hit + .35 + lost / 25.0)
+		b.was = hp
+		b.hit = maxf(0.0, b.hit - dt * 1.15)
+		b.red += (smoothstep(0.0, .8, b.hit) - b.red) * (1.0 - exp(-dt * 13.0))
+		b.low += (1.0 - smoothstep(.18, .5, hp / maxf(1.0, f.hpmax)) - b.low) * (1.0 - exp(-dt * 5.0))
+		b.hp += (hp - b.hp) * (1.0 - exp(-dt * 11.0))
+		if absf(hp - b.hp) < .05: b.hp = hp
+		# 20 HP and less (a boss: a fifth of its health): the sorest part of the body turns red
+		var weak: bool = hp <= (maxf(20.0, f.hpmax * .2) if f.boss else 20.0) and f.st != "leave" and ph in ["fight", "end", "clash"]
+		f.sore_k += ((1.0 if weak else 0.0) - f.sore_k) * (1.0 - exp(-dt * 4.0))
 
 ## Where the fight is: between the two fighters (co-op: the boss and the players still standing).
 func _mid_x() -> float:
@@ -5946,6 +6047,7 @@ func _bot_handshake() -> void:
 		Net.send({t="bot_up", m=brain.export_model()})
 		Net.bot_note = Lang.t("bot_up_sent")
 	else:
+		use_level(mp_level())
 		Net.host_ai = host_ai()
 		Net.send({t="ai", lvl=Net.host_ai.lvl, fights=Net.host_ai.fights})
 		var own := Brain.validate(brain.export_model())

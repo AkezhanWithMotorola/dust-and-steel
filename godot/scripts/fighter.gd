@@ -33,7 +33,13 @@ var ko_land = false
 var spin_t = 0.0
 var spin_a = 0.0          # spinning knockout: rotation of the whole body (radians)
 var chute = 0.0           # ship exit: parachute opening, 0..1
-var ko_style = 0          # how it falls when knocked out: 0 back, 1 face down, 2 spin, 3 knees buckle, 4 bounce
+## How it falls when knocked out. Any blow: 0 back, 1 face down, 2 cartwheel, 3 knees buckle, 4 bounce, 10 sits down
+## first. By the blow (see FALL_BY in game.gd): 5 backflip, 6 legs swept away, 7 long skid on the back, 8 corkscrew,
+## 9 driven into the ground.
+var ko_style = 0
+var tumble := ""         # what a combo's last blow does to the body while it flies: flip, twirl, skid, slam
+var sore := {}           # damage taken by each part: head, body, arm, leg
+var sore_k := 0.0        # 0..1, smoothed: how red the sorest part is (from 20 HP down)
 var hurt_v = "high"
 var wp = null          # inventory item dict {type, hits}
 var gl = null          # gloves item dict {type, t}
@@ -128,19 +134,38 @@ var ice := false            # the roots holding it are Aquarius's ice, not vines
 
 var sigil := {}  # Deimas only. Network snapshots send ids, never a second fighter instance.
 
-func refresh_form() -> void:
-	if sigil.is_empty(): return
-	var source: int = sigil.form if sigil.form >= 0 else id
-	var alternate: bool = alt
+## Whose body is on the screen: my own or, for Deimas, the one he turned into.
+func shape() -> int:
+	return int(sigil.form) if not sigil.is_empty() and int(sigil.form) >= 0 else id
+
+var worn := -1           # the shape and the costume ch was made for
+func wear(source: int, second: bool) -> void:
+	if worn == source and alt == second: return
 	ch = D.char_of(source)
-	if alternate:
-		alt = false
-		make_alt()
+	worn = source
+	alt = false
+	if second: make_alt()
+
+func refresh_form() -> void:
+	if not sigil.is_empty(): wear(shape(), alt)
+
+## No two fighters on the screen look the same. Those in their own bodies dress first (a mirror match: the later
+## one takes the second costume), then the transformed: a copy of a fighter who is here takes the costume that
+## fighter is not wearing. Works from ids and forms only, so both devices of a multiplayer match agree.
+static func dress(all: Array) -> void:
+	var taken := {}
+	for turned in [false, true]:
+		for f in all:
+			if f == null or f.boss or (f.shape() != f.id) != turned: continue
+			var second: bool = taken.has([f.shape(), false]) and not taken.has([f.shape(), true])
+			f.wear(f.shape(), second)
+			taken[[f.shape(), second]] = true
 
 func _init(side: int, char_id: int) -> void:
 	i = side
 	id = char_id
 	ch = D.char_of(char_id)
+	worn = char_id
 	if ch.key == "deimas":
 		sigil = {form=-1, life=0.0, choice=0, menu=0.0, used=false, echo={}, queue=0.0, keep={}}
 	boss = ch.has("arena")
@@ -189,10 +214,47 @@ func make_alt() -> void:
 
 ## 1 when the body topples backwards, -1 when it goes down face first.
 func ko_dir() -> float:
-	return -1.0 if ko_style == 1 or ko_style == 3 else 1.0
+	return -1.0 if ko_style in [1, 3, 9] else 1.0
+
+## The part that took the most.
+func sorest() -> String:
+	var best := "body"
+	for k in sore:
+		if float(sore[k]) > float(sore.get(best, 0.0)): best = k
+	return best
+
+## Turning of the whole body in the air after a combo's last blow. Only a look: the fight does not know about it.
+func tumble_angle() -> float:
+	if tumble == "" or st != "hurt": return 0.0
+	var k := clampf(t / (.62 if tumble == "flip" else .5), 0.0, 1.0)
+	match tumble:
+		"flip": return TAU * k * k * (3.0 - 2.0 * k)          # over backwards, once
+		"twirl": return -TAU * 2.0 * (1.0 - pow(1.0 - k, 2.0))   # two quick turns
+		"skid": return 1.05 * sin(PI * clampf(t / .7, 0.0, 1.0)) # thrown back flat, then up again
+		"slam": return -1.2 * sin(PI * clampf(t / .9, 0.0, 1.0)) # bent double, nose to the ground
+	return 0.0
 
 func _ko_pose() -> Dictionary:
 	var tw = sin(t * 40.0) * .15 if (ko_land and t > 1.2 and t < 1.5) else 0.0
+	if ko_style == 5 and not ko_land:    # tucked in for the backflip
+		return {lean=.5, fUa=1.2, fFa=2.0, bUa=1.0, bFa=1.9, bTh=1.3, bSh=-.9, fTh=1.7, fSh=-.5}
+	if ko_style == 8 and not ko_land:    # a corkscrew: arms and legs trail behind the turn
+		return {lean=-.2, fUa=2.6, fFa=2.9, bUa=-.5, bFa=-1.0, bTh=-.5, bSh=-.8, fTh=-.1, fSh=-.5}
+	if ko_style == 6:                    # the legs went first
+		if not ko_land: return {lean=-.55, fUa=-.9, fFa=-.5, bUa=-1.4, bFa=-1.0, bTh=1.2, bSh=1.0, fTh=1.6, fSh=1.5}
+		return {lean=0.0, fUa=1.5 + tw, fFa=2.6, bUa=-1.4, bFa=-1.5, bTh=.1, bSh=-.1, fTh=.8 + tw, fSh=-.7}
+	if ko_style == 7:                    # sliding on the back, heels up, then still
+		var up := clampf(1.0 - t, 0.0, 1.0) if ko_land else 1.0
+		return {lean=-.05, fUa=3.0, fFa=3.1, bUa=2.7, bFa=2.9 + tw, bTh=.1 + .4 * up, bSh=.6 * up, fTh=.2 + .7 * up, fSh=.8 * up}
+	if ko_style == 9:                    # flat on the face, limbs spread
+		if not ko_land: return {lean=.9, fUa=.6, fFa=.2, bUa=.2, bFa=0.0, bTh=.6, bSh=-1.3, fTh=.9, fSh=-1.2}
+		return {lean=0.0, fUa=2.2 + tw, fFa=2.0, bUa=-2.0, bFa=-1.8, bTh=-.5, bSh=-.6, fTh=.5, fSh=.6}
+	if ko_style == 10:
+		if not ko_land:    # sits down with a bump, sways, then rolls over backwards from where it sits
+			var sway := sin(t * 7.0) * .16
+			var sat := 1.0 - clampf(koA / 1.4, 0.0, 1.0)
+			return {lean=-.15 + sway * sat, fUa=-.4, fFa=-.2, bUa=-.7, bFa=-.5, bTh=1.25 * sat, bSh=1.45 * sat, fTh=.3 + 1.15 * sat, fSh=1.55 * sat}
+		return {lean=-.05, fUa=1.9 + tw, fFa=2.3, bUa=-1.8, bFa=-2.0, bTh=.05, bSh=-.1, fTh=.6, fSh=-.6}
 	if ko_style == 1 or ko_style == 3:
 		if ko_style == 3 and not ko_land and koA < .05:
 			# knees buckle first: sinks to the knees, arms hanging, head down

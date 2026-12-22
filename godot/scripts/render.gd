@@ -565,6 +565,16 @@ static func overlay(g, pn: Pen) -> void:
 		_hud(g, pn)
 		_calls(g, pn)
 
+## The colours of a health bar, top and bottom. A hit darkens the bar into red and it recovers; the less health is
+## left, the redder it stays. Everything is a blend: no jump at any health.
+static func bar_colors(g, f, bar: Dictionary) -> Array:
+	var k: float = bar.red
+	var low: float = bar.low
+	var beat: float = low * (.14 + .14 * sin(g.now * 6.5))   # a slow heartbeat when it is nearly over
+	var top: Color = f.ch.bar[0].lerp(Color("#e8322c"), maxf(k, low)).darkened(.38 * k + beat)
+	var bottom: Color = f.ch.bar[1].lerp(Color("#8e0f1c"), maxf(k, low)).darkened(.38 * k + beat)
+	return [top, bottom]
+
 static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	var ci = pn.ci
 	var y = 22.0
@@ -572,13 +582,14 @@ static func _bar(g, pn: Pen, x: float, w: float, f, dir: int) -> void:
 	pn.rrect(x - 4, y - 4, w + 8, 38, 8, Color(.1, .06, .11, .8))
 	var fw = func(v: float) -> float: return w * max(0.0, v) / f.hpmax
 	var ox = func(v: float) -> float: return x if dir > 0 else x + w - fw.call(v)
-	pn.rect(ox.call(f.lag), y, fw.call(f.lag), 14, Color(1, .95, .89, .67))
-	var low: bool = f.hp < f.hpmax * .3
-	var pul = .55 + .45 * absf(sin(g.now * 5.5)) if low else 1.0
-	var c0: Color = Color(1, .47 * pul, .35 * pul) if low else f.ch.bar[0]
-	var c1: Color = Color("#c21a28") if low else f.ch.bar[1]
-	var hx: float = ox.call(f.hp)
-	var hw: float = fw.call(f.hp)
+	var bar: Dictionary = g.bar_of(f)
+	var ghost_v: float = maxf(f.lag, bar.hp)
+	pn.rect(ox.call(ghost_v), y, fw.call(ghost_v), 14, Color(1, .95, .89, .67).lerp(Color(1, .42, .36, .75), bar.red))
+	var cc := bar_colors(g, f, bar)
+	var c0: Color = cc[0]
+	var c1: Color = cc[1]
+	var hx: float = ox.call(bar.hp)
+	var hw: float = fw.call(bar.hp)
 	if hw > 0:
 		ci.draw_polygon(PackedVector2Array([Vector2(hx, y), Vector2(hx + hw, y), Vector2(hx + hw, y + 14), Vector2(hx, y + 14)]), PackedColorArray([c0, c0, c1, c1]))
 	var mini = func(yy: float, val: float, col: Color, ww: float) -> void:
@@ -663,12 +674,12 @@ static func hud_bars(g, pn: Pen) -> void:
 static func _coop_bar(g, pn: Pen, x: float, y: float, w: float, f) -> void:
 	var ci = pn.ci
 	pn.rrect(x - 4, y - 4, w + 8, 34, 8, Color(.1, .06, .11, .8))
-	var fw: float = w * max(0.0, f.lag) / f.hpmax
-	pn.rect(x, y, fw, 10, Color(1, .95, .89, .6))
-	var hw: float = w * max(0.0, f.hp) / f.hpmax
-	var low: bool = f.hp < f.hpmax * .3
+	var bar: Dictionary = g.bar_of(f)
+	var fw: float = w * maxf(0.0, maxf(f.lag, bar.hp)) / f.hpmax
+	pn.rect(x, y, fw, 10, Color(1, .95, .89, .6).lerp(Color(1, .42, .36, .7), bar.red))
+	var hw: float = w * max(0.0, bar.hp) / f.hpmax
 	if hw > 0:
-		pn.rect(x, y, hw, 10, Color("#c21a28") if low else f.ch.bar[0])
+		pn.rect(x, y, hw, 10, bar_colors(g, f, bar)[0])
 	pn.rect(x, y + 13, w * .5, 4, Color(1, 1, 1, .13))
 	pn.rect(x, y + 13, w * .5 * f.en / 100.0, 4, Color("#2fd1b8"))
 	var nm: String = Lang.t("n_" + f.ch.key) + (" II" if f.alt else "")

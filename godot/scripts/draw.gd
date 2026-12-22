@@ -181,10 +181,11 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		bscale = true
 		var bs: float = pl.get("scale", 1.3)
 		pn.push(Transform2D(0, Vector2(bs, bs), 0, foot) * Transform2D(0, -foot))
-	var spun: bool = absf(f.spin_a) > .001 and (f.st == "ko" or f.st == "fin" or f.st == "spec")
+	var turn: float = f.spin_a if f.st in ["ko", "fin", "spec"] else f.tumble_angle()
+	var spun: bool = absf(turn) > .001
 	if spun:
 		var c := Vector2(f.x, D.GY + f.y - 70)
-		pn.push(Transform2D(0, c) * Transform2D(f.spin_a * fc, Vector2.ZERO) * Transform2D(0, -c))
+		pn.push(Transform2D(0, c) * Transform2D(turn * fc, Vector2.ZERO) * Transform2D(0, -c))
 	if f.koA > 0:
 		pushed = true
 		pn.push(Transform2D(0, foot) * Transform2D(-fc * f.ko_dir() * f.koA, Vector2.ZERO) * Transform2D(0, -foot - Vector2(0, min(1.0, f.koA / 1.5) * 8.0)))
@@ -201,6 +202,11 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 	var boot_on: bool = f.boots > 0
 	var glows: Array = []
 	var C = func(col: Color) -> Color: return Color.WHITE if fl else col
+	# 20 HP and less: the part that took the most blows glows red, in a slow heartbeat
+	var part: String = f.sorest() if f.sore_k > .01 and not ghost else ""
+	var red_k: float = f.sore_k * (.68 + .2 * sin(f.anim * 6.0))
+	var R = func(where: String, col: Color) -> Color:
+		return C.call(col.lerp(Color(.93, .07, .09, col.a), red_k)) if where == part else C.call(col)
 	var crack = func(pts: Array, col: Color, w: float) -> void: pn.polyline(PackedVector2Array(pts), col, w)
 
 	var leg = func(th: float, s: float, col: Color, cf: Color) -> void:
@@ -300,11 +306,11 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 		var flap := sin(f.anim * 5.0) * 6.0
 		pn.tri(neck, hip + Vector2(-fc * (42 + flap), 13), hip + Vector2(8 * fc, -4), C.call(pl.mainD))
 		pn.line(neck, hip + Vector2(-fc * (42 + flap), 13), C.call(pl.acc), 2)
-	leg.call(P.bTh, P.bSh, pl.legD, pl.mainD)
-	arm.call(P.bUa, P.bFa, pl.mainD, pl.skin if pl.org else pl.mainD, "")
-	pn.line(hip, neck, C.call(pl.main), 28)
+	leg.call(P.bTh, P.bSh, R.call("leg", pl.legD), R.call("leg", pl.mainD))
+	arm.call(P.bUa, P.bFa, R.call("arm", pl.mainD), R.call("arm", pl.skin if pl.org else pl.mainD), "")
+	pn.line(hip, neck, R.call("body", pl.main), 28)
 	if pl.org:
-		pn.poly(PackedVector2Array([hip + Vector2(-15, -6), hip + Vector2(15, -6), hip + Vector2(19 - fc * 4, 22), hip + Vector2(-19 - fc * 4, 22)]), C.call(pl.main))
+		pn.poly(PackedVector2Array([hip + Vector2(-15, -6), hip + Vector2(15, -6), hip + Vector2(19 - fc * 4, 22), hip + Vector2(-19 - fc * 4, 22)]), R.call("body", pl.main))
 		pn.line(hip + Vector2(-13, -4), hip + Vector2(13, -4), C.call(pl.acc), 6)
 		if pl.head == "deimas" and not ghost:
 			pn.line(sh + Vector2(-12*fc,-3), hip + Vector2(11*fc,-6), Color("#673729"), 7)
@@ -358,6 +364,9 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 			glows.append([pn.M * core, Color(1, .5, .1), 9.0 * pulse])
 
 	_head(pn, f, head, fc, pl, ghost, fl, hurt1, hurt2, glows)
+	if part == "head":
+		# heads are all different: a red glow over the whole head instead of repainting each of them
+		for k3 in 3: pn.circ(head + Vector2(0, -2), 23.0 - k3 * 4.0, Color(.95, .06, .08, .24 * red_k))
 	if f.alt and not ghost and not f.boss:
 		# second costume: a headband with two long tails streaming behind, and a sash across the chest
 		var bandc: Color = C.call(pl.acc)
@@ -370,8 +379,8 @@ static func fighter(pn: Pen, f, ghost: bool) -> void:
 			pn.polyline(tail, bandc, 4.0 - k2)
 		pn.line(sh + Vector2(-fc * 8, -4), hip + Vector2(fc * 10, -6), Color(bandc, .9), 5)
 
-	leg.call(P.fTh, P.fSh, pl.leg, pl.main)
-	var hand: Vector2 = arm.call(P.fUa, P.fFa, pl.main, pl.skin if pl.org else pl.main, f.wp.type if f.wp != null and not stow else "")
+	leg.call(P.fTh, P.fSh, R.call("leg", pl.leg), R.call("leg", pl.main))
+	var hand: Vector2 = arm.call(P.fUa, P.fFa, R.call("arm", pl.main), R.call("arm", pl.skin if pl.org else pl.main), f.wp.type if f.wp != null and not stow else "")
 	if f.bkey == "confetti" and not ghost:
 		if f.st == "blast":
 			toy_blaster(pn, hand, fc, f.t)
