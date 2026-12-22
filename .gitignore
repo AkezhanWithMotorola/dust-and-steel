@@ -1,8 +1,10 @@
 # Signing keys and passwords — never commit
 signing/
 *.keystore
-# the temporary public release key (see godot/signing-temp/README.md)
-!godot/signing-temp/dust-temp.keystore
+*.p12
+*.pfx
+*.key
+*.keystore.b64
 *.jks
 password.txt
 # Build outputs and temp

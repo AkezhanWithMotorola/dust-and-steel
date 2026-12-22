@@ -169,6 +169,7 @@ jobs:
 
   sign:
     needs: [prepare, build]
+    environment: android-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -190,28 +191,36 @@ jobs:
           "$TOOLS/aapt" dump badging unsigned.apk > metadata.txt
           grep -F "package: name='com.dustandsteel.game' versionCode='$CODE' versionName='$VERSION'" metadata.txt
           if grep -q '^application-debuggable' metadata.txt; then exit 1; fi
+          "$TOOLS/aapt" dump permissions unsigned.apk > permissions.txt
+          if grep -Eq 'android.permission.(MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)' permissions.txt; then
+            echo "::error::Unexpected broad storage permission"
+            exit 1
+          fi
           "$TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
 
-      # Only the key file of the built commit, nothing that runs: no project code on the signing runner.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.prepare.outputs.ref }}
-          path: src
-          persist-credentials: false
-          sparse-checkout: godot/signing-temp/dust-temp.keystore
-          sparse-checkout-cone-mode: false
-
-      - name: Sign with the temporary public key and verify the certificate
+      - name: Sign with the protected Android release key and verify the certificate
         id: sign
         env:
-          # the temporary key is public on purpose (godot/signing-temp/README.md), so is its password
-          PASS: dust-temp-public
-          EXPECTED: ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7
+          KEY_DATA: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          EXPECTED: ${{ vars.ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          KEY=src/godot/signing-temp/dust-temp.keystore
+          umask 077
+          : "${KEY_DATA:?Missing Android keystore}" "${KEY_ALIAS:?Missing alias}" "${PASS:?Missing keystore password}"
+          EXPECTED="${EXPECTED,,}"
+          if [[ ! "$EXPECTED" =~ ^[a-f0-9]{64}$ || "$EXPECTED" == ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7 ]]; then
+            echo "::error::Configure the certificate fingerprint of a new private release key"
+            exit 1
+          fi
+          KEY=$(mktemp "$RUNNER_TEMP/android-key.XXXXXXXX")
+          trap 'rm -f -- "$KEY"' EXIT
+          printf '%s' "$KEY_DATA" | base64 --decode > "$KEY"
+          unset KEY_DATA
           test -s "$KEY"
-          apksigner sign --ks "$KEY" --ks-key-alias dust-temp --ks-pass env:PASS --key-pass env:PASS --out "$FILE" aligned.apk
+          apksigner sign --ks "$KEY" --ks-key-alias "$KEY_ALIAS" --ks-pass env:PASS --key-pass env:PASS --out "$FILE" aligned.apk
+          unset PASS
           apksigner verify --verbose --print-certs "$FILE" > signature.txt
           cat signature.txt
           # every signer line (its wording differs between build-tools versions) must name this certificate

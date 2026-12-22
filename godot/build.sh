@@ -6,6 +6,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 GODOT="${GODOT:-godot}"
 what="${1:-all}"
+if [[ $what == android || $what == all ]]; then
+  if [[ -z "${JAVA_HOME:-}" && -d ../_android/jdk/Contents/Home ]]; then export JAVA_HOME="$(cd .. && pwd)/_android/jdk/Contents/Home"; fi
+  if [[ -n "${JAVA_HOME:-}" ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
+  : "${KEYSTORE:?Set KEYSTORE to a private keystore outside the repository}" "${KEY_ALIAS:?Set KEY_ALIAS}" "${KEY_PASS:?Set KEY_PASS}"
+  [[ -s "$KEYSTORE" ]] || { echo "No release keystore" >&2; exit 1; }
+  export KEY_PASS
+  CERT=$(keytool -exportcert -keystore "$KEYSTORE" -alias "$KEY_ALIAS" -storepass:env KEY_PASS | openssl dgst -sha256 -r | cut -d' ' -f1)
+  if [[ "$CERT" == ffb53d508982095bf32e1339c166d42655ba18368049f815ee28184f6c6282e7 || "$CERT" != "${ANDROID_CERT_SHA256:-$CERT}" ]]; then
+    echo "Refusing the retired or unexpected signing certificate" >&2
+    exit 1
+  fi
+fi
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || true
 
 build() { mkdir -p "$(dirname "$3")"; "$GODOT" --headless --path . "$1" "$2" "$3"; }
@@ -19,26 +31,19 @@ if [[ $what == web || $what == all ]]; then
   build --export-release "Web" build/web/index.html
 fi
 if [[ $what == android || $what == all ]]; then
-  # Release APK signed with the temporary public key in signing-temp/ (the same one GitHub releases use).
-  # KEYSTORE / KEY_ALIAS / KEY_PASS choose another key.
-  KS="${KEYSTORE:-signing-temp/dust-temp.keystore}"
   # the external disk can be mounted under a different name ("Untitled", "Untitled 1"…): point the
   # Android template, SDK and JDK paths at wherever this checkout is right now
   ROOT="$(cd .. && pwd)"
   for f in export_presets.cfg ../_godot_tmp/editor_data/editor_settings-4.8.tres; do
-    [[ -f "$f" ]] && sed -i '' -E "s#\"/Volumes/[^\"]*/dust-and-steel/#\"$ROOT/#g" "$f"
+    [[ -f "$f" ]] || continue
+    sed -E "s#\"/Volumes/[^\"]*/dust-and-steel/#\"$ROOT/#g" "$f" > "$f.tmp"
+    mv "$f.tmp" "$f"
   done
-  # apksigner needs Java on PATH
-  export JAVA_HOME="${JAVA_HOME:-$(cd .. && pwd)/_android/jdk/Contents/Home}"
-  export PATH="$JAVA_HOME/bin:$PATH"
-  if [[ -f "$KS" ]]; then
-    export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$(cd "$(dirname "$KS")" && pwd)/$(basename "$KS")"
-    export GODOT_ANDROID_KEYSTORE_RELEASE_USER="${KEY_ALIAS:-dust-temp}"
-    export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="${KEY_PASS:-dust-temp-public}"
-    build --export-release "Android" build/android/dust-and-steel.apk
-  else
-    build --export-debug "Android" build/android/dust-and-steel.apk
-  fi
+  export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$(cd "$(dirname "$KEYSTORE")" && pwd)/$(basename "$KEYSTORE")"
+  export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$KEY_ALIAS"
+  export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KEY_PASS"
+  build --export-release "Android" build/android/dust-and-steel.apk
+  unset KEY_PASS GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD
   # the .idsig (v4 signature) is only for adb incremental installs; it is not an APK and confuses phones
   rm -f build/android/*.idsig
 fi
