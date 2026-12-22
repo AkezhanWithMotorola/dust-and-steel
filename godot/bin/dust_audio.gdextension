@@ -1,0 +1,10 @@
+[configuration]
+
+entry_symbol = "dust_audio_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+
+linux.x86_64 = "res://bin/libdust_audio.linux.x86_64.so"
+android.arm64 = "res://bin/libdust_audio.android.arm64.so"
+android.arm32 = "res://bin/libdust_audio.android.arm32.so"

@@ -99,7 +99,7 @@ static func _settings(data: PackedByteArray) -> PackedByteArray:
 		match key:
 			"lang", "nick", "tod", "map", "foe", "net_link", "perm_ver":
 				if v is String and v.length() <= 128: cfg.set_value("game", key, v)
-			"haptics", "haptic_ai", "noblock":
+			"haptics", "haptic_ai", "noblock", "space3d":
 				if v is bool: cfg.set_value("game", key, v)
 			"bunty", "diff":
 				if v is float and is_finite(v) and v >= 0 and v <= 9007199254740991 and v == floor(v):

@@ -27,12 +27,15 @@ extends SceneTree
 ##   eval_only eval=N report=FILE [with_classic]  only measure the network, write the results as JSON
 ##   lr=X    learning rate (default the game's own, 0.002); tools/train_long.sh lowers it as training goes on
 ##   prev_rounds=N  the network was already trained on N rounds (continuing): stored rounds = N + this run
+##   log=FILE  write every tick of the fights for tools/train_spacing.py;  spacing=0  play without the spacing model
+##   vs=A,B  evaluate against these opponents only
 ##   fast    skip purely visual effects (particles, pop-ups, sounds) while training
 ## Output: the weights and a training report (learning curve, evaluation) in the out file.
 
 const Fighter := preload("res://scripts/fighter.gd")
 const D := preload("res://scripts/data.gd")
 const NN := preload("res://scripts/nn.gd")
+const Spacing := preload("res://scripts/spacing.gd")
 var Brain                        # scripts/ai.gd, loaded once the autoloads exist
 
 const OPPS := ["classic", "self", "masher", "kicker", "turtle", "jumper", "rusher", "grabber", "mixed", "persona"]
@@ -95,6 +98,8 @@ func _run() -> void:
 	game.diff = int(opt.get("diff", "1"))   # the bot's reflexes: 0 easy, 1 medium, 2 = the AI
 	game.autopilot = Callable(self, "_p1_input")
 	game.sim_fast = opt.has("fast")
+	if opt.has("log"): log_f = FileAccess.open(opt.log, FileAccess.WRITE)
+	if opt.has("spacing"): Spacing.enabled = opt.spacing != "0"   # spacing=0: measure the bot without its spacing model
 	t_start = Time.get_ticks_msec()
 	var out: String = opt.get("out", "res://ai/net.json")
 	learner = Brain.new(false)
@@ -187,7 +192,7 @@ func _evaluate(b, n: int) -> Dictionary:
 	var eval_seed := int(opt.get("eval_seed", "4242"))
 	var out := {}
 	for opp in OPPS:
-		if opp == "self": continue
+		if opp == "self" or (opt.has("vs") and not opp in opt.vs.split(",")): continue
 		if opp == "classic" and b == classic: continue
 		var w := 0.0; var dealt := 0.0; var taken := 0.0
 		for i in n:
@@ -206,7 +211,7 @@ func _evaluate(b, n: int) -> Dictionary:
 			if res.w == 1: w += 1.0
 			elif res.w < 0: w += .5
 			dealt += res.dealt; taken += res.taken
-		out[opp] = {points=w, rounds=n, win=w / n, ratio=snappedf(dealt / maxf(1.0, taken), .01)}
+		out[opp] = {points=w, rounds=n, win=w / n, ratio=snappedf(dealt / maxf(1.0, taken), .01), dealt=snappedf(dealt / n, .1), taken=snappedf(taken / n, .1)}
 		print("  eval %s vs %s: win %.2f  damage ratio %.2f" % ["net" if b.use_net else "classic", opp, w / n, dealt / maxf(1.0, taken)])
 	b.frozen = keep_frozen
 	evaluating = false
@@ -250,6 +255,7 @@ func _round(opp: String, bot) -> Dictionary:
 	var a = game.F[0]; var b = game.F[1]
 	var hp_a: float = a.hpmax; var hp_b: float = b.hpmax
 	t_round = 0.0
+	log_round += 1
 	var steps := 0
 	while game.ph in ["fight", "clash"] and t_round < ROUND_CAP:
 		_tick()
@@ -278,6 +284,25 @@ func _tick() -> void:
 		game.slow -= dt
 		dt *= .3
 	game.step(dt)
+	if log_f != null: _log_tick()
+
+## log=FILE: every tick of every fight as 32-bit floats, for tools/train_spacing.py. A row:
+##   round, tick, then for each fighter x, y, face, open (hurt or in the recovery of a missed strike), striking,
+##   strike time, active from, active to, reach; then three flying things: x, whose (-1: none).
+var log_f: FileAccess = null
+var log_round := 0
+var log_tick := 0
+func _log_tick() -> void:
+	log_tick += 1
+	if game.ph != "fight" or game.cut != null or game.grab != null or game.fin != null: return
+	var row := PackedFloat32Array([log_round, log_tick])
+	for f in game.F:
+		row.append_array(Spacing.look(f))
+	for k in 3:
+		var q = game.proj[k] if k < game.proj.size() else null
+		row.append(float(q.x) if q != null else 0.0)
+		row.append(float(q.owner) if q != null else -1.0)
+	log_f.store_buffer(row.to_byte_array())
 
 # ---------------------------------------------------------------- parallel workers
 ## Writes this worker's weights for `epoch`, waits for every worker's, and continues from their average.

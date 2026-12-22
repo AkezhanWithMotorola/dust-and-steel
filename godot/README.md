@@ -53,11 +53,14 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/haptics.gd` | phone vibration: hand-made patterns, priorities, the AI vibration switch |
 | `scripts/specials.gd` | every fighter's own Special, Aquarius's water form and its dodge network, the clash tap duel |
 | `scripts/lang.gd` | EN/RU strings |
-| `scripts/audio.gd` | synthesised sounds |
+| `scripts/spacing.gd` | the bot's sense of distance: a tiny convolutional network over an occupancy grid |
+| `scripts/audio.gd` | synthesised sounds, played through the C++ sound stage or Godot's panning |
+| `../native/` | the C++ sound stage (Amplitude Audio SDK) and its build script; the built libraries are in `bin/` |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
 | `scripts/net.gd` | LAN multiplayer: room on port 83, room discovery, lobby (picks, votes), messages |
 | `scripts/netsync.gd` | multiplayer payloads: arena XML, host snapshots, player 2 input |
 | `scripts/netcodec.gd` | how snapshots travel: adaptive (deltas against acked snapshots, zstd when it helps, link adaptation) or original |
+| `scripts/netplay.gd` | player 2's side: smooth playback of snapshots, prediction of its own fighter |
 | `shaders/` | fighter lighting, impact blur |
 
 
@@ -686,3 +689,58 @@ After use it recharges over 25 s of fighting, 10 s longer after each further use
 - `tools/net_test.gd`: both link modes (add `original` to the guest), the loading steps and the match AI.
 - `tools/feature_test.gd`: the surprise boss deciding the match.
 
+## Multiplayer for player 2, falls, the sore part, distance and 3D sound (1.26.0)
+
+### Why player 2 lagged, and the new link
+- **The cause.** Graphics ran at 60 fps all along. Player 2's phone drew the newest snapshot as it came, so every late packet froze the picture and the next one jumped. Its own fighter moved only after a full round trip. Each side also kept packets until its next frame.
+- **Sending** (`scripts/net.gd`). Snapshots leave by the clock, 60, 30 or 20 a second depending on the link, and at once when a strike, a hit or the phase changes. ENet's throttle for unreliable packets is off and packets leave immediately. Sparks and numbers are sent once and moved by player 2's phone. Sounds repeat until confirmed.
+- **Playback** (`scripts/netplay.gd`). Snapshots wait 18–160 ms, as long as the network's unevenness needs. Frames between two snapshots are blended. When the next one is late, the movement goes on for up to 120 ms.
+- **Prediction.** Player 2's own fighter moves from its buttons at once by the host's rules. When the host's answer differs, the correction melts away over a few frames.
+- **Measured** with `tools/net_bench.gd` through `tools/bad_wifi.py`, a simulated network on one machine, 14 s a run:
+
+  | | 1.25.0 | 1.26.0 |
+  |---|---:|---:|
+  | uneven Wi-Fi: frozen frames of the walking opponent | 10.2 % | 0.2–1.3 % |
+  | bad network: the same | 38.3 % | 0.1–0.9 % |
+  | uneven Wi-Fi: press → own movement, median / p95 | 100 / 150 ms | 50 / 117 ms |
+  | bad network: the same | 183 / 217 ms | 33 / 150 ms |
+  | traffic on uneven Wi-Fi | 65 KB/s | 30 KB/s |
+
+  Real phones and real Wi-Fi are not measured yet.
+- Devices on 1.25 and 1.24 get the old format.
+- Snapshots of the Canyon were refused by a check added after 1.25.0, which would have frozen player 2's picture there. Fixed before any release; `tools/v126_test.gd` now sends every arena.
+
+### Health bars, the sore part, falls, costumes
+- `game.bars` glides behind the real health and remembers the last blow (`red`) and how empty the bar is (`low`). `Render.bar_colors` mixes the colours.
+- `Fighter.sore` counts damage by body part. At 20 HP or less the sorest part turns red (`sore_k`).
+- `FALL_BY` and `TUMBLE_BY` in `scripts/game.gd` map combos and blows to falls and tumbles.
+- `Fighter.dress` gives costumes to all fighters at once, by ids and Deimas's forms: no two look the same, and the one who is really that fighter keeps the first costume. Both devices work it out from the same snapshot.
+
+### Multiplayer level
+The host's lobby has Bot easy, Bot medium and AI. The level drives the co-op boss; a duel has no bot. The menu's own setting returns when the room closes.
+
+### The bot's sense of distance (`scripts/spacing.gd`)
+- **Input:** an occupancy grid of 16 places (28 px each) by 8 moments (0.05 s apart) with 4 layers: the opponent, the reach of its strike, walls and projectiles, and the opponent being open.
+- **Network:** 1429 weights. Stem → Fused-MBConv → MBConv with squeeze-and-excitation → head. The blocks are those of EfficientNetV2 and the output is an occupancy grid, the idea of occupancy networks. It is not the published EfficientNetV2 model, which has over 20 million weights and is made for photographs.
+- **Output:** for each place, how likely a strike lands there in the next 0.4 s and how likely the opponent can be hit from there.
+- **Training:** `tools/train_spacing.py` on 271,127 pictures from 1000 fights recorded by `tools/train_nn.gd log=FILE`. Tested on 500 other fights (average precision, 1 is perfect):
+
+  | | network | rule "in reach now" | average for the place |
+  |---|---:|---:|---:|
+  | where a strike will land | 0.645 | 0.420 | 0.271 |
+  | where the opponent can be hit | 0.754 | 0.473 | 0.316 |
+
+- **In the fight:** the bot steps back from a strike it can walk away from and blocks one it cannot, does not walk into a swing, and answers an opening at once. Easy, Medium and AI trust it to different degrees. Bosses do not use it.
+- **Effect:** against the hardest rival, the hand-written bot, the AI won 68.2 % of 280 rounds with it and 65.7 % without it, and took 55.1 damage a round instead of 58.8. The difference is within the noise of the measurement: do not read it as a proven gain.
+- It runs on another core ten times a second, about 3 ms an answer on the build machine.
+
+### 3D sound (`native/`, `scripts/audio.gd`)
+- `native/src/space.cpp` is a GDExtension built on parts of the [Amplitude Audio SDK](https://github.com/AmplitudeAudio/sdk) (Apache-2.0): its HRIR sphere, its summing FFT convolver and its reverb. The SDK's engine, mixer, sound banks and audio device are not used: Godot keeps the device, and the game's sounds are synthesised at start.
+- Every sound stands between two of 15 fixed directions, each with the measured responses of a head (SADIE II, subject H12). A moving fighter never switches filters, and the cost does not grow with the number of sounds.
+- Each arena has its own echo (`Sfx.ROOMS`). A soft limiter keeps a loud combo from crackling.
+- Measured in `tools/space_test.gd`: a sound at the edge of the screen is 13 dB louder and 0.55 ms earlier in the near ear. 24 sounds at once cost 22 ms of one core per second of sound on the build machine.
+- Build: `native/build.sh linux | arm64 | arm32 | mac` (the mac one is untested). Web, Windows and macOS have no library in the repository and use Godot's panning; Godot prints a message about the missing library there. Licences: `audio/NOTICE.txt`.
+
+### Tests
+- `tools/v126_test.gd`: bars, the sore part, falls, costumes, the multiplayer level, playback and prediction.
+- `tools/space_test.gd`: the spacing model against the trainer's own numbers, the 3D sound.

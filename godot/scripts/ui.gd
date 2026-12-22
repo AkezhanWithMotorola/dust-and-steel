@@ -269,6 +269,12 @@ func _build_menu() -> void:
 	hai.toggled.connect(func(on): Haptics.set_ai(on))
 	hrow.add_child(hai)
 	_texts.append([hai, "haptic_ai"])
+	if Sfx.space != null:
+		var h3 = CheckBox.new()   # sounds through a model of the head (best in headphones) or plain left-right
+		h3.button_pressed = Sfx.headphones
+		h3.toggled.connect(func(on): Sfx.set_headphones(on))
+		hrow.add_child(h3)
+		_texts.append([h3, "space3d"])
 	var hbox = CenterContainer.new()
 	hbox.add_child(hrow)
 	c2.add_child(hbox)
@@ -1014,44 +1020,46 @@ func _mp_join() -> void:
 ## The AI of the match (always the host's) and how the picture travels: adaptive (deltas, compressed on the fly)
 ## or original (whole snapshots). Either player switches it; player 2's choice is sent on connect.
 func _mp_link() -> void:
-	if Net.is_host() and Net.stage != "play":
+	var r = _row(mp_box, 6)   # one row for both settings: the lobby has to fit a phone's height
+	var chooses: bool = Net.is_host() and Net.stage != "play"
+	if chooses:
 		# the host chooses the computer's side: the Bot (easy, medium) or the AI
-		var lr = _row(mp_box, 6)
-		var ll = _label(lr, "", 14, Color("#c9a9c9"))
+		var ll = _label(r, "", 14, Color("#c9a9c9"))
 		ll.text = Lang.t("mp_level")
-		ll.custom_minimum_size = Vector2(90, 0)
+		ll.custom_minimum_size = Vector2(50, 0)
 		for lv in game.MP_LEVELS:
 			var lb = Button.new()
 			lb.toggle_mode = true
 			lb.button_pressed = game.brain_level() == lv
-			lb.custom_minimum_size = Vector2(132, 36)
+			lb.custom_minimum_size = Vector2(66, 36)
+			lb.add_theme_font_size_override("font_size", 13)
 			lb.text = Lang.t("foe_ai") if lv == "ai" else Lang.t("foe_bot") + " · " + Lang.t(lv)
 			lb.pressed.connect(func():
 				Sfx.play("up")
 				Haptics.play("select")
 				game.set_mp_level(lv))
-			lr.add_child(lb)
-		_txt(mp_box, Lang.t("mp_level_note"), 11, Color("#8f7a99"))
-	if not Net.host_ai.is_empty():
+			r.add_child(lb)
+	elif not Net.host_ai.is_empty():
 		var lvl: String = Net.host_ai.lvl
 		_txt(mp_box, Lang.t("mp_host_ai", {a=(Lang.t("foe_ai") if lvl == "ai" else Lang.t("foe_bot") + " · " + Lang.t("easy" if lvl == "easy" else "medium")),
 			n=_group(int(Net.host_ai.fights))}), 12, Color("#ffd9a8"))
-	var r = _row(mp_box, 6)
 	var l = _label(r, "", 14, Color("#c9a9c9"))
 	l.text = Lang.t("net_link")
-	l.custom_minimum_size = Vector2(90, 0)
+	l.custom_minimum_size = Vector2(70, 0)
 	for m in Net.LINK_MODES:
 		var b = Button.new()
 		b.toggle_mode = true
 		b.button_pressed = Net.link_mode == m
-		b.custom_minimum_size = Vector2(200, 36)
+		b.custom_minimum_size = Vector2(110 if chooses else 200, 36)
+		if chooses: b.add_theme_font_size_override("font_size", 13)
 		b.text = Lang.t("net_link_" + m)
 		b.pressed.connect(func():
 			Sfx.play("up")
 			Haptics.play("select")
 			Net.set_link(m))
 		r.add_child(b)
-	_txt(mp_box, Lang.t("net_link_note_" + Net.link_mode), 11, Color("#8f7a99"))
+	if not (chooses and Net.mode == "coop"):   # the mode has its own line there
+		_txt(mp_box, Lang.t("net_link_note_" + Net.link_mode), 11, Color("#8f7a99"))
 	if Net.enc.sent_bytes > 0 or Net.dec.got > 0:
 		_txt(mp_box, Lang.t("net_link_last", {s=Net.link_line()}), 11, Color("#9fe8ff"))
 

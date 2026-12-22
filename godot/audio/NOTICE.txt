@@ -1,0 +1,12 @@
+The sound library (bin/libdust_audio.*) and head.amir contain work of others:
+
+Amplitude Audio SDK - Copyright (c) 2021-present Sparky Studios. Apache License 2.0.
+  https://github.com/AmplitudeAudio/sdk . Used: the HRIR sphere, the summing convolver, the memory manager, the
+  reverb model; not changed. Within it: Freeverb by Jezar at Dreampoint (public domain); pffft by Julien Pommier,
+  based on FFTPACK (BSD-3-Clause); AudioFFT by HiFi-LoFi (MIT); smmalloc by Sergey Makeev (MIT).
+SADIE II database, University of York - Apache License 2.0. https://www.york.ac.uk/sadie-project/database.html
+  head.amir is a cut of subject H12: 49 directions at ear height, 136 samples each (native/make_head.py).
+godot-cpp - Copyright (c) 2017-present Godot Engine contributors. MIT.
+Eigen (MPL-2.0), xsimd (BSD-3-Clause): header libraries used while building.
+
+The text of the Apache License 2.0 is in APACHE-2.0.txt.

@@ -10,6 +10,7 @@ const Render := preload("res://scripts/render.gd")
 const Brain := preload("res://scripts/ai.gd")
 const UI := preload("res://scripts/ui.gd")
 const Sea := preload("res://scripts/sea.gd")
+const Spacing := preload("res://scripts/spacing.gd")
 const NetSync := preload("res://scripts/netsync.gd")
 const Maps := preload("res://scripts/maps.gd")
 const Specials := preload("res://scripts/specials.gd")
@@ -1817,6 +1818,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 				cut.ai_dec = 1 if (not no_block and randf() < Dd.ub) else 0
 			I.b = cut.ai_dec == 1 and cut.t > .3
 		return I
+	_watch_distance(f, o, dt)
 	ai.cd -= dt
 	ai.counter -= dt
 	ai.mode_t -= dt
@@ -1971,7 +1973,7 @@ func ai_input(f, o, dt: float) -> Dictionary:
 			"rush":
 				if jab or kick:
 					I.pp = jab; I.kp = not jab
-				else: I[tw] = true
+				elif not _walks_into(f): I[tw] = true
 			"grab":
 				if not can_grab: ai.mode_t = 0.0
 				elif d < 86: I.gb = true
@@ -2108,11 +2110,56 @@ func ai_input(f, o, dt: float) -> Dictionary:
 				ai.mode_t = .48 if response in ["bait", "antiair"] else .7
 				ai.mv = aw if response == "bait" else ("none" if response == "antiair" else tw)
 	if ai.mv == aw and room < 40: ai.mv = "none"
+	if _keep_distance(f, no_blk, jab or kick, room, tw, aw):
+		I.b = true
+		return I
 	if ai.mv == tw and (jab or kick) and ai.mode == "":
 		ai.mv = "none"
 		ai.cd = minf(ai.cd, Dd.iv * .45)
 	if ai.mv != "none": I[ai.mv] = true
 	return I
+
+## The spacing model (spacing.gd) watches every frame the bot is free to walk.
+const CAUTION := [.95, .85, .75]      # how likely a hit must be before Bot easy / Bot medium / the AI minds it
+const HUNGER := [.8, .55, .4]         # how sure of an opening before it answers at once
+func _watch_distance(f, o, dt: float) -> void:
+	if f.boss or not brain.use_net or not Spacing.enabled or not Spacing.ready(): return
+	if not ai.has("space"): ai.space = Spacing.new()
+	var fly := []
+	for q in proj:
+		if q.owner != f.i: fly.append(q.x)
+	var lo: float = Sea.DECK_L + 14 if map == "ship" else 50.0
+	ai.space.tick(f, o, lo, W - lo if map != "ship" else W - 50.0, fly, dt, sim_fast)
+
+func _spaced() -> bool:
+	return ai.has("space") and ai.space.age < .25
+
+## True when the next step forward ends in a strike and there is nothing to win there.
+func _walks_into(_f) -> bool:
+	if not _spaced(): return false
+	var there: Vector2 = ai.space.at(32.0)
+	return there.x - there.y * .5 > CAUTION[diff]
+
+## Corrects the bot's step by the model's picture. Returns true when the hit cannot be walked away from: block.
+func _keep_distance(_f, no_blk: bool, reaches: bool, room: float, tw: String, aw: String) -> bool:
+	if not _spaced(): return false
+	var here: Vector2 = ai.space.at(0.0)
+	var back: Vector2 = ai.space.at(-42.0)
+	var front: Vector2 = ai.space.at(32.0)
+	var bad: float = CAUTION[diff]
+	if reaches and here.y > HUNGER[diff] and here.y > here.x: ai.cd = minf(ai.cd, .02)   # it is open: answer now
+	if here.x - here.y * .5 > bad:
+		if room > 60 and back.x < here.x * .75:
+			ai.mv = aw
+			return false
+		return not no_blk
+	if ai.mv == tw and front.x - front.y * .5 > bad:
+		ai.mv = "none"            # let the strike pass, then go in
+	elif ai.mv == aw and here.x < bad * .4 and here.y > .5:
+		ai.mv = "none"            # no reason to run from an opponent who is open
+	elif ai.mv == "none" and not reaches and front.y > .5 and front.x < bad * .6:
+		ai.mv = tw
+	return false
 
 # Predict a short time ahead using current velocity only, including gravity and landing.
 func _ai_contact(f, o, delay: float, reach: float) -> bool:
@@ -3637,6 +3684,7 @@ func _explode(pr: Dictionary, b) -> void:
 func _ambient() -> void:
 	var k = .25 if paused else 1.0
 	var fire_lvl = 0.0 if map == "hell" else T.fire * .6
+	Sfx.room(map)
 	Sfx.set_ambient("fire", "fire", D.FIRE_POS, fire_lvl * k)
 	var lava = (.6 if map == "hell" else 0.0) * k
 	Sfx.set_ambient("lava_l", "lava", Vector2(30, 520), lava)

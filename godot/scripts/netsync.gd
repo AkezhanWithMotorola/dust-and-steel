@@ -217,7 +217,7 @@ static func apply(g, s: Dictionary) -> bool:
 		if not s.get(name) is Array: return false
 	for name in ["map", "match_map"]:
 		var arena = s.get(name)
-		if not arena is String or (arena != "hell" and not D.MAPS.has(arena)): return false
+		if not arena is String or (not arena in ["hell", "canyon"] and not D.MAPS.has(arena)): return false   # those two have no MAPS entry
 	for f in s.F:
 		if not f is Dictionary or not _fighter_id(f.get("id")) or not f.get("st") is String: return false
 		for name in ["hp", "hpmax", "x", "y", "vx", "vy", "face"]:

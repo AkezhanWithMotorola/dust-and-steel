@@ -3,6 +3,12 @@ extends Node
 ## Every sound is positional: it is played by an AudioStreamPlayer2D placed where the action
 ## happens (a fighter, a projectile, the campfire, the lava). While a sound plays it keeps
 ## following its source, so on a phone or in headphones it glides smoothly across the stereo field.
+##
+## Two ways to the speakers:
+##   space    the C++ library in native/ (parts of the Amplitude Audio SDK): every sound passes through measured
+##            responses of a human head, so each ear hears it at its own time, loudness and colour, plus the echo of
+##            the arena. Used wherever bin/ has the library (Android, Linux).
+##   _pool    Godot's own left-right panning, everywhere else.
 
 const RATE := 22050
 var _bank = {}
@@ -10,12 +16,20 @@ var _pool: Array[AudioStreamPlayer2D] = []
 var _follow = {}          # player -> source (fighter object, Dictionary with x/y, or Vector2)
 var _next = 0
 var _loops = {}
+var space = null          # AmplitudeSpace
+var _ids := {}            # sound name -> its number in the library
+var _speaker: AudioStreamPlayer
+var _room := ""
+var headphones := true
+const LOUD := .84         # the same loudness as the panned players
 ## world position -> screen position; set by the game (camera aware)
 var to_screen: Callable = func(p: Vector2) -> Vector2: return p
 
 func _ready() -> void:
-	for i in 14:
-		_pool.append(_new_player())
+	_open_space()
+	if space == null:
+		for i in 14:
+			_pool.append(_new_player())
 	_job("ready", func(): return _mix([["tone", "sine", 660, 660, .45, .22], ["tone", "sine", 990, 990, .5, .16], ["tone", "triangle", 1320, 1320, .6, .1]]))
 	_job("coin", func(): return _mix([["tone", "square", 990, 990, .05, .07], ["tone", "square", 1480, 1480, .12, .07]]))
 	_job("rise", func(): return _mix([["tone", "sine", 220, 880, .9, .2], ["tone", "triangle", 440, 1760, .9, .08], ["noise", 3000, .6, .08]]))
@@ -96,6 +110,8 @@ func _new_player() -> AudioStreamPlayer2D:
 	return p
 
 func _src_pos(src) -> Vector2:
+	if not is_instance_valid(to_screen.get_object()):   # between two scenes
+		return Vector2(480, 300)
 	if src == null:
 		return Vector2(480, 300)
 	if src is Vector2:
@@ -104,10 +120,56 @@ func _src_pos(src) -> Vector2:
 		return to_screen.call(Vector2(src.x, src.y))
 	return to_screen.call(Vector2(src.x, 468.0 + src.y - 100.0))
 
-## Plays a one-shot sound at `src` (fighter, {x, y} or world Vector2) and follows it.
-func play(kind: String, src = null, vol_db := 0.0) -> AudioStreamPlayer2D:
+# ------------------------------------------------------------------ the C++ library
+func _open_space() -> void:
+	if not ClassDB.class_exists("AmplitudeSpace"): return
+	var q = ClassDB.instantiate("AmplitudeSpace")
+	if q == null or not q.load_sphere(FileAccess.get_file_as_bytes("res://audio/head.amir")): return
+	space = q
+	headphones = bool(Save.get_value("space3d", true))
+	space.set_headphones(headphones)
+	room("")
+	_speaker = AudioStreamPlayer.new()
+	_speaker.stream = space
+	add_child(_speaker)
+	_speaker.play()
+
+func set_headphones(on: bool) -> void:
+	headphones = on
+	Save.set_value("space3d", on)
+	if space != null: space.set_headphones(on)
+
+## How each arena answers: size, how fast the highs die, how loud the echo is.
+const ROOMS := {"grotto": [.86, .25, .30], "bamboo": [.45, .75, .10], "canyon": [.80, .45, .14], "snow": [.35, .9, .05],
+	"port": [.55, .5, .11], "ship": [.40, .6, .08], "beach": [.30, .8, .04], "steppe": [.30, .85, .04]}
+func room(map: String) -> void:
+	if space == null or map == _room and map != "": return
+	_room = map
+	var q: Array = ROOMS.get(map, [.45, .6, .08])
+	space.set_room(q[0], q[1], q[2])
+
+## Screen position -> degrees from straight ahead and loudness. The edges of the screen are far to the sides.
+static func ear(p: Vector2) -> Vector2:
+	var x := (p.x - 480.0) / 480.0
+	var far := maxf(0.0, absf(x) - 1.0) + maxf(0.0, absf(p.y - 300.0) / 480.0 - 1.0)
+	return Vector2(clampf(x, -1.2, 1.2) * 68.0, LOUD * (1.0 - .18 * minf(absf(x), 1.0)) / (1.0 + 1.6 * far))
+
+func _number(kind: String) -> int:
+	if not _ids.has(kind):
+		var w: AudioStreamWAV = _bank[kind]
+		_ids[kind] = space.add_sound(w.data, w.mix_rate, w.loop_mode != AudioStreamWAV.LOOP_DISABLED)
+	return _ids[kind]
+
+## Plays a one-shot sound at `src` (fighter, {x, y} or world Vector2) and follows it. Returns a handle for stop().
+func play(kind: String, src = null, vol_db := 0.0):
 	if not _bank.has(kind):
 		return null
+	if space != null:
+		var at := ear(_src_pos(src))
+		var id: int = space.play(_number(kind), at.x, at.y * db_to_linear(vol_db))
+		if id == 0: return null
+		if src != null and not (src is Vector2): _follow[id] = [src, db_to_linear(vol_db)]
+		return id
 	var p = _pool[_next]
 	_next = (_next + 1) % _pool.size()
 	p.stop()
@@ -122,9 +184,10 @@ func play(kind: String, src = null, vol_db := 0.0) -> AudioStreamPlayer2D:
 	return p
 
 func stop(p) -> void:
-	if p != null:
-		p.stop()
-		_follow.erase(p)
+	if p == null: return
+	if p is int: space.stop(p)
+	else: p.stop()
+	_follow.erase(p)
 
 ## A persistent looping emitter (campfire, lava). Caller sets volume and position.
 func ambient(name: String, kind: String) -> AudioStreamPlayer2D:
@@ -139,6 +202,16 @@ func ambient(name: String, kind: String) -> AudioStreamPlayer2D:
 func set_ambient(name: String, kind: String, world_pos: Vector2, level: float) -> void:
 	if not _bank.has(kind):
 		return
+	if space != null:
+		var at := ear(to_screen.call(world_pos))
+		var g: float = at.y * level
+		if level < .001:
+			if _loops.has(name):
+				space.stop(_loops[name])
+				_loops.erase(name)
+		elif _loops.has(name): space.place(_loops[name], at.x, g)
+		else: _loops[name] = space.play(_number(kind), at.x, g)
+		return
 	var p = ambient(name, kind)
 	p.position = to_screen.call(world_pos)
 	p.volume_db = linear_to_db(max(level, 0.0001))
@@ -146,6 +219,14 @@ func set_ambient(name: String, kind: String, world_pos: Vector2, level: float) -
 		p.play()
 
 func _process(_dt: float) -> void:
+	if space != null:
+		for id in _follow.keys():
+			if not space.is_playing(id):
+				_follow.erase(id)
+				continue
+			var at := ear(_src_pos(_follow[id][0]))
+			space.place(id, at.x, at.y * _follow[id][1])
+		return
 	for p in _follow.keys():
 		if not p.playing:
 			_follow.erase(p)

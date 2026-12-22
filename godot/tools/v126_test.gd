@@ -33,8 +33,8 @@ func fr(n: int) -> void:
 
 func fight(a: int, b: int) -> void:
 	game.sel = [a, b]
-	game.match_map = "snow"
 	game.start_match()
+	game.match_map = "snow"; game.map = "snow"
 	game.boss_plan = {}
 	game.loading = null
 	game.ph = "fight"; game.pT = 5.0; game.msg = ""
@@ -242,6 +242,13 @@ func _playback() -> void:
 			worst = maxf(worst, absf(x - last))
 		last = x
 	ok(n > 100 and frozen <= 3 and back <= 1 and worst < 26.0, "uneven network: %d frames, %d frozen, %d backwards, largest step %.1f px (3.5 is even)" % [n, frozen, back, worst])
+	# every arena travels: a snapshot refused here is a frozen picture for player 2
+	var refused := []
+	for id in game.D.MAP_IDS + ["ship", "circus", "hell"]:
+		var s: Dictionary = NetSync.snapshot(game, true)
+		s.map = id; s.match_map = id
+		if not NetSync.apply(game, s): refused.append(id)
+	ok(refused.is_empty(), "snapshots of every arena are accepted (refused: %s)" % [refused])
 	# prediction repeats the host's own rules: the same second of input gives the same place
 	await fight(3, 4)
 	var f = game.F[0]
