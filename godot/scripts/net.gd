@@ -365,14 +365,19 @@ func _process(dt: float) -> void:
 	if is_client() and connected and st == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		_lost()
 		return
-	while peer != null and peer.get_available_packet_count() > 0:
+	# Leave time for rendering and controls even during a burst of lobby messages.
+	var remaining := 64
+	while peer != null and remaining > 0 and peer.get_available_packet_count() > 0:
+		remaining -= 1
 		var from = peer.get_packet_peer()
 		if is_host(): _guest_peer = from
 		var raw: PackedByteArray = peer.get_packet()
-		var m = bytes_to_var(raw)
-		if m is Dictionary and m.get("t", "") == "z":
-			m = bytes_to_var(m.z.decompress(int(m.n), FileAccess.COMPRESSION_ZSTD))
-		if m is Dictionary and m.get("t", "") == "snap":
+		var m = Codec.Packet.unpack(raw, raw.size(), 0, Codec.MAX_PACKET)
+		if not m is Dictionary or not m.get("t") is String: continue
+		if m.t == "z":
+			m = Codec.Packet.unpack(m.get("z"), m.get("n"), 1, Codec.MAX_PACKET)
+		if not m is Dictionary or not m.get("t") is String: continue
+		if m.t == "snap":
 			# the host's picture: rebuilt by the decoder (deltas, zstd) on the fly
 			if is_client():
 				var full = dec.decode(m, raw.size())
@@ -380,12 +385,19 @@ func _process(dt: float) -> void:
 					snap = full
 					snaps_in += 1
 			continue
-		if m is Dictionary:
-			_on_msg(m, from)
+		_on_msg(m, from)
 
 func _on_msg(m: Dictionary, _from: int) -> void:
 	var o := 1 - me()
-	match m.get("t", ""):
+	var kind = m.get("t")
+	if not kind is String: return
+	if kind in ["hello", "loaded", "in", "map_ok", "bot_up", "ld"] and not is_host(): return
+	if kind in ["welcome", "map_file", "start", "pdata", "over", "bot_ack", "bot_model", "ai"] and not is_client(): return
+	if kind in ["hello", "welcome"]:
+		if not m.get("chars", LEGACY_CHARS) is int or not m.get("maps", LEGACY_MAPS) is Array: return
+		if not m.get("ver", "") is String or m.get("ver", "").length() > 40: return
+	if kind in ["mode", "vote", "link"] and not m.get("m") is String: return
+	match kind:
 		"hello":
 			if is_host():
 				connected = true
@@ -403,7 +415,8 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 			changed.emit()
 		"map_file":
 			# guest: an arena the host has and this device does not: checked, saved, playable at once
-			var id := Maps.receive(str(m.get("xml", "")))
+			if not m.get("xml") is String or maps_got.size() >= Maps.USER_LIMIT: return
+			var id := Maps.receive(m.xml)
 			if id != "":
 				maps_got.append(id)
 				sync_note = Lang.t("net_map_got", {m=Lang.t("map_" + id)})
@@ -412,18 +425,21 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 				sync_note = Lang.t("net_map_bad")
 			changed.emit()
 		"map_ok":
+			if not m.get("id") is String or not m.id in my_maps(): return
 			if not str(m.id) in peer_maps: peer_maps.append(str(m.id))
 			sync_note = Lang.t("net_map_sent", {m=Lang.t("map_" + str(m.id))})
 			changed.emit()
 		"bye":
 			_lost()
 		"pick":
+			if stage == "play" or not m.get("id") is int: return
 			var pid := int(m.id)
 			picks[o] = pid if pid >= -1 and pid < my_chars() else -1   # a fighter this device cannot draw does not count
 			_lobby_step()
 		"vote":
+			if stage == "play": return
 			var mv := str(m.m)
-			votes[o] = mv if mv.is_valid_int() or mv in my_maps() else ""
+			votes[o] = mv if can_vote(mv) else ""
 			_lobby_step()
 		"mode":
 			if stage != "play" and str(m.m) in ["duel", "coop"]:
@@ -431,25 +447,37 @@ func _on_msg(m: Dictionary, _from: int) -> void:
 				votes = ["", ""]
 				changed.emit()
 		"nick":
-			nicks[o] = str(m.n).strip_edges().left(16)
+			if not m.get("n") is String: return
+			nicks[o] = m.n.strip_escapes().strip_edges().left(16)
 			changed.emit()
 		"in":
+			if not m.get("ack", -1) is int or not m.get("h") is Dictionary or not m.get("c") is Dictionary: return
 			guest_in = m
 			var a := int(m.get("ack", -1))
 			if a <= enc.seq: enc.ack = maxi(enc.ack, a)   # an ack from before this match is ignored
 		"link":
 			if str(m.m) in LINK_MODES: set_link(str(m.m), false)
 		"ai":
+			if not m.get("fights", 0) is int or not m.get("lvl", "") is String: return
 			host_ai = {lvl=str(m.get("lvl", "")), fights=int(m.get("fights", 0))}
 			changed.emit()
 		"ld":
 			# multiplayer loading steps reported by the other side
-			for k in m:
-				if k != "t": mp_load[k] = m[k]
+			for k in ["map", "pdata"]:
+				if m.get(k) is bool: mp_load[k] = m[k]
 		"loaded":
 			guest_loaded = true
-		_:
-			message.emit(m)
+		"bot_up", "bot_model":
+			if m.get("m") is Dictionary: message.emit(m)
+		"bot_ack":
+			if m.get("ok") is bool and m.get("cells", 0) is int and m.get("ctx", 0) is int: message.emit(m)
+		"start":
+			if m.get("xml") is String and m.xml.length() <= Maps.MAX_BYTES: message.emit(m)
+		"pdata":
+			if m.get("ai", {}) is Dictionary and m.get("ai", {}).get("fights", 0) is int: message.emit(m)
+		"over":
+			if m.get("wins") is Array and m.wins.size() == 2 and m.wins.all(func(v): return v is int and v >= 0 and v <= 2):
+				message.emit(m)
 
 ## The other device knows the multiplayer loading steps and the snapshot codec (1.25 and newer).
 func peer_has_steps() -> bool:
@@ -469,7 +497,7 @@ func _hello(t: String) -> Dictionary:
 func _peer_info(m: Dictionary) -> void:
 	peer_ver = str(m.get("ver", ""))
 	peer_maps = []
-	for x in m.get("maps", LEGACY_MAPS):
+	for x in m.get("maps", LEGACY_MAPS).slice(0, 128):
 		if x is String and x.length() < 24: peer_maps.append(x)
 	peer_chars = clampi(int(m.get("chars", LEGACY_CHARS)), 0, 999)
 	sync_note = ""
@@ -495,8 +523,8 @@ func can_pick(id: int) -> bool:
 
 func can_vote(m: String) -> bool:
 	if m.is_valid_int():
-		return true
-	return not connected or (m in peer_maps and m in my_maps())
+		return m.length() <= 4 and int(m) in D.BOSS_IDS
+	return m in my_maps() and (not connected or m in peer_maps)
 
 func _on_peer_gone(_id: int) -> void:
 	if connected:

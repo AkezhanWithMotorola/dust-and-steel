@@ -200,9 +200,14 @@ static func _round(a: PackedFloat32Array) -> Array:
 func from_dict(d) -> bool:
 	if not d is Dictionary or not d.get("sizes") is Array or not d.get("w") is Array or not d.get("b") is Array:
 		return false
+	var count = d.get("samples", 0)
+	if not (count is int or count is float) or not is_finite(count): return false
+	if count < 0 or count > 9007199254740991 or floor(count) != count: return false
+	if d.sizes.size() > 16: return false
 	var sz: Array = []
 	for s in d.sizes:
-		if not (s is float or s is int) or int(s) < 1 or int(s) > 256: return false
+		if not (s is float or s is int) or not is_finite(s): return false
+		if s < 1 or s > 256 or floor(s) != s: return false
 		sz.append(int(s))
 	if sz.size() < 2 or d.w.size() != sz.size() - 1 or d.b.size() != sz.size() - 1:
 		return false
@@ -225,6 +230,6 @@ func from_dict(d) -> bool:
 			pb[i] = clampf(float(v2), -8.0, 8.0)
 		nw.append(pw); nb.append(pb)
 	sizes = sz; W = nw; B = nb
-	samples = int(d.get("samples", 0))
+	samples = int(count)
 	_reset_opt()
 	return true

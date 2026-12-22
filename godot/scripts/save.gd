@@ -27,7 +27,7 @@ func load_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
 	var f = FileAccess.open(path, FileAccess.READ)
-	if f == null:
+	if f == null or (path.begins_with("user://") and f.get_length() > 4 * 1024 * 1024):
 		return {}
 	var d = JSON.parse_string(f.get_as_text())
 	return d if d is Dictionary else {}

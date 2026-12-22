@@ -10,6 +10,18 @@ extends RefCounted
 ##
 ## Host side: Enc. Guest side: Dec. Both keep a short history of full snapshots, keyed by sequence number.
 
+const MAX_PACKET := 1024 * 1024
+const MAX_FRAME := 512 * 1024
+
+class Packet:
+	static func unpack(payload, length, compressed, limit: int):
+		if not payload is PackedByteArray or payload.size() < 4 or payload.size() > limit: return null
+		if not length is int or length < 4 or length > limit: return null
+		if not compressed is int or not compressed in [0, 1]: return null
+		var raw: PackedByteArray = payload.decompress(length, ZSTD) if compressed == 1 else payload
+		if raw.size() != length: return null
+		return bytes_to_var(raw)
+
 const ZSTD := FileAccess.COMPRESSION_ZSTD
 const HIST := 40          # host: full snapshots kept as delta bases (frames)
 const KEEP := 64          # guest: rebuilt snapshots kept, so any base the host may use is here
@@ -55,6 +67,20 @@ class Delta:
 		if b == null:
 			return {"@n": true}   # a value that became null (null itself means "unchanged")
 		return b
+
+	## Check the complete patch against the saved base before making any changes.
+	static func valid(a, d, depth := 3) -> bool:
+		if not d is Dictionary: return true
+		if d.has("@a"):
+			if depth <= 0 or not a is Array or not d["@a"] is Dictionary: return false
+			for i in d["@a"]:
+				if not i is int or i < 0 or i >= a.size(): return false
+				if not valid(a[i], d["@a"][i], depth - 1): return false
+		elif d.has("@d"):
+			if depth <= 0 or not a is Dictionary or not d["@d"] is Dictionary or not d.get("@x", []) is Array: return false
+			for k in d["@d"]:
+				if not valid(a.get(k), d["@d"][k], depth - 1): return false
+		return true
 
 	## Rebuilds b from a and diff(a, b). Never changes a: changed containers are copied.
 	static func patch(a, d):
@@ -201,8 +227,9 @@ class Dec:
 	## Returns the full snapshot with this frame's sfx / hap, or null when it cannot be rebuilt or is old.
 	func decode(m: Dictionary, size: int):
 		var t0 := Time.get_ticks_usec()
+		if size < 1 or size > MAX_FRAME or not m.get("q", last + 1) is int: return null
 		var q := int(m.get("q", last + 1))   # snapshots from 1.24 and older carry no number
-		if q <= last:
+		if q <= last or q > 2147483647:
 			return null
 		got_bytes += size
 		got += 1
@@ -210,9 +237,8 @@ class Dec:
 		var body: Dictionary
 		if m.has("p"):
 			mode = "adaptive"
-			var p: PackedByteArray = m.p
-			var raw: PackedByteArray = p.decompress(int(m.n), ZSTD) if int(m.get("c", 0)) == 1 else p
-			var v = bytes_to_var(raw)
+			if not m.get("f", size) is int or m.get("f", size) < 1 or m.get("f", size) > MAX_FRAME: return null
+			var v = Packet.unpack(m.p, m.get("n"), m.get("c", 0), MAX_FRAME)
 			if not (v is Dictionary):
 				return null
 			body = v
@@ -229,10 +255,15 @@ class Dec:
 			body = {b=-1, s=s0, e={sfx=s0.get("sfx", []), hap=s0.get("hap", [])}}
 			s0.erase("sfx"); s0.erase("hap")
 		var full
+		if not body.get("b", -1) is int or not body.get("e", {}) is Dictionary: return null
+		var ev: Dictionary = body.get("e", {})
+		for name in ["sfx", "hap"]:
+			if not ev.get(name, []) is Array or ev.get(name, []).size() > 256: return null
 		var b := int(body.get("b", -1))
 		if b < 0:
 			full = body.get("s")
 		elif store.has(b):
+			if not body.get("d") is Dictionary or not Delta.valid(store[b], body.d): return null
 			full = Delta.patch(store[b], body.d)
 		else:
 			missed += 1
@@ -243,7 +274,6 @@ class Dec:
 		for k in store.keys():
 			if int(k) <= q - KEEP: store.erase(k)
 		last = q
-		var ev: Dictionary = body.get("e", {})
 		var s: Dictionary = full.duplicate()
 		s["sfx"] = ev.get("sfx", [])
 		s["hap"] = ev.get("hap", [])

@@ -39,14 +39,23 @@ func _run() -> void:
 	base = "http://127.0.0.1:%s" % port
 	U = root.get_node("Updater")
 	var C = U.get_script()
+	# Only this test harness redirects the canonical GitHub address to the local fixture.
+	U.changed.connect(func():
+		if U.state == "available" and U.info.has("url"):
+			U.info.url = base + ("/signed" if U.info.version == "1.97.0" else "/apk"))
 	# ---- versions, notes, release choice
 	check(C.newer("1.19.0", "1.18.0") and C.newer("v1.10.0", "1.9.5") and not C.newer("1.18.0", "1.18.0") and not C.newer("1.17.9", "1.18.0"), "version comparison")
 	var n: Dictionary = C.parse_notes("## Что нового\n### Добавлено\n- A **bold** [link](http://x)\n### Исправлено\n- B\n### Будет\n- C\n- D")
 	check(n.added == ["A bold link"] and n.fixed == ["B"] and n.next == ["C", "D"], "changelog sections: added / fixed / coming next (%s)" % str(n))
 	var pr: Dictionary = C.pick_release([{tag_name="v9.0.0", prerelease=true, assets=[{name="dust-and-steel-9.0.0.apk"}]},
-		{tag_name="v2.0.0", assets=[{name="notes.txt"}]}, {tag_name="v1.50.0", assets=[{name="dust-and-steel-1.50.0.apk", size=5, digest="sha256:ab"}]},
-		{tag_name="v1.18.0", assets=[{name="dust-and-steel-1.18.0.apk", digest="sha256:cd"}]}], "1.18.0")
-	check(pr.release.get("version", "") == "1.50.0" and pr.current_digest == "sha256:cd", "picks the newest real release with an APK; finds the official digest of the running version")
+		{tag_name="v2.0.0", assets=[{name="notes.txt"}]}, {tag_name="v1.50.0", assets=[{name="dust-and-steel-1.50.0.apk", size=5, digest="sha256:" + "ab".repeat(32)}]},
+		{tag_name="v1.18.0", assets=[{name="dust-and-steel-1.18.0.apk", size=5, digest="sha256:" + "cd".repeat(32)}]}], "1.18.0")
+	check(pr.release.get("version", "") == "1.50.0" and pr.current_digest == "sha256:" + "cd".repeat(32), "picks the newest real release with an APK; finds the official digest of the running version")
+	check(pr.release.url == C.RELEASES + "/download/v1.50.0/dust-and-steel-1.50.0.apk" and pr.release.page == C.RELEASES + "/tag/v1.50.0", "official addresses are constructed locally")
+	var sample := {name="dust-and-steel-2.0.0.apk", size=1024, digest="sha256:" + "ab".repeat(32)}
+	for change in [{size=0}, {size=C.MAX_APK+1}, {size=10.5}, {digest="sha256:12"}, {name="other.apk"}]:
+		var changed: Dictionary = sample.merged(change, true)
+		check(C.pick_release([{tag_name="v2.0.0", assets=[changed]}], "1.18.0").release.is_empty(), "reject inconsistent release metadata")
 	# ---- integrity of a downloaded file
 	DirAccess.make_dir_recursive_absolute("user://t")
 	var f := FileAccess.open("user://t/a.apk", FileAccess.WRITE)
@@ -70,16 +79,19 @@ func _run() -> void:
 	root.add_child(boot)
 	await until(func(): return U.state == "downloading", 30.0)
 	check(U.state == "downloading" and boot.upd_mode, "start-up: a newer version (1.99.0) is found and downloaded right away")
+	var wb: WeakRef = weakref(boot)
 	var b0: int = boot.bounces
 	var p0: float = U.progress()
 	await until(func(): return U.progress() > .5, 30.0)
 	check(U.progress() > p0 and boot.outro < 0, "start-up: the bar fills (%d%%), the game waits" % int(U.progress() * 100))
+	# Read the animation while the boot scene still owns it. The installer
+	# rechecks the file asynchronously and can finish after the scene exits.
+	await until(func(): return U.state != "downloading", 30.0)
+	check(is_instance_valid(boot) and boot.bounces - b0 >= 2, "start-up: the ball kept bouncing during the download")
 	await until(func(): return U.state == "ready", 30.0)
-	check(boot.bounces - b0 >= 2, "start-up: the ball kept bouncing during the download (%d bounces)" % (boot.bounces - b0))
 	check(U.state == "ready" and U.verify_file(U.dl_path, U.info.size, U.info.digest), "start-up: the downloaded APK passed the integrity check")
 	await until(func(): return U.install_requested, 30.0)
 	check(U.install_requested, "start-up: the verified APK goes to the installer")
-	var wb: WeakRef = weakref(boot)
 	boot = null
 	await until(func(): return wb.get_ref() == null, 30.0)
 	var main = root.get_node_or_null("Main")
@@ -114,7 +126,15 @@ func _run() -> void:
 	check(ui.upd_ui.shown == "ready", "back in the menu: Install")
 	U.install_requested = false
 	ui.upd_ui.main_b.pressed.emit()
-	check(U.install_requested, "Install hands the verified file to the installer")
+	await until(func(): return U.install_requested, 5.0)
+	check(U.install_requested, "Install rechecks the verified file before the installer")
+	U.install_requested = false
+	f = FileAccess.open(U.dl_path, FileAccess.WRITE)
+	f.store_string("incomplete copy")
+	f.close()
+	U.install()
+	await until(func(): return U.state == "failed", 5.0)
+	check(not U.install_requested and not FileAccess.file_exists(U.dl_path), "a changed cache is discarded before install")
 	# ---- a tampered download is refused and deleted
 	_reset("/bad")
 	ui.upd_ui.fail_seen = false
@@ -132,18 +152,25 @@ func _run() -> void:
 	check(ApkSign.cert_sha256("res://project.godot") == "", "no signature, no certificate")
 	var Backup = load("res://scripts/backup.gd")
 	var Sv = root.get_node("Save")
-	Backup.root_override = OS.get_user_data_dir() + "_backup_test"   # outside user://, like Documents
+	Backup.root_override = OS.get_user_data_dir() + "_backup_test_" + str(OS.get_process_id())   # outside user://, like Documents
 	_reset("/conflict")
 	ui.upd_ui.conflict_seen = ""
 	U.my_cert_override = "ab".repeat(32)   # the installed game: signed with some other key
 	U.backup_files = -2; U.apk_copy = ""
-	Sv.set_value("t_progress", 42)
+	var previous := {}
+	for key in ["bunty", "mood", "owned", "nick"]:
+		previous[key] = Sv.get_value(key)
+	Sv.set_value("bunty", 42)
+	Sv.set_value("mood", {"canyon": -1, "snow": 2})
+	Sv.set_value("owned", [1, 7])
+	Sv.set_value("nick", "Тест=42")
 	U.check()
 	await until(func(): return U.state == "available", 30.0)
 	U.download()
 	await until(func(): return U.state in ["conflict", "ready", "failed"], 30.0)
 	check(U.state == "conflict" and U.new_cert.begins_with("ffb53d"), "an update signed with another key is caught before the installer (%s)" % U.state)
 	check(U.backup_files > 0 and FileAccess.file_exists(Backup.dir().path_join("settings.cfg")), "the progress is copied out of the app (%d files)" % U.backup_files)
+	check(not FileAccess.file_exists(Backup.dir().path_join("t/a.apk")), "unrelated files stay out of the backup")
 	check(U.apk_copy != "" and FileAccess.file_exists(U.apk_copy), "the update is copied to Download (%s)" % U.apk_copy.get_file())
 	await until(func(): return ui.upd_ui.shown == "conflict", 30.0)
 	var ct := ""
@@ -152,14 +179,24 @@ func _run() -> void:
 	U.install()
 	check(not U.install_requested, "the installer is not opened for a file Android would refuse")
 	# ---- the new install: no settings yet, the backup brings the progress back
-	Sv.set_value("t_progress", 0)
+	var unrelated := "unrelated_%d.txt" % OS.get_process_id()
+	f = FileAccess.open(Backup.dir().path_join(unrelated), FileAccess.WRITE)
+	f.store_string("not game progress")
+	f.close()
+	Sv.set_value("bunty", 0)
+	Sv.set_value("owned", [])
+	Sv.set_value("mood", {})
+	Sv.set_value("nick", "")
 	Sv.fresh = true
 	U.restored = -1
 	U.reload_after_restore = false
 	var nr: int = U.try_restore()
-	check(nr > 0 and int(Sv.get_value("t_progress", 0)) == 42, "a new install restores the progress from the backup (%d files)" % nr)
+	check(nr > 0 and int(Sv.get_value("bunty", 0)) == 42, "a new install restores the progress from the backup (%d files)" % nr)
+	check(not FileAccess.file_exists("user://".path_join(unrelated)), "restore ignores unrelated shared files")
 	check(U.try_restore() == -1, "it restores only once")
 	Sv.fresh = false
-	Sv.set_value("t_progress", null)
+	check(Sv.get_value("owned") == [1, 7] and Sv.get_value("mood") == {"canyon": -1, "snow": 2}, "owned fighters and arena moods survive reinstall")
+	check(Sv.get_value("nick") == "Тест=42", "the restored profile keeps its nickname")
+	for key in previous: Sv.set_value(key, previous[key])
 	print("UPDATE TEST " + ("OK" if fails == 0 else "FAILS=" + str(fails)))
 	quit(0 if fails == 0 else 1)

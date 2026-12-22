@@ -51,7 +51,17 @@ func _run() -> void:
 	check(m2.from_dict(JSON.parse_string(JSON.stringify(m.to_dict()))) and absf(m2.forward(PackedFloat32Array([1, 0]))[0] - xo[2]) < .01, "weights survive saving and loading")
 	var bad = m.to_dict(); bad.w[0][3] = "x"
 	check(not NN.new().from_dict(bad), "broken weights are refused")
+	var keep: Dictionary = m2.to_dict()
+	var invalid := keep.duplicate(true)
+	invalid.samples = "missing"
+	check(not m2.from_dict(invalid) and m2.to_dict() == keep, "invalid training counter keeps the live network unchanged")
+	invalid = keep.duplicate(true)
+	invalid.sizes[0] = 2.5
+	check(not m2.from_dict(invalid), "layers have integer dimensions")
 	# ---------- the bot's brain
+	var memory = Brain.new(false)
+	memory._load_memory({v=3, games="unknown", replay=[[[], 0, 0], ["bad", 1, 0]]})
+	check(memory.games == 0 and memory.replay.is_empty(), "incomplete training records are ignored")
 	var b = Brain.new(false)
 	b.no_save = true
 	check(b.net.sizes == Brain.LAYERS and Brain.LAYERS[0] == Brain.N_IN and Brain.LAYERS[-1] == Brain.RESP.size() + Brain.TACTICS.size(), "layers %s: %d answers + %d tactics, %d weights" % [Brain.LAYERS, Brain.RESP.size(), Brain.TACTICS.size(), b.net.n_params()])

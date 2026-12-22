@@ -11,6 +11,7 @@ const D := preload("res://scripts/data.gd")
 const DIR_RES := "res://maps"
 const DIR_USER := "user://maps"
 const MAX_BYTES := 32768
+const USER_LIMIT := 64
 ## Arena objects an XML arena may place (they all exist in every version that can read XML arenas).
 const PROP_TYPES := ["cactus", "rock", "hay", "pot", "crystal", "crates", "barrel", "lantern", "snowman", "snowball", "palm", "coconut"]
 
@@ -37,10 +38,12 @@ static func load_all() -> void:
 	_loaded = true
 	for dir in [DIR_RES, DIR_USER]:
 		for fn in _list(dir):
-			var xml := FileAccess.get_file_as_string(dir + "/" + fn)
-			var d := parse(xml)
-			if not d.is_empty():
-				register(d)
+			var f := FileAccess.open(dir.path_join(fn), FileAccess.READ)
+			if not f or f.get_length() > MAX_BYTES: continue
+			var d := parse(f.get_as_text())
+			if d.is_empty(): continue
+			if dir == DIR_USER and (fn != d.id + ".xml" or defs.has(d.id)): continue
+			register(d)
 
 static func _list(dir: String) -> Array:
 	var out: Array = []
@@ -49,7 +52,8 @@ static func _list(dir: String) -> Array:
 		return out
 	for fn in da.get_files():
 		# exported builds list the file itself (no .remap for plain text files)
-		if fn.ends_with(".xml"): out.append(fn)
+		if fn.ends_with(".xml") and not da.is_link(fn): out.append(fn)
+		if dir == DIR_USER and out.size() >= USER_LIMIT: break
 	out.sort()
 	return out
 
@@ -64,7 +68,8 @@ static func parse(xml: String) -> Dictionary:
 	if xml.length() == 0 or xml.length() > MAX_BYTES:
 		return {}
 	var xp := XMLParser.new()
-	if xp.open_buffer(xml.to_utf8_buffer()) != OK:
+	var bytes := xml.to_utf8_buffer()
+	if bytes.size() > MAX_BYTES or xp.open_buffer(bytes) != OK:
 		return {}
 	var d := {id="", names={}, pal={}, hills=[], props=[], sun={}, clouds=8, xml=xml}
 	var seen_arena := false
@@ -158,11 +163,20 @@ static func receive(xml: String) -> String:
 	var d := parse(xml)
 	if d.is_empty():
 		return ""
-	DirAccess.make_dir_recursive_absolute(DIR_USER)
-	var f := FileAccess.open(DIR_USER + "/" + d.id + ".xml", FileAccess.WRITE)
-	if f != null:
-		f.store_string(xml)
-		f.close()
+	load_all()
+	if defs.has(d.id):
+		return d.id if defs[d.id].xml == xml else ""
+	if _list(DIR_USER).size() >= USER_LIMIT: return ""
+	if DirAccess.make_dir_recursive_absolute(DIR_USER) != OK: return ""
+	var path: String = DIR_USER.path_join(d.id + ".xml")
+	if FileAccess.file_exists(path): return ""
+	var f := FileAccess.open(path + ".part", FileAccess.WRITE)
+	if not f: return ""
+	var ok := f.store_string(xml)
+	f.close()
+	if not ok or DirAccess.rename_absolute(path + ".part", path) != OK:
+		DirAccess.remove_absolute(path + ".part")
+		return ""
 	register(d)
 	return d.id
 

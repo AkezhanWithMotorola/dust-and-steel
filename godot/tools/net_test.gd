@@ -279,13 +279,20 @@ func _coop_host() -> void:
 	if game.F[0].nick != "Host1" or game.F[2].nick != "Guest2":
 		return fail("nicknames missing: %s / %s" % [game.F[0].nick, game.F[2].nick])
 	var x2 = game.F[2].x
+	var furthest = x2
 	var hp0 = b.hp
+	# Keep both players up until the scripted knockout. A boss combo can
+	# otherwise KO the partner just as we start the single-player revive test.
 	for k in 10:
-		await frames(60)
+		for frame in 60:
+			for i in [0, 2]:
+				game.F[i].hp = maxf(game.F[i].hp, 50.0)
+			await process_frame
+			furthest = maxf(furthest, game.F[2].x)
 		say("  t%d P2 x=%d st=%s hp=%d  boss x=%d st=%s hp=%d  P1 hp=%d" % [k, game.F[2].x, game.F[2].st, game.F[2].hp, game.F[1].x, game.F[1].st, game.F[1].hp, game.F[0].hp])
 		if game.F[1].hp < hp0 - 4: break
 	say("P2 x %d -> %d, boss hp %d -> %d, boss after player %d" % [x2, game.F[2].x, hp0, game.F[1].hp, game.boss_tgt])
-	if absf(game.F[2].x - x2) < 20:
+	if furthest - x2 < 20:
 		return fail("player 2 did not move")
 	# player 1 goes down: the partner fights on, player 1 gets up again
 	game.F[0].hp = 0.0

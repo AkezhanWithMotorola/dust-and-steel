@@ -103,30 +103,39 @@ func _init(load_mem := true, lvl := "ai") -> void:
 	stm_reset()
 	if not load_mem:
 		return
-	var m = Save.load_json(mem_path)
-	if m.get("v", 0) in [2, 3]:
-		ng = m.get("ng", {})
-		hist = m.get("hist", "--")
-		hit = int(m.get("hit", 0))
-		tot = int(m.get("tot", 0))
-		games = int(m.get("games", 0))
-		watched = int(m.get("watched", 0))
-		lessons = int(m.get("lessons", 0))
-		var mq: Dictionary = m.get("q", {})
-		for a in mq:
-			for r in mq[a]:
-				if q.has(a):
-					q[a][r] = float(mq[a][r])
-	if m.get("v", 0) == 3:
-		# the weights it learned from this player, unless the game shipped a newly trained network since
-		if str(m.get("net_id", "")) == net_id():
-			net.from_dict(m.get("net", {}))   # keeps the pre-trained weights if the saved ones do not fit
-		mistakes = int(m.get("mistakes", 0))
-		corrected = int(m.get("corrected", 0))
-		nn_rounds = maxi(nn_rounds, int(m.get("nn_rounds", 0)))
-		for e in m.get("replay", []):
-			if e is Array and e.size() == 3 and e[0] is Array and e[0].size() == N_IN:
-				replay.append([e[0], clampi(int(e[1]), 0, LAYERS[-1] - 1), clampf(float(e[2]), -3.0, 3.0)])
+	_load_memory(Save.load_json(mem_path))
+
+static func _finite(v) -> bool:
+	return (v is int or v is float) and is_finite(float(v))
+
+static func _count(v) -> int:
+	return int(clampf(float(v), 0.0, 1000000000.0)) if _finite(v) else 0
+
+func _load_memory(m: Dictionary) -> void:
+	if not _finite(m.get("v")) or not m.v in [2, 3]: return
+	# Verify learned tables before merging with the bundled defaults.
+	var checked := validate({v=MODEL_V, ng=m.get("ng", {}), q=m.get("q", q)})
+	if checked.ok:
+		ng = checked.model.ng
+		for a in checked.model.q: q[a].merge(checked.model.q[a], true)
+	if m.get("hist") is String and m.hist.length() == 2 and _ctx_ok(m.hist + "|n"): hist = m.hist
+	hit = _count(m.get("hit"))
+	tot = _count(m.get("tot"))
+	games = _count(m.get("games"))
+	watched = _count(m.get("watched"))
+	lessons = _count(m.get("lessons"))
+	if m.v != 3: return
+	if m.get("net_id") is String and m.net_id == net_id():
+		net.from_dict(m.get("net", {}))
+	mistakes = _count(m.get("mistakes"))
+	corrected = _count(m.get("corrected"))
+	nn_rounds = maxi(nn_rounds, _count(m.get("nn_rounds")))
+	if not m.get("replay") is Array: return
+	for e in m.replay.slice(maxi(0, m.replay.size() - REPLAY_SAVE)):
+		if not e is Array or e.size() != 3 or not e[0] is Array or e[0].size() != N_IN: continue
+		if not _finite(e[1]) or not _finite(e[2]) or e[1] < 0 or e[1] >= LAYERS[-1] or floor(e[1]) != e[1]: continue
+		if not e[0].all(func(v): return _finite(v) and absf(v) <= 100.0): continue
+		replay.append([e[0], int(e[1]), clampf(e[2], -3.0, 3.0)])
 
 var no_save := false       # training: keep the player's memory file out of it
 
@@ -351,7 +360,7 @@ static func _ctx_ok(k: String) -> bool:
 ## Returns {ok, model, cells, ctx, dropped, why}.
 static func validate(m) -> Dictionary:
 	var out := {ok=false, model={}, cells=0, ctx=0, dropped=0, why=""}
-	if not m is Dictionary or int(m.get("v", 0)) != MODEL_V:
+	if not m is Dictionary or not _finite(m.get("v")) or m.v != MODEL_V:
 		out.why = "version"
 		return out
 	var mq = m.get("q", {})
@@ -361,13 +370,13 @@ static func validate(m) -> Dictionary:
 		return out
 	var q2 := {}
 	for a in mq:
-		if not a in ACTS or not mq[a] is Dictionary:
+		if not a is String or not a in ACTS or not mq[a] is Dictionary:
 			out.dropped += 1
 			continue
 		q2[a] = {}
 		for r in mq[a]:
 			var v = mq[a][r]
-			if not r in RESP or not (v is float or v is int) or is_nan(float(v)) or is_inf(float(v)):
+			if not r is String or not r in RESP or not _finite(v):
 				out.dropped += 1
 				continue
 			q2[a][r] = clampf(float(v), -Q_LIM, Q_LIM)
@@ -380,7 +389,7 @@ static func validate(m) -> Dictionary:
 		var t := {}
 		for a in mng[k]:
 			var c = mng[k][a]
-			if a in ACTS and (c is float or c is int) and not is_nan(float(c)) and float(c) >= 0:
+			if a is String and a in ACTS and _finite(c) and float(c) >= 0:
 				t[a] = minf(float(c), 500.0)
 			else:
 				out.dropped += 1
@@ -392,16 +401,18 @@ static func validate(m) -> Dictionary:
 		return out
 	out.ok = true
 	# the network's weights travel too: same layers, every weight a finite number, or they are left out
-	var tmp = NN.new(LAYERS)
-	if m.has("net") and tmp.from_dict(m.net):
-		out["net"] = true
-	elif m.has("net"):
-		out.dropped += 1
-	out.model = {q=q2, ng=ng2, games=maxi(0, int(m.get("games", 0))), watched=maxi(0, int(m.get("watched", 0))),
-		lessons=maxi(0, int(m.get("lessons", 0))), hit=maxi(0, int(m.get("hit", 0))), tot=maxi(0, int(m.get("tot", 0)))}
-	if out.get("net", false):
-		out.model["net"] = tmp
-		out.model["lvl"] = str(m.get("lvl", "ai"))
+	out.model = {q=q2, ng=ng2}
+	for name in ["games", "watched", "lessons", "hit", "tot"]:
+		out.model[name] = _count(m.get(name))
+	if m.has("net"):
+		var tmp = NN.new(LAYERS)
+		var lvl = m.get("lvl", "ai")
+		if lvl is String and LEVELS.has(lvl) and tmp.from_dict(m.net):
+			out["net"] = true
+			out.model["net"] = tmp
+			out.model["lvl"] = lvl
+		else:
+			out.dropped += 1
 	return out
 
 ## Host: folds a guest's checked model into this bot. w = how much the guest's experience counts.

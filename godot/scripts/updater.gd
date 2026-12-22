@@ -18,6 +18,8 @@ extends Node
 signal changed
 
 const REPO := "AkezhanWithMotorola/dust-and-steel"
+const RELEASES := "https://github.com/" + REPO + "/releases"
+const MAX_APK := 192 * 1024 * 1024
 const RECHECK := 1200.0
 const P_INSTALL := "android.permission.REQUEST_INSTALL_PACKAGES"
 const P_FILES := "android.permission.MANAGE_EXTERNAL_STORAGE"
@@ -43,6 +45,7 @@ var _task_ok := false
 var _want_install := false
 var _perm_queue: Array = []
 var _from_cache := false
+var _confirm_install := false
 var new_cert := ""             # signing certificate (SHA-256) of the downloaded APK
 var my_cert_override := ""     # tests: the installed game's certificate
 var backup_files := -2         # conflict: files copied to Documents/DustAndSteel (-1 no access, -2 not yet)
@@ -57,10 +60,14 @@ func _ready() -> void:
 	enabled = DisplayServer.get_name() != "headless"
 	_http_check = HTTPRequest.new()
 	_http_check.timeout = 10.0
+	_http_check.body_size_limit = 2 * 1024 * 1024
+	_http_check.max_redirects = 0
 	_http_check.request_completed.connect(_on_checked)
 	add_child(_http_check)
 	_http_dl = HTTPRequest.new()
-	_http_dl.timeout = 0.0
+	_http_dl.timeout = 300.0
+	_http_dl.accept_gzip = false
+	_http_dl.max_redirects = 3
 	_http_dl.download_chunk_size = 262144
 	_http_dl.request_completed.connect(_on_downloaded)
 	add_child(_http_dl)
@@ -125,27 +132,53 @@ static func _plain(s: String) -> String:
 	s = re.sub(s, "$1", true)
 	return s.replace("**", "").replace("__", "").replace("`", "").strip_edges()
 
-static func _apk_asset(rel: Dictionary) -> Dictionary:
-	for a in rel.get("assets", []):
-		if a is Dictionary and str(a.get("name", "")).begins_with("dust-and-steel-") and str(a.get("name", "")).ends_with(".apk"):
-			return a
+static func _digest_ok(value: String) -> bool:
+	if value.length() != 71 or not value.begins_with("sha256:"): return false
+	for c in value.substr(7).to_lower():
+		if not c in "0123456789abcdef": return false
+	return true
+
+static func _version_ok(v: String) -> bool:
+	var parts := v.split(".")
+	if parts.size() != 3: return false
+	for part in parts:
+		if part.is_empty() or part.length() > 4: return false
+		for c in part:
+			if not c in "0123456789": return false
+	return true
+
+## Derive the local file name and both web addresses from the game repository and
+## the version. Only the matching asset can supply its byte count and digest.
+static func _apk_asset(rel: Dictionary, version: String) -> Dictionary:
+	if not rel.get("assets") is Array: return {}
+	var filename := "dust-and-steel-%s.apk" % version
+	for a in rel.assets:
+		if not a is Dictionary or not a.get("name") is String or a.name != filename: continue
+		if not a.get("digest") is String or not _digest_ok(a.digest): continue
+		var size = a.get("size")
+		if not (size is float or size is int) or not is_finite(float(size)): continue
+		if size < 4 or size > MAX_APK or size != floor(size): continue
+		return {file=filename, size=int(size), digest=a.digest.to_lower(),
+			url=RELEASES + "/download/v" + version + "/" + filename}
 	return {}
 
-## Picks the newest published release with an APK from the API's list. Also returns the digest of the release
-## of `current` (for the integrity check of the installed game).
 static func pick_release(list: Array, current: String) -> Dictionary:
 	var best := {}
 	var cur_digest := ""
-	for rel in list:
-		if not rel is Dictionary or rel.get("draft", false) or rel.get("prerelease", false):
-			continue
-		var a := _apk_asset(rel)
+	for rel in list.slice(0, 15):
+		if not rel is Dictionary or rel.get("draft", false) or rel.get("prerelease", false): continue
+		var tag = rel.get("tag_name")
+		if not tag is String or not tag.begins_with("v"): continue
+		var v: String = tag.substr(1)
+		if not _version_ok(v): continue
+		var a := _apk_asset(rel, v)
 		if a.is_empty(): continue
-		var v := str(rel.get("tag_name", "")).trim_prefix("v")
-		if v == current: cur_digest = str(a.get("digest", ""))
+		if v == current: cur_digest = a.digest
 		if newer(v, current) and (best.is_empty() or newer(v, best.version)):
-			best = {version=v, tag=rel.tag_name, file=a.name, url=a.get("browser_download_url", ""), size=int(a.get("size", 0)),
-				digest=str(a.get("digest", "")), page=rel.get("html_url", ""), notes=parse_notes(str(rel.get("body", "")))}
+			best = a
+			var body = rel.get("body")
+			best.merge({version=v, tag=tag, page=RELEASES + "/tag/" + tag,
+				notes=parse_notes(body.left(16384) if body is String else "")})
 	return {release=best, current_digest=cur_digest}
 
 # ---------------------------------------------------------------- check
@@ -153,6 +186,12 @@ func check() -> void:
 	if state in ["checking", "downloading", "verifying", "ready"]:
 		return
 	_t = 0.0
+	info = {}
+	error = ""
+	official_digest = ""
+	_from_cache = false
+	_want_install = false
+	_confirm_install = false
 	state = "checking"
 	changed.emit()
 	var err := _http_check.request(api, ["Accept: application/vnd.github+json", "User-Agent: DustAndSteel-game"])
@@ -194,7 +233,7 @@ func can_download_here() -> bool:
 	return allow_download
 
 func download() -> void:
-	if info.is_empty() or state in ["downloading", "verifying", "ready", "checking"]:
+	if info.is_empty() or state != "available":
 		return
 	if not can_download_here():
 		OS.shell_open(info.page)   # desktop and web: the release page
@@ -204,6 +243,7 @@ func download() -> void:
 	for f in DirAccess.get_files_at("user://update"):
 		if "user://update/" + f != dl_path and "user://update/" + f != dl_path + ".part":
 			DirAccess.remove_absolute("user://update/" + f)
+	_http_dl.body_size_limit = info.size
 	_http_dl.download_file = dl_path + ".part"
 	var err := _http_dl.request(info.url, ["User-Agent: DustAndSteel-game"])
 	if err != OK:
@@ -225,20 +265,23 @@ func _on_downloaded(result: int, code: int, _headers: PackedStringArray, _body: 
 		_fail("download: result %d, HTTP %d" % [result, code])
 		return
 	DirAccess.remove_absolute(dl_path)
-	DirAccess.rename_absolute(dl_path + ".part", dl_path)
+	if DirAccess.rename_absolute(dl_path + ".part", dl_path) != OK:
+		DirAccess.remove_absolute(dl_path + ".part")
+		_fail("download: storage")
+		return
 	_start_verify(dl_path)
 
 # ---------------------------------------------------------------- integrity
 ## The checks a downloaded APK must pass before it is installed.
 static func verify_file(path: String, size: int, digest: String) -> bool:
-	if not FileAccess.file_exists(path) or digest == "" or not digest.begins_with("sha256:"):
+	if not FileAccess.file_exists(path) or size < 4 or size > MAX_APK or not _digest_ok(digest):
 		return false
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null: return false
 	var len := f.get_length()
 	var head := f.get_buffer(4)
 	f.close()
-	if size > 0 and len != size: return false
+	if len != size: return false
 	if head != PackedByteArray([0x50, 0x4B, 0x03, 0x04]): return false   # an APK is a ZIP archive
 	return FileAccess.get_sha256(path) == digest.trim_prefix("sha256:").to_lower()
 
@@ -250,9 +293,16 @@ func _start_verify(path: String) -> void:
 	_task = WorkerThreadPool.add_task(func(): _task_ok = verify_file(path, size, digest))
 
 func _verified(ok: bool) -> void:
+	var confirmed := _confirm_install
+	_confirm_install = false
+	var mine := ""
 	if ok:
 		new_cert = ApkSignS.cert_sha256(dl_path)
-		var mine := installed_cert()
+		mine = installed_cert()
+		# A production Android package must have a readable v2/v3 signer.
+		# The platform installer is responsible for cryptographic signature verification.
+		if OS.has_feature("android") and (mine.is_empty() or new_cert.is_empty()): ok = false
+	if ok:
 		if mine != "" and new_cert != "" and mine != new_cert:
 			# Android refuses an update signed with another key: get the progress and the file out first
 			state = "conflict"
@@ -270,6 +320,11 @@ func _verified(ok: bool) -> void:
 			state = "failed"
 	_from_cache = false
 	changed.emit()
+	if confirmed and state == "ready":
+		if dry_install:
+			install_requested = true
+		elif OS.has_feature("android") and can_install():
+			if OS.shell_open(ProjectSettings.globalize_path(dl_path)) != OK: _fail("installer")
 
 ## Signing certificate of the installed game ("" when unknown: not Android, or unreadable).
 func installed_cert() -> String:
@@ -376,10 +431,7 @@ func _on_permission(p: String, granted: bool) -> void:
 func install() -> void:
 	if state != "ready":
 		return
-	if dry_install:
-		install_requested = true
-		return
-	if not OS.has_feature("android"):
+	if not dry_install and not OS.has_feature("android"):
 		OS.shell_open(info.get("page", ""))
 		return
 	if not can_install():
@@ -387,7 +439,9 @@ func install() -> void:
 		OS.request_permission(P_INSTALL)
 		return
 	_want_install = false
-	OS.shell_open(ProjectSettings.globalize_path(dl_path))
+	# Permission prompts or a delayed tap can leave time between verification and use.
+	_confirm_install = true
+	_start_verify(dl_path)
 
 func later() -> void:
 	dismissed = info.get("version", "")

@@ -5518,6 +5518,7 @@ func start_mp(map_id: String, boss := -1) -> void:
 ## Guest: the host's arena arrived. Prepares the same match and loads it; from here the host's snapshots drive it.
 func guest_start(xml: String) -> void:
 	var m = NetSync.parse_map(xml)
+	if m.is_empty(): return
 	mp_playing = true
 	paused = false
 	wins = [0, 0]
@@ -5580,7 +5581,7 @@ func guest_step(_dt: float) -> void:
 	var s = Net.snap
 	if s != null:
 		Net.snap = null
-		NetSync.apply(self, s)
+		if not NetSync.apply(self, s): return
 		if loading == null: mp_steps = {}
 		for e in s.sfx:
 			Sfx.play(e[0], NetSync.dec(e[1], F), e[2])

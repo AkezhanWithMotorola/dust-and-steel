@@ -65,7 +65,11 @@ func _run() -> void:
 		var pk: PackedByteArray = e.encode(b, {sfx=s.sfx, hap=s.hap})
 		full = d.decode(bytes_to_var(pk), pk.size())
 		e.ack = d.last
-	NetSync.apply(game, full)
+	var incomplete: Dictionary = full.duplicate(true)
+	incomplete.F[1].erase("id")
+	var last_x: float = game.F[0].x
+	ok(not NetSync.apply(game, incomplete) and game.F[0].x == last_x, "an incomplete roster leaves both fighters unchanged")
+	ok(NetSync.apply(game, full), "apply a complete fight state")
 	ok(game.F[0].x == shots[4].F[0].x, "the rebuilt snapshot drives the fighters (x %.1f)" % game.F[0].x)
 	print("NETCODEC TEST " + ("OK" if fails == 0 else "FAILED (%d)" % fails))
 	quit(0 if fails == 0 else 1)
@@ -146,6 +150,17 @@ func _same(a, b, path: String) -> String:
 	return ""
 
 func _unit() -> void:
+	var arena := '<map id="snow" tod="night"><fighter side="0" char="1"/><fighter side="1" char="2"/><prop type="&quot;snowball&quot;" x="230.0"/></map>'
+	var parsed := NetSync.parse_map(arena)
+	ok(parsed.get("sel") == [1, 2] and parsed.props[0].type == "snowball", "read the existing XML format")
+	ok(NetSync.parse_map(arena.replace('side="1"', 'side="0"')).is_empty(), "each side appears exactly once")
+	var receiver := Codec.Dec.new()
+	var frame := {q=1, b=-1, s={points=[1, 2]}}
+	ok(receiver.decode(frame, 128) != null, "accept a complete frame")
+	ok(receiver.decode({q=2, p=PackedByteArray(), n=0}, 24) == null, "ignore an incomplete packet")
+	ok(receiver.decode({q=2, p=PackedByteArray(), n=Codec.MAX_FRAME+1}, 24) == null, "check the frame size limit")
+	ok(receiver.last == 1 and receiver.store.size() == 1, "invalid frames leave the last good base intact")
+	ok(not Codec.Delta.valid([1], {"@a": {2: 0}}), "indices must belong to the base array")
 	var a = {x=1.0, F=[{hp=100, st="idle", grab=null}, {hp=90, list=[1, 2, 3]}], gone=5, sub={k={z=1}}}
 	var b = {x=2.0, F=[{hp=95, st="idle", grab={"@f": 1}}, {hp=90, list=[1, 2]}], sub={k={z=2}, n=null}, add="new"}
 	var dd = Codec.diff(a, b, 3)

@@ -5,6 +5,8 @@ extends RefCounted
 ##   the bots' movements and the rest of the fight state;
 ## - guest_input / host_input: player 2's movement (X/Y) and pressed buttons.
 
+const D := preload("res://scripts/data.gd")
+const Maps := preload("res://scripts/maps.gd")
 const Fighter := preload("res://scripts/fighter.gd")
 
 ## Fight state the guest draws from. Fighters, the sea and the bots go separately.
@@ -45,6 +47,7 @@ static func dec(v, F: Array):
 	match typeof(v):
 		TYPE_DICTIONARY:
 			if v.size() == 1 and v.has("@f"):
+				if not v["@f"] is int: return null
 				var i = int(v["@f"])
 				return F[i] if i >= 0 and i < F.size() else null
 			var o = {}
@@ -66,7 +69,7 @@ static func _vars(obj: Object, skip: Array) -> Array:
 	return out
 
 # ---------------------------------------------------------------- map
-## The arena as XML. Values keep their Godot type (var_to_str), so the guest rebuilds them exactly.
+## Keep the existing XML format. The guest reads only the known primitive fields.
 static func map_xml(g) -> String:
 	var x = '<?xml version="1.0" encoding="UTF-8"?>\n'
 	x += '<map id="%s" tod="%s" day="%s" round="%d" boss="%d">\n' % [_esc(g.match_map), _esc(g.tod_mode), str(g.day_p), g.round_n, g.boss_id if g.coop else -1]
@@ -84,31 +87,57 @@ static func _esc(s: String) -> String:
 	return s.xml_escape(true)
 
 static func parse_map(xml: String) -> Dictionary:
-	var out = {id="canyon", tod="cycle", day=0.0, round=1, sel=[0, 5], props=[], boss=-1}
-	var xp = XMLParser.new()
-	if xp.open_buffer(xml.to_utf8_buffer()) != OK:
-		return out
-	while xp.read() == OK:
-		if xp.get_node_type() != XMLParser.NODE_ELEMENT:
-			continue
-		var a = {}
+	if xml.length() > Maps.MAX_BYTES: return {}
+	var out := {id="", tod="cycle", day=0.0, round=1, sel=[-1, -1], props=[], boss=-1}
+	var xp := XMLParser.new()
+	var bytes := xml.to_utf8_buffer()
+	if bytes.size() > Maps.MAX_BYTES or xp.open_buffer(bytes) != OK: return {}
+	while true:
+		var err := xp.read()
+		if err == ERR_FILE_EOF: break
+		if err != OK: return {}
+		if xp.get_node_type() != XMLParser.NODE_ELEMENT: continue
+		var a := {}
 		for i in xp.get_attribute_count():
 			a[xp.get_attribute_name(i)] = xp.get_attribute_value(i).xml_unescape()
 		match xp.get_node_name():
 			"map":
-				out.id = a.get("id", "canyon")
+				if out.id != "": return {}
+				if not a.get("boss", "-1").is_valid_int() or not a.get("round", "1").is_valid_int(): return {}
+				if not a.get("day", "0").is_valid_float(): return {}
+				out.id = a.get("id", "")
 				out.tod = a.get("tod", "cycle")
 				out.day = float(a.get("day", "0"))
 				out.round = int(a.get("round", "1"))
 				out.boss = int(a.get("boss", "-1"))
+				if out.tod != "cycle" and not out.tod in D.TORD: return {}
+				if not is_finite(out.day) or out.day < 0 or out.day > 10000: return {}
+				if out.round < 1 or out.round > 1000: return {}
+				if out.boss == -1:
+					if not out.id in Maps.ids() and out.id != "ship": return {}
+				elif not out.boss in D.BOSS_IDS or out.id != D.char_of(out.boss).arena: return {}
 			"fighter":
-				out.sel[int(a.side)] = int(a.char)
+				if not a.get("side", "") in ["0", "1"] or not a.get("char", "").is_valid_int(): return {}
+				var side := int(a.side)
+				var id := int(a.char)
+				if id < 0 or id >= D.CHARS.size() or out.sel[side] != -1: return {}
+				out.sel[side] = id
 			"prop":
-				var p = {}
-				for k in a:
-					p[k] = str_to_var(a[k])
-				out.props.append(p)
-	return out
+				# The wire format uses quoted names and primitive attributes only.
+				var kind: String = a.get("type", "").trim_prefix('"').trim_suffix('"')
+				if not kind in Maps.PROP_TYPES or out.props.size() >= 6: return {}
+				if not a.get("x", "").is_valid_float(): return {}
+				var x := float(a.x)
+				if not is_finite(x) or x < 0 or x > D.W: return {}
+				var prop := {type=kind, x=x, hz=D.HAZARD.has(kind)}
+				for key in ["broken", "taken"]: prop[key] = a.get(key, "false") == "true"
+				for key in ["rt", "cd", "wob", "ft"]:
+					if key == "ft" and not a.has(key): continue
+					var value := float(a.get(key, "0"))
+					if not is_finite(value) or absf(value) > 1000: return {}
+					prop[key] = value
+				out.props.append(prop)
+	return out if out.id != "" and not -1 in out.sel else {}
 
 # ---------------------------------------------------------------- host -> guest
 static func snapshot(g) -> Dictionary:
@@ -139,7 +168,33 @@ static func snapshot(g) -> Dictionary:
 	s["hap"] = g.hap_out
 	return s
 
-static func apply(g, s: Dictionary) -> void:
+static func _fighter_id(id) -> bool:
+	return id is int and (id in D.BOSS_IDS or (id >= 0 and id < D.CHARS.size()))
+
+static func apply(g, s: Dictionary) -> bool:
+	if not s.get("F") is Array or not s.F.size() in [2, 3]: return false
+	for name in ["sea", "bots", "avail"]:
+		if not s.get(name) is Dictionary: return false
+	for name in ["sfx", "hap"]:
+		if not s.get(name) is Array: return false
+	for name in ["map", "match_map"]:
+		var arena = s.get(name)
+		if not arena is String or (arena != "hell" and not D.MAPS.has(arena)): return false
+	for f in s.F:
+		if not f is Dictionary or not _fighter_id(f.get("id")) or not f.get("st") is String: return false
+		for name in ["hp", "hpmax", "x", "y", "vx", "vy", "face"]:
+			var value = f.get(name)
+			if not (value is float or value is int) or not is_finite(float(value)): return false
+		var sigil = f.get("sigil", {})
+		if not sigil is Dictionary: return false
+		if not sigil.is_empty():
+			var form = sigil.get("form")
+			if not form is int or (form != -1 and not _fighter_id(form)): return false
+	for e in s.get("sfx", []):
+		if not e is Array or e.size() != 3 or not e[0] is String: return false
+		if not (e[2] is float or e[2] is int) or not is_finite(float(e[2])): return false
+	for effect in s.get("hap", []):
+		if not effect is String: return false
 	var n: int = s.F.size()
 	g.F.resize(n)
 	for i in n:
@@ -149,20 +204,24 @@ static func apply(g, s: Dictionary) -> void:
 	if n > 2:
 		if g.F[0].id == g.F[2].id: g.F[2].make_alt()
 	elif g.F[0].id == g.F[1].id: g.F[1].make_alt()
+	var fighter_fields := _vars(g.F[0], FIGHTER_SKIP)
 	for i in n:
 		var fs: Dictionary = s.F[i]
-		for k in fs:
+		for k in fighter_fields:
+			if not fs.has(k): continue
 			g.F[i].set(k, dec(fs[k], g.F))
 		if not g.F[i].sigil.is_empty(): g.F[i].refresh_form()
 	for k in GAME_VARS:
 		if s.has(k):
 			g.set(k, dec(s[k], g.F))
-	for k in s.sea:
+	for k in _vars(g.sea, ["g"] + SEA_BOTS):
+		if not s.sea.has(k): continue
 		g.sea.set(k, dec(s.sea[k], g.F))
 	for k in s.bots:
 		if k in SEA_BOTS: g.sea.set(k, dec(s.bots[k], g.F))
-		else: g.set(k, dec(s.bots[k], g.F))
+		elif k in GAME_BOTS: g.set(k, dec(s.bots[k], g.F))
 	g.avail = s.avail
+	return true
 
 # ---------------------------------------------------------------- guest -> host
 ## Held buttons, plus a press counter per button: a press survives a lost packet.
@@ -175,10 +234,17 @@ static func guest_input(g, held: Dictionary, cnt: Dictionary, seq: int) -> Dicti
 ## Turns player 2's latest input into the same dictionary the local controls give.
 static func host_input(m, last_cnt: Dictionary) -> Dictionary:
 	var I = {l=false, r=false, up=false, b=false, bs=false, pp=false, kp=false, sp=false, ul=false, q=false, gb=false, fin=false}
-	if m == null:
-		return I
+	if not m is Dictionary or not m.get("h") is Dictionary or not m.get("c") is Dictionary: return I
 	var h: Dictionary = m.h
-	var c: Dictionary = m.c
+	for key in ["left", "right", "block", "punch"]:
+		if not h.get(key) is bool: return I
+	var c := {}
+	for key in BUTTONS + ["tap", "spell", "choice"]:
+		if not m.c.has(key): continue
+		var count = m.c[key]
+		if not count is int or count < 0 or count > 2147483647: return I
+		if key == "choice" and count > 5: return I
+		c[key] = count
 	var e = func(a: String) -> bool: return int(c.get(a, 0)) > int(last_cnt.get(a, 0))
 	I = {l=h.left, r=h.right, up=e.call("jump"), b=h.block, bs=e.call("block"), pp=e.call("punch"), kp=e.call("kick"),
 		sp=e.call("special"), ul=e.call("ultra"), q=e.call("swap"), gb=e.call("grab"),
