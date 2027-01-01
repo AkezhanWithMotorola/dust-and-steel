@@ -681,12 +681,12 @@ func _offer_close() -> void:
 	if d.is_valid(): d.call()
 
 func _refresh_noads() -> void:
-	var busy: bool = Shop.state == "buying"
+	var busy: bool = Shop.state in ["buying", "pending"]
 	noads_b.visible = Shop.can_sell()
 	noads_b.disabled = busy
 	noads_b.text = Lang.t("noads_btn", {p=Shop.price})
 	offer_b.disabled = busy
-	offer_b.text = Lang.t("noads_wait") if busy else Lang.t("noads_buy", {p=Shop.price})
+	offer_b.text = Lang.t("noads_pending" if Shop.state == "pending" else "noads_wait") if busy else Lang.t("noads_buy", {p=Shop.price})
 	offer_l.text = Lang.t("noads_fail") if Shop.state == "error" else Lang.t("noads_text")
 	if Shop.no_ads: _offer_close()
 

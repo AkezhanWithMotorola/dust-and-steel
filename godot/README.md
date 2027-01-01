@@ -57,7 +57,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/audio.gd` | synthesised sounds, played through the C++ sound stage or Godot's panning |
 | `../native/` | the C++ sound stage (Amplitude Audio SDK) and its build script; the built libraries are in `bin/` |
 | `scripts/ads.gd` | ads in the store build (Yandex, Unity LevelPlay; no-op elsewhere), see `../docs/YANDEX_ADS.md` |
-| `scripts/shop.gd` | paid ad removal through the RuStore Pay SDK in the store build |
+| `scripts/shop.gd` | paid ad removal through OpenIAP (Google Play Billing) in the store builds |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
 | `scripts/net.gd` | LAN multiplayer: room on port 83, room discovery, lobby (picks, votes), messages |
 | `scripts/netsync.gd` | multiplayer payloads: arena XML, host snapshots, player 2 input |

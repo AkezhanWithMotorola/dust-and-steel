@@ -12,7 +12,7 @@ extends Node
 const UNITS := {"banner": "R-M-20781515-1", "interstitial": "", "rewarded": "55jw5sfno1rhp319"}
 const NETS := {"banner": "yandex", "interstitial": "yandex", "rewarded": "levelplay"}
 ## The App Key of the game in LevelPlay (not the ad unit id). Without it LevelPlay does not start.
-const LEVELPLAY_APP_KEY := ""
+const LEVELPLAY_APP_KEY := "2b4828c05"
 const DEMO := {"banner": "demo-banner-yandex", "interstitial": "demo-interstitial-yandex", "rewarded": "demo-rewarded-yandex"}
 
 const GAP := 180.0          # seconds between full-screen ads

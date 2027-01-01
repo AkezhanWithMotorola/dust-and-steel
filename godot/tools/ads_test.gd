@@ -19,17 +19,23 @@ class Fake extends Object:
 class FakePay extends Object:
 	signal product(id, label)
 	signal owned(id, yes)
-	signal bought(id)
-	signal cancelled
-	signal failed(why)
+	signal failed(what, why)
 	var log := []
 	func refresh(id: String): log.append("refresh " + id)
 	func buy(id: String): log.append("buy " + id)
+	func finish(_json: String): log.append("finish")
+
+class FakeIap extends Object:
+	signal purchase_updated(json)
+	signal purchase_error(json)
+	func bought(id: String, state := "purchased"): purchase_updated.emit(JSON.stringify({"productId": id, "purchaseState": state, "purchaseToken": "t"}))
+	func wrong(code: String): purchase_error.emit(JSON.stringify({"code": code}))
 
 var game
 var ads
 var shop
 var pay := FakePay.new()
+var iap := FakeIap.new()
 var api := Fake.new()
 var fails := 0
 
@@ -114,11 +120,11 @@ func _run() -> void:
 
 	# the offer after an ad, and the purchase
 	ok(not game.ui.offer_o.visible, "nothing to sell: no offer")
-	shop.begin(pay)
-	ok(pay.log == ["refresh no_ads"] and not shop.can_sell(), "RuStore is asked for the price and the purchases")
+	shop.begin(pay, iap)
+	ok(pay.log == ["refresh no_ads"] and not shop.can_sell(), "the store is asked for the price and the purchases")
 	pay.product.emit("no_ads", "99 ₽")
 	pay.owned.emit("no_ads", false)
-	ok(shop.can_sell() and game.ui.noads_b.visible and "99 ₽" in game.ui.noads_b.text, "the menu button shows RuStore's own price")
+	ok(shop.can_sell() and game.ui.noads_b.visible and "99 ₽" in game.ui.noads_b.text, "the menu button shows the store's own price")
 	var ad := func():
 		await fr(3)
 		api.loaded.emit("interstitial")
@@ -134,14 +140,26 @@ func _run() -> void:
 	await ad.call()
 	game.ui.offer_b.pressed.emit(); game.ui.offer_b.pressed.emit()
 	ok(pay.log.count("buy no_ads") == 1 and game.ui.offer_b.disabled, "two presses, one payment")
-	pay.cancelled.emit()
+	iap.wrong("user-cancelled")
 	ok(not shop.no_ads and game.ui.offer_o.visible and not game.ui.offer_b.disabled, "cancelled: nothing is taken, nothing is given")
 	shop.buy()
-	pay.failed.emit("x")
+	iap.wrong("service-error")
 	ok(not shop.no_ads and shop.state == "error", "failed: the ads stay")
+	pay.failed.emit("product", "no network")
 	shop.buy()
-	pay.bought.emit("no_ads")
-	ok(shop.no_ads and not game.ui.offer_o.visible and n[0] == 2, "paid: the card closes and the match starts")
+	pay.failed.emit("buy", "no connection to the store")
+	ok(shop.state == "error", "the payment did not even open: the same")
+	shop.buy()
+	iap.bought("something_else")
+	ok(not shop.no_ads, "another product changes nothing")
+	iap.bought("no_ads", "pending")
+	ok(not shop.no_ads and shop.state == "pending" and not "finish" in pay.log, "money not there yet: wait, give nothing")
+	game.ui._offer_close()
+	ok(not game.ui.offer_o.visible and n[0] == 2, "and the match need not wait for it")
+	await ad.call()
+	iap.bought("no_ads")
+	ok(pay.log[-1] == "finish", "a purchase is confirmed to Google")
+	ok(shop.no_ads and not game.ui.offer_o.visible and n[0] == 3, "paid: the card closes and the match starts")
 	ok(bool(root.get_node("Save").get_value("no_ads", false)), "and it is remembered for playing offline")
 	game.ui.show_menu()
 	await fr(60)
@@ -150,13 +168,13 @@ func _run() -> void:
 	var shows: int = api.log.count("show interstitial")
 	ads.last_full = -1e9; ads.have["interstitial"] = ads.clock
 	ads.between(count)
-	ok(n[0] == 3 and api.log.count("show interstitial") == shows, "no more ads between matches")
-	pay.failed.emit("offline")
+	ok(n[0] == 4 and api.log.count("show interstitial") == shows, "no more ads between matches")
+	pay.failed.emit("owned", "offline")
 	ok(shop.no_ads, "offline: the purchase still holds")
 	pay.owned.emit("no_ads", false)
 	ok(not shop.no_ads, "refunded: the ads are back")
 	pay.owned.emit("no_ads", true)
-	ok(shop.no_ads, "a reinstall: RuStore gives the purchase back")
+	ok(shop.no_ads, "a reinstall: the store gives the purchase back")
 	shop._set_no_ads(false)
 
 	# the revive
