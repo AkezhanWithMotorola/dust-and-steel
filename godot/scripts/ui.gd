@@ -923,6 +923,10 @@ func tick() -> void:
 	if max_btn.visible:
 		var charged: bool = game.max_cd <= 0.0
 		max_btn.disabled = not charged
+		# Deimas's powers open at the same place: the button steps down under them
+		var my = game.F[game.me()]
+		var low: bool = my.id == Deimas.ID and my.sigil.menu > 0
+		max_btn.position.y = move_toward(max_btn.position.y, Deimas.TOP + 92.0 if low else 100.0, get_process_delta_time() * 500.0)
 		max_btn.text = Lang.t("maximum") if charged else Lang.t("max_cd", {n=int(ceil(game.max_cd))})
 		max_btn.modulate.a = show_a * ((.85 + .15 * sin(game.now * 6.0)) if charged else .7)
 	var can_board: bool = game.avail.get("board", false) if (game.mp_playing and Net.is_client()) else game.sea.can_board()

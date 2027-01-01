@@ -49,6 +49,7 @@ func _run() -> void:
 	await _sore()
 	await _falls()
 	_looks()
+	await _maximum()
 	_level()
 	_events()
 	await _playback()
@@ -173,6 +174,21 @@ func _looks() -> void:
 	F[2].sigil.form = 0
 	Fighter.dress(F)
 	ok(F[2].alt and not F[0].alt, "co-op: a copy of the partner is told apart too")
+
+## Deimas against a boss: the MAXIMUM button and his powers want the same place.
+func _maximum() -> void:
+	await fight(Deimas.ID, 5)
+	game.boss_fight = true
+	game.max_cd = 0.0
+	game.F[1] = Fighter.new(1, game.D.BOSS_IDS[1])
+	await fr(20)
+	ok(game.ui.max_btn.visible and game.ui.max_btn.position.y == 100.0, "MAXIMUM is under the clock")
+	game.F[0].sigil.menu = 5.0
+	await fr(30)
+	ok(game.ui.max_btn.position.y >= Deimas.TOP + 84, "while the powers are open it stands below them")
+	game.F[0].sigil.menu = 0.0
+	await fr(30)
+	ok(game.ui.max_btn.position.y == 100.0, "and goes back")
 
 func _level() -> void:
 	var net = root.get_node("Net")
