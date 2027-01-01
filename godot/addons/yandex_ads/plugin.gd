@@ -18,4 +18,4 @@ class AndroidExport extends EditorExportPlugin:
 	func _get_android_libraries(_p: EditorExportPlatform, _debug: bool) -> PackedStringArray:
 		return PackedStringArray(["yandex_ads/dust_ads.aar"])
 	func _get_android_dependencies(_p: EditorExportPlatform, _debug: bool) -> PackedStringArray:
-		return PackedStringArray(["com.yandex.android:mobileads:8.6.0"])
+		return PackedStringArray(["com.yandex.android:mobileads:8.6.0", "com.unity3d.ads-mediation:mediation-sdk:9.8.0"])

@@ -31,6 +31,12 @@ var rev_box: HBoxContainer
 var rev_yes: Button
 var rev_no: Button
 var rev_ad: Button
+var noads_b: Button          # "No ads" in the menu
+var offer_o: Control         # the card after a full-screen ad
+var offer_b: Button
+var offer_l: Label
+var _offer_done := Callable()
+var _fit := 1.0              # the menus shrink to leave room for the banner
 var title_l: Label
 var sub_l: Label
 var mem_l: Label
@@ -78,6 +84,7 @@ func _ready() -> void:
 	_build_pad()
 	_build_revive()
 	_build_mp()
+	_build_offer()
 	upd_ui = preload("res://scripts/update_ui.gd").new()
 	add_child(upd_ui)
 	upd_ui.setup(self)
@@ -292,6 +299,8 @@ func _build_menu() -> void:
 		Net.err = ""
 		show_mp()
 	_button(gb, "mp", open_mp, true).visible = Net.supported()
+	noads_b = _button(gb, "", func(): Shop.buy())
+	noads_b.visible = false
 	var mh = HBoxContainer.new()
 	mh.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(mh)
@@ -640,6 +649,59 @@ func _build_revive() -> void:
 	rev_no.custom_minimum_size = Vector2(160, 56)
 	rev_no.add_theme_font_size_override("font_size", 20)
 
+## After a full-screen ad: an offer to get rid of them. Two clear buttons, no timer, the match starts after either.
+func _build_offer() -> void:
+	offer_o = _overlay()
+	offer_o.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim = ColorRect.new()
+	dim.color = Color(.05, .02, .07, .8)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	offer_o.add_child(dim)
+	var v = _card(offer_o, 520)
+	v.add_theme_constant_override("separation", 14)
+	_title(v, "noads_title")
+	offer_l = _label(v, "", 16, Color("#f3d9c4"))
+	offer_l.custom_minimum_size = Vector2(460, 0)
+	offer_b = _button(v, "", func(): Shop.buy(), true)
+	_button(v, "noads_later", _offer_close)
+	Shop.changed.connect(_refresh_noads)
+	Ads.offer = _offer_open
+
+func _offer_open(done: Callable) -> void:
+	_offer_done = done
+	offer_o.visible = true
+	_refresh_noads()
+
+func _offer_close() -> void:
+	if not offer_o.visible or Shop.state == "buying": return
+	offer_o.visible = false
+	var d := _offer_done
+	_offer_done = Callable()
+	if d.is_valid(): d.call()
+
+func _refresh_noads() -> void:
+	var busy: bool = Shop.state == "buying"
+	noads_b.visible = Shop.can_sell()
+	noads_b.disabled = busy
+	noads_b.text = Lang.t("noads_btn", {p=Shop.price})
+	offer_b.disabled = busy
+	offer_b.text = Lang.t("noads_wait") if busy else Lang.t("noads_buy", {p=Shop.price})
+	offer_l.text = Lang.t("noads_fail") if Shop.state == "error" else Lang.t("noads_text")
+	if Shop.no_ads: _offer_close()
+
+## The banner lies over the bottom edge, so the menus make room for it instead of hiding their buttons under it.
+func _make_room(dt: float) -> void:
+	Ads.want_banner((menu.visible or sel.visible or bossm.visible) and not offer_o.visible and not game.mp_playing)
+	var win := Vector2(get_window().size)
+	var k := minf(win.x / D.W, win.y / D.H)
+	var cover := maxf(0.0, Ads.banner_px - (win.y - D.H * k) / 2.0) / maxf(.01, k)   # in the game's own units
+	_fit = lerpf(_fit, 1.0 - minf(cover, 160.0) / D.H, minf(1.0, dt * 10.0))
+	if absf(_fit - menu.scale.x) < .0005: return
+	for o in [menu, sel, bossm]:
+		o.pivot_offset = Vector2(D.W / 2.0, 0)
+		o.scale = Vector2(_fit, _fit)
+
 func _draw_pad() -> void:
 	var f = game.F[game.me()]
 	var c = game.cut
@@ -738,6 +800,7 @@ func _refresh() -> void:
 	if pl: pl.text = Lang.t("pause_line", a)
 	var bp: Label = bossm.find_child("BossPick", true, false)
 	if bp: bp.text = Lang.t("boss_pick", a)
+	if offer_o: _refresh_noads()
 	DisplayServer.window_set_title(Lang.t("title"))
 	for p in portraits: p.queue_redraw()
 
@@ -800,9 +863,8 @@ func _on_go() -> void:
 func _on_fight() -> void:
 	if not game.owns(game.sel[0]):
 		_pick(0, 0)
-	game.ph = "intro"
 	result_mode = false
-	game.start_match()
+	game.start_match()   # the menu stays until then: an ad and the offer after it may come first
 
 ## Clash: a tap (or click) on your own colour of the split screen counts for you.
 func _input(event: InputEvent) -> void:
@@ -885,6 +947,7 @@ func tick() -> void:
 	if pad.visible:
 		pad.queue_redraw()
 	upd_ui.tick(playing or cine_ph)
+	_make_room(get_process_delta_time())
 
 # ---------------------------------------------------------------- multiplayer
 func _build_mp() -> void:
