@@ -31,7 +31,7 @@ Updater="*res://scripts/updater.gd"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/yandex_ads/plugin.cfg")
+enabled=PackedStringArray("res://addons/yandex_ads/plugin.cfg", "res://addons/rustore_pay/plugin.cfg")
 
 [display]
 
