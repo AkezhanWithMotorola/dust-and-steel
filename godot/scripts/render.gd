@@ -909,7 +909,7 @@ static func _revive_panel(g, pn: Pen) -> void:
 	pn.ring(c, 34, Color(1, 1, 1, .15 * k), 6)
 	pn.ci.draw_arc(c, 34, -PI / 2, -PI / 2 + TAU * frac, 48, Color(1, .82, .3, k), 6, true)
 	text(ci, c, str(int(ceil(left))), 34, Color(1, .95, .8, k))
-	text(ci, Vector2(W / 2, y + 122), Lang.t("revive_q", {b=Lang.bunty(D.REVIVE_PRICE)}), 20, Color("#ffd24a", k))
+	text(ci, Vector2(W / 2, y + 122), Lang.t("revive_q", {b=Lang.bunty(D.REVIVE_PRICE)}) if g.can_pay_revive() else Lang.t("revive_q_ad"), 20, Color("#ffd24a", k))
 	text(ci, Vector2(W / 2, y + 150), Lang.t("revive_keys_touch" if g.ui.touch else "revive_keys"), 14, Color(1, .9, .85, k))
 	text(ci, Vector2(W / 2, y + 172), Lang.t("revive_left", {n=D.REVIVE_MAX - g.revives}) + "   ·   " + Lang.t("balance", {n=g.bunty}), 12, Color(.8, .7, .7, k))
 

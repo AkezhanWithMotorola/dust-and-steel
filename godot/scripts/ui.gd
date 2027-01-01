@@ -30,6 +30,7 @@ var pad: Node2D
 var rev_box: HBoxContainer
 var rev_yes: Button
 var rev_no: Button
+var rev_ad: Button
 var title_l: Label
 var sub_l: Label
 var mem_l: Label
@@ -632,6 +633,9 @@ func _build_revive() -> void:
 	root.add_child(rev_box)
 	rev_yes = _button(rev_box, "", func(): game.revive_button(true), true)
 	rev_yes.custom_minimum_size = Vector2(250, 56)
+	rev_ad = _button(rev_box, "", func(): game.revive_by_video(), true)
+	rev_ad.custom_minimum_size = Vector2(230, 56)
+	rev_ad.add_theme_font_size_override("font_size", 20)
 	rev_no = _button(rev_box, "", func(): game.revive_button(false))
 	rev_no.custom_minimum_size = Vector2(160, 56)
 	rev_no.add_theme_font_size_override("font_size", 20)
@@ -871,7 +875,12 @@ func tick() -> void:
 	if rv and not rev_box.visible:
 		rev_yes.text = Lang.t("revive_yes", {b=Lang.bunty(D.REVIVE_PRICE)})
 		rev_no.text = Lang.t("revive_no")
-	rev_box.visible = rv
+		rev_ad.text = Lang.t("revive_ad")
+	rev_box.visible = rv and Ads.showing == ""
+	if rv:
+		rev_yes.visible = game.can_pay_revive()
+		rev_ad.visible = Ads.has_video()
+		rev_box.position.x = D.W / 2 - maxf(460.0, rev_box.size.x) / 2
 	if rv: rev_box.modulate.a = smoothstep(.3, .46, game.pT)
 	if pad.visible:
 		pad.queue_redraw()

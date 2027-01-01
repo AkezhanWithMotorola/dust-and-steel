@@ -23,9 +23,14 @@ Save="*res://scripts/save.gd"
 Lang="*res://scripts/lang.gd"
 Sfx="*res://scripts/audio.gd"
 Poki="*res://scripts/poki.gd"
+Ads="*res://scripts/ads.gd"
 Haptics="*res://scripts/haptics.gd"
 Net="*res://scripts/net.gd"
 Updater="*res://scripts/updater.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/yandex_ads/plugin.cfg")
 
 [display]
 

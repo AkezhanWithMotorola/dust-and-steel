@@ -57,7 +57,8 @@ const Backup := preload("res://scripts/backup.gd")
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	enabled = DisplayServer.get_name() != "headless"
+	# a store updates its own copies: that build neither downloads APKs nor asks for the permissions this needs
+	enabled = DisplayServer.get_name() != "headless" and not OS.has_feature("store")
 	_http_check = HTTPRequest.new()
 	_http_check.timeout = 10.0
 	_http_check.body_size_limit = 2 * 1024 * 1024

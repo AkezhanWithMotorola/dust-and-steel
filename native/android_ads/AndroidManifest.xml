@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dustandsteel.ads">
+	<uses-sdk android:minSdkVersion="24" />
+	<application>
+		<!-- the SDK starts from scripts/ads.gd, after the privacy settings are given to it -->
+		<meta-data android:name="com.yandex.mobile.ads.AUTOMATIC_SDK_INITIALIZATION" android:value="false" />
+		<meta-data android:name="org.godotengine.plugin.v2.DustAds" android:value="com.dustandsteel.ads.DustAds" />
+	</application>
+</manifest>

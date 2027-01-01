@@ -3,3 +3,4 @@ build/
 export_credentials.cfg
 ._*
 .DS_Store
+android/

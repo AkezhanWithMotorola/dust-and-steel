@@ -56,6 +56,7 @@ Or open `project.godot` in the editor → Project → Export.
 | `scripts/spacing.gd` | the bot's sense of distance: a tiny convolutional network over an occupancy grid |
 | `scripts/audio.gd` | synthesised sounds, played through the C++ sound stage or Godot's panning |
 | `../native/` | the C++ sound stage (Amplitude Audio SDK) and its build script; the built libraries are in `bin/` |
+| `scripts/ads.gd` | Yandex Advertising Network ads in the store build (no-op elsewhere), see `../docs/YANDEX_ADS.md` |
 | `scripts/poki.gd` | Poki SDK bridge (no-op outside the Poki build) |
 | `scripts/net.gd` | LAN multiplayer: room on port 83, room discovery, lobby (picks, votes), messages |
 | `scripts/netsync.gd` | multiplayer payloads: arena XML, host snapshots, player 2 input |
@@ -744,3 +745,4 @@ The host's lobby has Bot easy, Bot medium and AI. The level drives the co-op bos
 ### Tests
 - `tools/v126_test.gd`: bars, the sore part, falls, costumes, the multiplayer level, playback and prediction.
 - `tools/space_test.gd`: the spacing model against the trainer's own numbers, the 3D sound.
+- `tools/ads_test.gd`: when ads may appear, and that a lost or failed ad never holds the game.

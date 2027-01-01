@@ -2344,7 +2344,7 @@ func _choose_map() -> String:
 	return last_random_map
 
 func start_match() -> void:
-	Poki.commercial_break(func():
+	Ads.between(func():
 		wins = [0, 0]
 		round_n = 1
 		revives = 0
@@ -2368,7 +2368,7 @@ func start_match() -> void:
 
 ## Bosses menu: a straight fight against the chosen boss in its own arena (90 s, full boss HP, a reward on a win).
 func start_boss(id: int) -> void:
-	Poki.commercial_break(func():
+	Ads.between(func():
 		wins = [0, 0]
 		round_n = 1
 		revives = 0
@@ -2734,8 +2734,11 @@ func step(dt: float) -> void:
 	elif ph == "voyage":
 		sea.voyage(dt)
 	elif ph == "revive":
-		if pT > .5 and raw.pp:
-			accept_revive()
+		if Ads.showing != "":
+			pT = minf(pT, D.REVIVE_WAIT - .1)
+		elif pT > .5 and raw.pp:
+			if can_pay_revive(): accept_revive()
+			else: revive_by_video()
 		elif (pT > .5 and raw.bs) or pT >= D.REVIVE_WAIT:
 			decline_revive()
 	elif ph == "rise":
@@ -3716,7 +3719,10 @@ func buy_char(id: int) -> bool:
 	return true
 
 func can_revive() -> bool:
-	return not mp_playing and bunty >= D.REVIVE_PRICE and revives < D.REVIVE_MAX and cut == null
+	return not mp_playing and (can_pay_revive() or Ads.has_video()) and revives < D.REVIVE_MAX and cut == null
+
+func can_pay_revive() -> bool:
+	return bunty >= D.REVIVE_PRICE
 
 func offer_revive() -> void:
 	_clear_attacks()
@@ -3734,7 +3740,7 @@ func offer_revive() -> void:
 		b.hop_t = .35
 
 func decline_revive() -> void:
-	if ph != "revive":
+	if ph != "revive" or Ads.showing != "":
 		return
 	end_round(1, Lang.t("bwin_" + F[1].bkey if F[1].bkey != "boss" else "boss_won") if boss_fight else Lang.t("ko"))
 
@@ -3744,6 +3750,14 @@ func revive_button(yes: bool) -> void:
 		return
 	if yes: accept_revive()
 	else: decline_revive()
+
+## The other way up: a video ad instead of Bunty. The countdown stands still while it plays.
+func revive_by_video() -> void:
+	if ph != "revive" or pT < .3 or not Ads.has_video(): return
+	Ads.watch(func(seen: bool):
+		if ph != "revive": return
+		if seen: accept_revive(true)
+		else: pT = minf(pT, D.REVIVE_WAIT - 3.0))   # closed early: a moment to choose again
 
 ## After the player loses the match, the winner shows off and walks out of the arena.
 func start_leave(f, o) -> void:
@@ -3755,12 +3769,13 @@ func start_leave(f, o) -> void:
 	set_st(f, "leave")
 	callout(f, Lang.t("leave_taunt"), f.ch.acc)
 
-func accept_revive() -> void:
-	Haptics.play("revive")
-	if ph != "revive":
+func accept_revive(by_video := false) -> void:
+	if ph != "revive" or Ads.showing != "" or not (by_video or can_pay_revive()):
 		return
-	bunty -= D.REVIVE_PRICE
-	Save.set_value("bunty", bunty)
+	Haptics.play("revive")
+	if not by_video:
+		bunty -= D.REVIVE_PRICE
+		Save.set_value("bunty", bunty)
 	revives += 1
 	var a = F[0]
 	var b = F[1]
